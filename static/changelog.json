@@ -1,5 +1,21 @@
 [
   {
+    "version": "16.9.0",
+    "date": "2026-11-29",
+    "title": "Table tools: filter, group, total, colour, pin, hide, saved views, Excel",
+    "changes": [
+      "⋮ on every column heading (it shows when you point at the heading): sort either way or Then by this; a filter (from–to for numbers, dates and times, typed as the table shows them, or tick the values to keep); group rows by the column; a colour scale from green (best) to orange (worst); pin the column to the left; hide it; natural width.",
+      "Shift-click a heading to sort by a second column (and a third…); small numbers show the order.",
+      "Filtered tables say how many rows are showing, with a chip for each filter to remove it and Clear filters.",
+      "Table ▾ beside the CSV button: show or hide columns; a totals row (sum, average, lowest or highest of the rows showing, written the way the column is); compact rows; saved views (name a table's columns, filters, sort, groups and totals and switch back to them); copy the table to paste into a spreadsheet; download as Excel (.xlsx); reset the table.",
+      "Right-click a row to pin it to the top: it stays first whatever the sort.",
+      "Grouped tables have a heading for each value (fold it away with ▾) and, with the totals row on, a subtotal under each group.",
+      "Each table remembers all of it. Reset table (was Reset columns) and Settings → Reset all tables put tables back; saved views are kept.",
+      "CSV, copy and Excel give the table as you see it: its columns and the rows your filters leave.",
+      "Lists that load a page at a time (All horses and the like) keep their own filters above them: their ⋮ has hide, pin and colour."
+    ]
+  },
+  {
     "version": "16.8.6",
     "date": "2026-11-28",
     "title": "Horse Overview: pedigree beside owners",

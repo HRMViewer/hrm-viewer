@@ -235,12 +235,22 @@
   <h2><span class="n">8</span>Tables &amp; charts</h2>
   <h3>Tables</h3>
   <ul>
-    <li><b>Sort</b>: click any column heading (click again to reverse). A faint <span class="k">↕</span> shows when you point at one. With the keyboard, <span class="k">Tab</span> to a heading and press <span class="k">Enter</span>.</li>
+    <li><b>Sort</b>: click any column heading (click again to reverse). <b>Shift-click</b> another heading to sort by that as well (numbers ¹ ² show the order). A faint <span class="k">↕</span> shows when you point at one. With the keyboard, <span class="k">Tab</span> to a heading and press <span class="k">Enter</span>.</li>
     <li><b>Move a column</b>: drag its heading left or right; a blue line shows where it will go. <b>Resize</b>: drag the right edge of a heading (the line that appears when you point at it); double-click the edge to give the column its natural width again.</li>
-    <li>Each table <b>remembers</b> its column order, widths and the sort you last picked (the same table on every horse, race or racecourse shares one layout), kept in this browser. <span class="ui">Reset columns</span>, by the table's CSV button, puts that table back; <span class="ui">Settings → General → Pages &amp; tables → Reset all tables</span> puts every table back. Tables whose headings span several columns can be resized but not rearranged.</li>
+    <li><b>⋮ on a heading</b> (it shows when you point at the heading) opens that column's menu:
+      <ul>
+        <li><b>Sort</b> either way, or <b>Then by this</b> to add it to the sort.</li>
+        <li><b>Filter</b>: for numbers, dates and times a <i>from</i> and <i>to</i> (type them as the table shows them: <span class="k">$1.5M</span>, <span class="k">2:01.5</span>, <span class="k">1 Jan 2018</span>); for words, tick the values to keep (with a box to find one). A note above the table says how many rows are showing, with a chip for each filter to remove it and <span class="ui">Clear filters</span>. A dot on the ⋮ marks a filtered column.</li>
+        <li><b>Group rows by this column</b>: a heading for each value (click ▾ to fold it away), with a subtotal under each group when the totals row is on.</li>
+        <li><b>Colour scale</b>: shades the column from green (best) to orange (worst) over the rows showing; pick whether higher or lower is better (for times, faster or slower).</li>
+        <li><b>Pin to the left</b> keeps the column in view while a wide table scrolls sideways; <b>Hide this column</b>; <b>Natural width</b>.</li>
+      </ul></li>
+    <li><b>Table ▾</b>, by the CSV button: tick the <b>columns</b> to show; a <b>totals row</b> (sum, average, lowest or highest of each number column over the rows showing, written the way the column is: money, times, distances, percentages); <b>compact rows</b>; <b>saved views</b> (name the table's current columns, filters, sort, groups and totals, and switch back to them later); <b>copy the table</b> to paste into a spreadsheet; <b>download as Excel</b> (.xlsx, numbers as numbers); and <b>reset the table</b>. CSV, copy and Excel give the table as you see it: its columns and the rows your filters leave.</li>
+    <li><b>Pin a row</b>: right-click it and pick <i>Pin this row to the top</i>; pinned rows stay first whatever the sort (right-click again to unpin, or Table ▾ unpins them all).</li>
+    <li>Each table <b>remembers</b> all of this, kept in this browser (the same table on every horse, race or racecourse shares one layout). <span class="ui">Reset table</span>, by the table's CSV button, puts that table back; <span class="ui">Settings → General → Pages &amp; tables → Reset all tables</span> puts every table back (saved views are kept). Tables whose headings span several columns can be resized and sorted but not rearranged. Lists that load a page at a time (such as All horses) keep their own filters above them: their ⋮ menus have hide, pin and colour, but not filter, group or totals.</li>
     <li><b>Filters</b>: every list has the same filter bar above it, in the same order: what the table lists (for example <span class="ui">Sires · Dams</span> or <span class="ui">Jockeys · Trainers</span>), a search box, the status (<span class="ui">Alive · Deceased · All</span> for horses and people, <span class="ui">Active · Closed · All</span> for stables), dropdowns (<span class="ui">Any …</span> or <span class="ui">All years</span> means no filter), then from–to ranges. When any filter is set, <span class="ui">✕ Clear filters</span> at the end puts them all back.</li>
     <li><b>Search this table</b>: bigger tables have a search box next to their CSV button. <span class="k">Esc</span> clears it.</li>
-    <li><b>CSV</b>: downloads the table for Excel. On list pages, <span class="ui">Export CSV</span> at the top downloads every matching row, not just the page.</li>
+    <li><b>CSV</b>: downloads the table as you see it. On list pages, <span class="ui">Export CSV</span> at the top downloads every matching row, not just the page.</li>
     <li><b>Rows per page</b>: change it under a list (up to 5,000), or set a default in Settings.</li>
   </ul>
   <h3>Charts</h3>

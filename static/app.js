@@ -1899,10 +1899,25 @@ document.addEventListener("click", (e) => {
   if (!th || th.hasAttribute("data-sort") || e.target.closest("a, button, input, select, .cl-rs")) return;
   const table = th.closest("table");
   // group headings (spanning several columns) don't sort: only the column headings below them do
-  if (table.classList.contains("nosort") || !th.textContent.trim() || th.colSpan > 1 || th.parentNode.classList.contains("grp-row")) return;
+  if (table.classList.contains("nosort") || !clLabel(th) || th.colSpan > 1 || th.parentNode.classList.contains("grp-row")) return;
+  // 16.9: a table the viewer lays out sorts by one column, or Shift-click to sort by more than one
+  if (table.dataset.clk && th.dataset.cid && !clPaged(table)) {
+    const id = th.dataset.cid, s = clSorts(clGet(table)), cur = s.find((x) => x.id === id);
+    let next;
+    if (e.shiftKey && s.length) next = cur ? s.map((x) => (x.id === id ? { id, dir: x.dir === "asc" ? "desc" : "asc" } : x)) : s.concat([{ id, dir: clDefaultDir(table, id) }]);
+    else next = [{ id, dir: cur && s.length === 1 ? (cur.dir === "asc" ? "desc" : "asc") : clDefaultDir(table, id) }];
+    clSet(table, { s: next });
+    return;
+  }
   const dir = clientSort(th);
   clRemember(table, { s: th.dataset.cid ? { id: th.dataset.cid, dir } : undefined });      // 16.8: the table opens sorted this way next time
 });
+// the way a column sorts first: numbers biggest first (times fastest first, dates newest first), words A to Z
+function clDefaultDir(tbl, id) {
+  const i = clIds(tbl).indexOf(id), rows = [...tbl.tBodies[0].rows].filter((r) => !clIsFold(r) && !r.classList.contains("cl-gen")).slice(0, 80);
+  const info = clColValues(tbl, i, rows);
+  return !info.numeric ? "asc" : info.isTime ? "asc" : "desc";
+}
 // sort a table's rows by one column in the browser; dir "asc"/"desc", or leave it out to flip (numbers start biggest first)
 function clientSort(th, force) {
   const table = th.closest("table");
@@ -3353,7 +3368,7 @@ function trRedraw() {
   if (!box || !TR_VIEW) return;
   // the old table's search, CSV and Reset columns buttons go with it (the new table gets its own)
   const pnl = box.closest(".panel");
-  if (pnl) pnl.querySelectorAll(":scope > .panel-head .tbl-tools, :scope > .panel-head .btn-csv, :scope > .panel-head .cl-reset, .csv-bar").forEach((x) => x.remove());
+  if (pnl) pnl.querySelectorAll(":scope > .panel-head .tbl-tools, :scope > .panel-head .btn-csv, :scope > .panel-head .cl-reset, :scope > .panel-head .cl-tbtn, .csv-bar, .cl-fnote").forEach((x) => x.remove());
   box.innerHTML = trGridHtml();
   try { localStorage.setItem(TR_VIEW.viewKey, JSON.stringify({ s: [...TR_VIEW.picked], scope: TR_VIEW.scope })); } catch (e) { /* this visit only */ }
   const bar = document.querySelector(".tr-filter");
@@ -7484,24 +7499,8 @@ document.addEventListener("click", (e) => { if (e.target.closest("#auto-ind")) l
 
 // ------------------------------------------------------------------ export any table to CSV
 function tableToCsv(tbl) {
-  const clean = (el) => (el.offsetParent !== null ? el.innerText : el.textContent).replace(/[▲▼▸▾⤓]/g, "").replace(/\s*\n\s*(of \d)/g, " $1").replace(/\s*\n\s*/g, " · ").replace(/\s+/g, " ").trim();
-  const q = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const hr = tbl.tHead.rows;
-  let head = [...hr[hr.length - 1].cells].map(clean);
-  if (hr.length > 1) {     // group headings: "Jockey Wins", "Trainer Wins", ...
-    const grp = [];
-    for (const c of hr[0].cells) for (let i = 0; i < (c.colSpan || 1); i++) grp.push(c.textContent.trim());
-    head = head.map((h, i) => (grp[i] && h ? `${grp[i]} ${h}` : h));
-  }
-  const keep = head.map((h) => h !== "");
-  const lines = [head.filter((_, i) => keep[i]).map(q).join(",")];
-  // every visible body (tables like Month by month keep one body per year and show one at a time)
-  const trs = [...tbl.tBodies].filter((tb) => !tb.hidden).flatMap((tb) => [...tb.rows]);
-  for (const tr of trs) {
-    if (tr.cells.length === 1 && tr.cells[0].colSpan > 1) continue;   // fold-out form panels
-    lines.push([...tr.cells].filter((_, i) => keep[i]).map((td) => q(td.dataset.csv !== undefined ? td.dataset.csv : clean(td))).join(","));
-  }
-  return "\ufeff" + lines.join("\r\n");
+  const q = (v) => (/[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  return "\ufeff" + tableMatrix(tbl).map((r) => r.map(q).join(",")).join("\r\n");
 }
 function csvName(tbl) {
   const p = tbl.closest(".panel"), h2 = p && p.querySelector(".panel-head h2"), h1 = $("#app h1");
@@ -7529,7 +7528,7 @@ function addCsvButtons(root) {
     btn.className = "btn btn-csv sm"; btn.type = "button";
     btn._tbl = tbl;
     btn.innerHTML = ICON_DL + "CSV";
-    btn.dataset.tip = paged ? "Download the rows on this page as a spreadsheet (CSV) file" : "Download this table as a spreadsheet (CSV) file";
+    btn.dataset.tip = paged ? "Download the rows on this page as a spreadsheet (CSV) file" : "Download this table as you see it (its columns and filtered rows) as a spreadsheet (CSV) file";
     btn.onclick = () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([tableToCsv(tbl)], { type: "text/csv;charset=utf-8" }));
@@ -7600,7 +7599,7 @@ function clWrite(all) { try { localStorage.setItem(CL_STORE, JSON.stringify(all)
 function clHeadRow(tbl) { return tbl.tHead && tbl.tHead.rows.length ? tbl.tHead.rows[tbl.tHead.rows.length - 1] : null; }
 function clLabel(th) {
   const c = th.cloneNode(true);
-  c.querySelectorAll(".sarr, .cl-rs").forEach((x) => x.remove());
+  c.querySelectorAll(".sarr, .cl-rs, .cl-mbtn").forEach((x) => x.remove());
   return c.textContent.replace(/[▲▼]/g, "").replace(/\s+/g, " ").trim();
 }
 function clGet(tbl) { return (tbl.dataset.clk && clAll()[tbl.dataset.clk]) || {}; }
@@ -7667,8 +7666,10 @@ function clUnfreeze(tbl) {
 // fix every column at its current (or saved) width so one can be dragged without the others jumping
 function clFreeze(tbl, widths) {
   const row = clHeadRow(tbl);
-  const ws = [...row.cells].map((th) => Math.max(36, Math.round((widths && widths[th.dataset.cid]) || th.getBoundingClientRect().width)));
-  if (!ws.some((w) => w > 36)) return false;      // hidden: nothing to measure
+  const hid = new Set(tbl.dataset.clMove ? clGet(tbl).h || [] : []);
+  if (!tbl.getBoundingClientRect().width) return false;      // not on screen: nothing to measure
+  const ws = [...row.cells].map((th) => (hid.has(th.dataset.cid) ? 0 : Math.max(36, Math.round((widths && widths[th.dataset.cid]) || th.getBoundingClientRect().width))));
+  if (!ws.some((w) => w > 36)) return false;
   clUnfreeze(tbl);
   const cg = document.createElement("colgroup");
   cg.className = "cl-cg";
@@ -7725,24 +7726,23 @@ function clEnhance(root) {
       th.appendChild(h);
     }
     const L = clGet(tbl);
-    if (L.o || L.w) clApply(tbl);
-    // the sort you last picked (only where the page doesn't sort on the server)
-    if (L.s && !row.querySelector("[data-sort]")) {
-      const th = [...row.cells].find((x) => x.dataset.cid === L.s.id);
-      if (th) clientSort(th, L.s.dir);
-    }
+    if (L.o || L.w || L.h) clApply(tbl);
     clResetShow(tbl);
+    clTools(tbl);
+    clStyleApply(tbl);
+    // the sort, filters, groups, pinned rows, totals and colour scales you last picked (16.9)
+    if (clNeedsRefresh(L)) clRefresh(tbl);
   }
 }
 // "Reset columns" beside the table's CSV button, while its layout has been changed
 function clResetShow(tbl) {
   let b = tbl._clReset;
-  const L = clGet(tbl), on = !!(L.o || L.w || L.s);
+  const L = clGet(tbl), on = Object.keys(L).some((k) => k !== "t");
   if (!b && on) {
     b = document.createElement("button");
     b.type = "button"; b.className = "btn sm cl-reset";
-    b.textContent = "Reset columns";
-    b.dataset.tip = "Put this table's columns back in their usual order, width and sort";
+    b.textContent = "Reset table";
+    b.dataset.tip = "Put this table back as standard: its columns, sort, filters, groups, totals and colours";
     b.onclick = () => { const all = clAll(); delete all[tbl.dataset.clk]; clWrite(all); render(); };
     tbl._clReset = b;
     const csv = [...document.querySelectorAll(".btn-csv")].find((x) => x._tbl === tbl);
@@ -7809,7 +7809,7 @@ document.addEventListener("pointerup", () => {
   document.body.classList.remove("cl-sizing", "cl-moving");
   if (d.kind === "size") {
     CL_EAT_CLICK = true; setTimeout(() => (CL_EAT_CLICK = false), 0);
-    if (d.nw) { const w = Object.assign({}, clGet(d.tbl).w || {}); w[d.th.dataset.cid] = d.nw; clRemember(d.tbl, { w }); }
+    if (d.nw) { const w = Object.assign({}, clGet(d.tbl).w || {}); w[d.th.dataset.cid] = d.nw; clRemember(d.tbl, { w }); clStyleApply(d.tbl); }
     return;
   }
   if (d.kind !== "move") return;
@@ -7826,6 +7826,7 @@ document.addEventListener("pointerup", () => {
   clOrderRows(d.tbl, ids);
   if (frozen) clFreeze(d.tbl, widths);
   clRemember(d.tbl, { o: ids });
+  clStyleApply(d.tbl);
 });
 document.addEventListener("click", (e) => { if (CL_EAT_CLICK && e.target.closest("thead")) { e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener("dblclick", (e) => {
@@ -7840,6 +7841,7 @@ document.addEventListener("dblclick", (e) => {
 function filterTable(inp) {
   const tbl = inp._tbl, q = inp.value.trim().toLowerCase();
   if (!tbl || !tbl.tBodies[0]) return;
+  if (tbl.dataset.clk && !clPaged(tbl)) { tbl._q = q; tbl._qInp = inp; clRefresh(tbl); return; }
   let shown = 0, total = 0, keep = true;
   for (const tr of tbl.tBodies[0].rows) {
     const fold = tr.cells.length === 1 && tr.cells[0].colSpan > 1;
@@ -8286,7 +8288,7 @@ function settingsPage() {
       `<select id="set-side"><option value="full">Full</option><option value="mini">Icons only</option><option value="hidden">Hidden</option></select>`),
     row("Rows per page", "How many rows long tables show at once. You can also change it under any table.",
       `<select id="set-rows"><option value="">Standard (50, or 100 for All tables)</option>${PAGE_SIZES.map((n) => `<option value="${n}" ${prefPageSize() === n ? "selected" : ""}>${fNum(n)}</option>`).join("")}</select>`),
-    row("Table columns", "Drag a column heading sideways to move it, or the edge of a heading to resize it. Each table remembers its layout and the sort you last picked.",
+    row("Tables", "Drag a heading to move a column or its edge to resize it; ⋮ on a heading sorts, filters, groups, colours, pins or hides that column, and Table ▾ has columns, totals, compact rows, saved views, copy and Excel. Each table remembers how you leave it.",
       `<span class="muted small" id="set-cl-n">${(() => { const n = Object.keys(clAll()).length; return n ? `${fNum(n)} table${n === 1 ? "" : "s"} laid out your way` : "All tables as standard"; })()}</span> <button class="btn sm" id="set-cl-reset" ${Object.keys(clAll()).length ? "" : "disabled"}>Reset all tables</button>`),
     row("Charts open showing", "The time range charts start on. Each chart still has its own range buttons.",
       `<select id="set-range"><option value="all" ${cr === "all" ? "selected" : ""}>All of the history</option>
@@ -8433,7 +8435,7 @@ settingsPage.after = (route) => {
   $("#set-season-d").onchange = saveSeason;
   $("#set-season-series").onchange = (e) => save("hrm.seasonSeries", e.target.checked ? "1" : "0");
   $("#set-side").value = sideMenuMode();
-  $("#set-cl-reset").onclick = () => { clWrite({}); $("#set-cl-n").textContent = "All tables as standard"; $("#set-cl-reset").disabled = true; toast("✓ Every table's columns are back to standard."); };
+  $("#set-cl-reset").onclick = () => { clWrite({}); $("#set-cl-n").textContent = "All tables as standard"; $("#set-cl-reset").disabled = true; toast("✓ Every table is back to standard (saved views are kept)."); };
   $("#set-rows").onchange = (e) => { if (e.target.value) save("hrm.pageSize", e.target.value); else { try { localStorage.removeItem("hrm.pageSize"); } catch (er) { /* none */ } } };
   $("#set-side").onchange = (e) => setSideMenu(e.target.value);
   const st = $("#set-stable");
@@ -8939,4 +8941,633 @@ async function ctPreview() {
     if (seq === CT_PREV_SEQ && box.isConnected) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
   }
   box.classList.remove("dim");
+}
+
+// ------------------------------------------------------------------ 16.9: table tools
+// Every table the viewer can rearrange gets a ⋮ menu on each heading (sort, then-by, filter, group, colour scale, pin, hide)
+// and a "Table" menu beside its CSV button (columns, totals row, compact rows, pinned rows, saved views, copy, Excel, reset).
+// Everything is kept with the table's layout (see clRemember). Tables that load a page at a time from the viewer (lists with
+// a pager, or headings that sort on the server) keep the column options that only change how they look.
+let CL_UID = 0;
+const CL_STYLE = new Map();      // table uid → its <style> (hidden and pinned columns)
+const CL_VIEWS = "hrm.colViews";
+function clViewsAll() { try { return JSON.parse(localStorage.getItem(CL_VIEWS) || "{}") || {}; } catch (e) { return {}; } }
+function clViewsWrite(v) { try { localStorage.setItem(CL_VIEWS, JSON.stringify(v)); } catch (e) { /* this visit only */ } }
+const clIds = (tbl) => [...clHeadRow(tbl).cells].map((th) => th.dataset.cid);
+const clIsFold = (tr) => tr.cells.length === 1 && tr.cells[0].colSpan > 1;
+function clPaged(tbl) {
+  if (tbl._paged !== undefined) return tbl._paged;
+  const wrap = tbl.closest(".tbl-wrap, .wide-wrap, .grid-scroll") || tbl;
+  return (tbl._paged = !!(wrap.parentNode && wrap.parentNode.querySelector(":scope > .pager")) || !!clHeadRow(tbl).querySelector("[data-sort]"));
+}
+// the sort as a list of {id, dir} (16.8 kept a single one)
+function clSorts(L) { return !L.s ? [] : Array.isArray(L.s) ? L.s : [L.s]; }
+function clLabelOf(tbl, id) { const th = [...clHeadRow(tbl).cells].find((x) => x.dataset.cid === id); return th ? clLabel(th) || "this column" : id; }
+
+// ---- numbers in cells: what you see (the first line of the cell), in the units shown
+const CL_DEC = () => { const t = numFmt(1).format(1.5); return t.replace(/\d/g, "")[0] || "."; };
+const CL_GRP = () => { const t = numFmt(0).format(12345); return t.replace(/\d/g, "")[0] || ","; };
+function clFirstLine(td) {
+  if (!td) return "";
+  const t = td.innerText || td.textContent || "";
+  return (t.split("\n").find((x) => x.trim()) || "").replace(/[▲▼▸▾]/g, "").trim();
+}
+// a number from text: dates (as ms), race times (seconds), money and amounts with K/M/B, percentages, distances…
+function clNum(text) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t || /^[—–-]$/.test(t)) return null;
+  let m = t.match(/^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})/);
+  if (m && m[2] in MON) return { v: Date.UTC(+m[3], MON[m[2]], +m[1]), date: true };
+  m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return { v: Date.UTC(+m[1], +m[2] - 1, +m[3]), date: true };
+  m = t.match(/^(\d+):(\d{2}(?:\.\d+)?)/);
+  if (m) return { v: +m[1] * 60 + +m[2], time: true };
+  if (/^\d+\s?[-–]\s?\d/.test(t)) return null;      // a record or a range (3-1-0, 1,000–1,200 m), not one number
+  const dec = CL_DEC(), grp = CL_GRP();
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  m = t.match(new RegExp(`^([+\\-−]?)[^\\d+\\-−]{0,4}?([+\\-−]?)(\\d[\\d${esc(grp)}\\s\\u00a0\\u202f]*(?:${esc(dec)}\\d+)?)\\s*(?:([KMB])(?![A-Za-z]))?`));
+  if (!m) return null;
+  const neg = /[-−]/.test(m[1] + m[2]);
+  const n = parseFloat(m[3].split(grp).join("").replace(/[\s  ]/g, "").replace(dec, "."));
+  if (!isFinite(n)) return null;
+  return { v: (neg ? -1 : 1) * n * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[4] || "").toUpperCase()] || 1) };
+}
+// write a number the way a column shows its numbers (its currency, unit, K/M/B, decimals, race times, dates)
+function clFmtLike(samples, v, avg) {
+  if (!isNum(v)) return "—";
+  const s = samples.find((x) => clNum(x)) || "";
+  const p = clNum(s) || {};
+  if (p.date) return fDate(v / 1000);
+  if (p.time) {
+    const dp = ((s.match(/:\d{2}\.(\d+)/) || [])[1] || "").length;
+    const mm = Math.floor(v / 60), ss = v - mm * 60;
+    return `${mm}:${ss.toFixed(dp).padStart(dp ? dp + 3 : 2, "0")}`;
+  }
+  const dec = CL_DEC(), grp = CL_GRP();
+  const reNum = new RegExp(`^([+\\-−]?)([^\\d+\\-−]{0,4}?)([+\\-−]?)(\\d[\\d\\${grp}\\${dec}\\u00a0\\u202f]*\\d|\\d)(\\s*)(?:([KMB])(?![A-Za-z]))?(.*)$`);
+  const m = s.match(reNum);
+  const pre = m ? m[2] : "", short = samples.some((x) => { const y = x.match(reNum); return y && y[6]; });
+  let suf = m ? (m[6] ? "" : m[5]) + m[7].replace(/\s*·.*$/, "") : "";
+  if (/^(st|nd|rd|th)\b/.test(suf)) suf = "";      // places: an average place is just a number
+  const dps = samples.map((x) => { const y = x.match(reNum); if (!y || y[6]) return 0; const q = y[4].split(dec)[1]; return q ? q.replace(/\D/g, "").length : 0; });
+  const trim = (t) => (t.includes(dec) ? t.replace(/0+$/, "").replace(new RegExp(`\\${dec}$`), "") : t);
+  let body;
+  if (short) {
+    const a = Math.abs(v), u = a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
+    body = trim(numFmt(u[0] === 1 ? 0 : 2).format(a / u[0])) + u[1];
+  } else {
+    const dp = Math.min(3, Math.max(...dps, avg && !pre ? 1 : 0));
+    body = numFmt(dp).format(Math.abs(v));
+  }
+  return `${v < 0 ? "−" : ""}${pre}${body}${suf.length < 14 ? suf : ""}`;
+}
+// one column's values for the visible rows: what's shown in each cell, as numbers where they are numbers
+function clColValues(tbl, i, trs) {
+  const texts = [], nums = [];
+  let isDate = false, isTime = false;
+  for (const tr of trs) {
+    const t = clFirstLine(tr.cells[i]);
+    texts.push(t);
+    const n = clNum(t);
+    if (n) { nums.push(n.v); if (n.date) isDate = true; if (n.time) isTime = true; }
+  }
+  const filled = texts.filter((t) => t && !/^[—–-]$/.test(t)).length;
+  return { texts, nums, numeric: filled > 0 && nums.length >= filled * 0.8, isDate, isTime };
+}
+const CL_STATS = { sum: "Sum", avg: "Average", min: "Lowest", max: "Highest" };
+function clStat(nums, how) {
+  if (!nums.length) return null;
+  if (how === "sum") return nums.reduce((a, b) => a + b, 0);
+  if (how === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+  if (how === "min") return Math.min(...nums);
+  return Math.max(...nums);
+}
+// a row's key, to pin it: the first link in it (a horse, a race…) or its first cell
+function clRowKey(tr) {
+  const a = tr.querySelector("a[href^='#/']");
+  return a ? a.getAttribute("href") : "t:" + clFirstLine(tr.cells[0]).slice(0, 80);
+}
+
+// ---- the whole table, worked out again: filters and the quick search, the sort (one column or more), groups, pinned rows,
+// the totals row and colour scales
+function clRefresh(tbl) {
+  const tb = tbl.tBodies[0], head = clHeadRow(tbl);
+  if (!tb || !head || !tbl.dataset.clk) return;
+  const L = clGet(tbl), ids = clIds(tbl), n = ids.length, paged = clPaged(tbl);
+  tbl.querySelectorAll("tr.cl-gen").forEach((r) => r.remove());
+  // rows, each with the fold-out rows that belong to it
+  const ents = [];
+  for (const tr of [...tb.rows]) {
+    if (clIsFold(tr) && ents.length) { ents[ents.length - 1].f.push(tr); continue; }
+    if (tr._ci === undefined) tr._ci = (tbl._ciN = (tbl._ciN || 0) + 1);
+    ents.push({ tr, f: [] });
+  }
+  const col = (id) => ids.indexOf(id);
+  const F = paged ? {} : L.f || {}, q = (tbl._q || "").toLowerCase();
+  const pass = (e) => {
+    if (q && !e.tr.innerText.toLowerCase().includes(q)) return false;
+    for (const [id, f] of Object.entries(F)) {
+      const i = col(id);
+      if (i < 0) continue;
+      const t = clFirstLine(e.tr.cells[i]);
+      if (f.t === "v") { if (!f.vals.includes(t || "—")) return false; }
+      else if (f.t === "s") { if (!t.toLowerCase().includes(String(f.q || "").toLowerCase())) return false; }
+      else if (f.t === "n") {
+        const v = clNum(t);
+        if (!v) return false;
+        if (isNum(f.lo) && v.v < f.lo) return false;
+        if (isNum(f.hi) && v.v > f.hi) return false;
+      }
+    }
+    return true;
+  };
+  ents.forEach((e) => (e.ok = pass(e)));
+  // the sort: each column numeric or text, as the 16.8 sort worked it out (data-sv first)
+  const specs = paged ? [] : clSorts(L).filter((s) => col(s.id) >= 0);
+  const keyCache = new Map();
+  const keysFor = (id) => {
+    if (keyCache.has(id)) return keyCache.get(id);
+    const i = col(id);
+    const ks = ents.map((e) => { const td = e.tr.cells[i]; return !td ? { k: null } : td.dataset.sv !== undefined ? (td.dataset.sv === "" ? { k: null } : { k: +td.dataset.sv, num: true }) : sortKey(clFirstLine(td)); });
+    const ne = ks.filter((x) => x.k !== null), numeric = ne.length && ne.filter((x) => x.num).length >= ne.length * 0.6;
+    const vals = ks.map((x) => (numeric ? (x.num ? x.k : isNum(x.n2) ? x.n2 : null) : x.k === null ? null : String(x.k)));
+    const out = { vals, numeric };
+    keyCache.set(id, out);
+    return out;
+  };
+  const cmpBy = (id, dir) => {
+    const { vals, numeric } = keysFor(id);
+    return (a, b) => {
+      const va = vals[a.ix], vb = vals[b.ix];
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const c = numeric ? va - vb : va.localeCompare(vb, undefined, { numeric: true });
+      return dir === "asc" ? c : -c;
+    };
+  };
+  ents.forEach((e, ix) => (e.ix = ix));
+  const g = !paged && L.g && col(L.g) >= 0 ? L.g : null;
+  const cmps = [];
+  if (g) cmps.push(cmpBy(g, (specs.find((s) => s.id === g) || {}).dir || "asc"));
+  specs.forEach((s) => cmps.push(cmpBy(s.id, s.dir)));
+  const pins = new Set(paged ? [] : L.pr || []);
+  ents.forEach((e) => (e.pin = pins.size && pins.has(clRowKey(e.tr))));
+  ents.sort((a, b) => {
+    if (a.pin !== b.pin) return a.pin ? -1 : 1;
+    for (const c of cmps) { const r = c(a, b); if (r) return r; }
+    return a.tr._ci - b.tr._ci;
+  });
+  // headings: ▲▼ with the order when sorting by more than one column
+  [...head.cells].forEach((th) => {
+    th.querySelectorAll(".sarr").forEach((x) => x.remove());
+    if (th.hasAttribute("data-sort")) return;
+    delete th.dataset.cdir; th.removeAttribute("aria-sort");
+    const k = specs.findIndex((s) => s.id === th.dataset.cid);
+    if (k >= 0) {
+      th.dataset.cdir = specs[k].dir;
+      th.setAttribute("aria-sort", specs[k].dir === "asc" ? "ascending" : "descending");
+      th.insertAdjacentHTML("beforeend", `<span class="sarr"> ${specs[k].dir === "asc" ? "▲" : "▼"}${specs.length > 1 ? `<sup>${k + 1}</sup>` : ""}</span>`);
+    }
+    th.classList.toggle("cf-on", !!F[th.dataset.cid]);
+    th.classList.toggle("cl-grouped", th.dataset.cid === g);
+  });
+  // put the rows back in order, with group headings (and subtotals) and the rows filtered out at the end
+  const shown = ents.filter((e) => e.ok), gone = ents.filter((e) => !e.ok);
+  const mk = (cls, html) => { const tr = document.createElement("tr"); tr.className = "cl-gen " + cls; tr._clOk = true; tr.innerHTML = html; return tr; };
+  const how = !paged && L.tot ? L.tot : null;
+  const numericCols = new Map();
+  const colInfo = (i) => { if (!numericCols.has(i)) numericCols.set(i, clColValues(tbl, i, shown.map((e) => e.tr))); return numericCols.get(i); };
+  const statRow = (cls, trs, label) => {
+    const cells = ids.map((id, i) => {
+      const info = clColValues(tbl, i, trs), all = colInfo(i);
+      if (!all.numeric || !info.nums.length) return "<td></td>";
+      if (all.isDate && (how === "sum" || how === "avg")) return "<td></td>";
+      return `<td class="num"><b>${esc(clFmtLike(all.texts.filter(Boolean).slice(0, 30), clStat(info.nums, how), how === "avg"))}</b></td>`;
+    });
+    const lab = ids.findIndex((id, i) => !colInfo(i).numeric && !clHidden(tbl, id));
+    const at = lab >= 0 ? lab : ids.findIndex((id) => !clHidden(tbl, id));
+    if (at >= 0) cells[at] = `<td class="cl-totlab">${label}</td>`;
+    return mk(cls, cells.join(""));
+  };
+  const frag = document.createDocumentFragment();
+  let lastG, pinnedDone = false;
+  const gi = g ? col(g) : -1, collapsed = tbl._gc || (tbl._gc = new Set());
+  const groupMembers = new Map();
+  if (g) shown.forEach((e) => { if (e.pin) return; const k = clFirstLine(e.tr.cells[gi]) || "—"; if (!groupMembers.has(k)) groupMembers.set(k, []); groupMembers.get(k).push(e.tr); });
+  shown.forEach((e) => {
+    if (g && !e.pin) {
+      const k = clFirstLine(e.tr.cells[gi]) || "—";
+      if (k !== lastG) {
+        if (lastG !== undefined && how) frag.appendChild(statRow("cl-sub", groupMembers.get(lastG), `${CL_STATS[how]} · ${esc(lastG)}`));
+        lastG = k;
+        const ms = groupMembers.get(k);
+        frag.appendChild(mk("cl-grph", `<td colspan="${n}"><button type="button" class="cl-gtog" data-clg="${esc(k)}">${collapsed.has(k) ? "▸" : "▾"}</button> <span class="muted">${esc(clLabelOf(tbl, g))}:</span> <b>${esc(k)}</b> <span class="muted small">· ${fNum(ms.length)} row${ms.length === 1 ? "" : "s"}</span></td>`));
+      }
+    } else if (pins.size && !e.pin && !pinnedDone) { pinnedDone = true; }
+    const hide = g && !e.pin && collapsed.has(clFirstLine(e.tr.cells[gi]) || "—");
+    e.tr.classList.remove("cf-out", "tf-out");
+    e.tr.classList.toggle("cl-gcol", !!hide);
+    e.tr.classList.toggle("cl-pinned", !!e.pin);
+    frag.appendChild(e.tr);
+    e.f.forEach((f) => { f.classList.toggle("cl-gcol", !!hide); f.classList.remove("cf-out"); frag.appendChild(f); });
+  });
+  if (g && lastG !== undefined && how) frag.appendChild(statRow("cl-sub", groupMembers.get(lastG), `${CL_STATS[how]} · ${esc(lastG)}`));
+  const lastPin = shown.filter((e) => e.pin).pop();
+  ents.forEach((e) => e.tr.classList.remove("cl-pinlast"));
+  if (lastPin && shown.some((e) => !e.pin)) lastPin.tr.classList.add("cl-pinlast");
+  gone.forEach((e) => { e.tr.classList.add("cf-out"); e.tr.classList.remove("cl-pinned"); frag.appendChild(e.tr); e.f.forEach((f) => { f.classList.add("cf-out"); frag.appendChild(f); }); });
+  tb.appendChild(frag);
+  // "show latest" lists: the first few rows stay visible after sorting
+  const box = tbl.closest(".expand");
+  if (box) {
+    if (tbl._expN === undefined) tbl._expN = ents.filter((e) => !e.tr.classList.contains("more-row")).length;
+    const rows = [...tb.rows].filter((r) => !r.classList.contains("cl-gen") && !r.classList.contains("cf-out") && !clIsFold(r));
+    rows.forEach((r, i) => r.classList.toggle("more-row", i >= tbl._expN));
+  }
+  const rp = tbl.closest(".rpanel");
+  if (rp && rp.querySelector("[data-morerun]") && [...tb.rows].some((r) => r.classList.contains("more-run"))) {
+    [...tb.rows].filter((r) => !r.classList.contains("cl-gen")).forEach((r, i) => { r.classList.toggle("more-run", i >= 6); r.hidden = i >= 6; });
+  }
+  // the totals row
+  if (how && shown.length) {
+    let tf = tbl.tFoot;
+    if (!tf) { tf = tbl.createTFoot(); tf.classList.add("cl-gen-foot"); }
+    tf.appendChild(statRow("cl-tot", shown.map((e) => e.tr), `<select class="cl-totsel" aria-label="Totals row">${Object.entries(CL_STATS).map(([k, v]) => `<option value="${k}" ${k === how ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted small">of ${fNum(shown.length)} row${shown.length === 1 ? "" : "s"}</span>`));
+  }
+  // colour scales: green for the best of the rows shown, through to orange for the worst
+  tbl.querySelectorAll("td[data-clc]").forEach((td) => { td.style.backgroundColor = ""; td.removeAttribute("data-clc"); });
+  for (const [id, dir] of Object.entries(L.c || {})) {
+    const i = col(id);
+    if (i < 0) continue;
+    const vals = shown.map((e) => { const x = clNum(clFirstLine(e.tr.cells[i])); return x ? x.v : null; });
+    const ok = vals.filter(isNum);
+    if (ok.length < 2) continue;
+    const lo = Math.min(...ok), hi = Math.max(...ok);
+    if (hi === lo) continue;
+    shown.forEach((e, k) => {
+      if (!isNum(vals[k])) return;
+      let f = (vals[k] - lo) / (hi - lo);
+      if (dir === "lo") f = 1 - f;
+      const td = e.tr.cells[i];
+      // orange (worst) → pale → green (best)
+      const c = f >= 0.5 ? `rgba(46,170,110,${((f - 0.5) * 2 * 0.42 + 0.04).toFixed(3)})` : `rgba(240,140,50,${((0.5 - f) * 2 * 0.42 + 0.04).toFixed(3)})`;
+      td.style.backgroundColor = c; td.dataset.clc = "1";
+    });
+  }
+  // the quick search's count
+  const inp = tbl._qInp;
+  if (inp) { const nEl = inp.parentNode.querySelector(".tf-n"); if (nEl) nEl.textContent = q || Object.keys(F).length ? `${fNum(shown.length)} of ${fNum(ents.length)}` : ""; }
+  tbl.classList.toggle("filtering", !!q || Object.keys(F).length > 0);
+  clFiltNote(tbl, shown.length, ents.length);
+}
+// "Filtered: 12 of 80 rows · Clear filters" above a table with column filters
+function clFiltNote(tbl, shown, all) {
+  const L = clGet(tbl), F = clPaged(tbl) ? {} : L.f || {}, nF = Object.keys(F).length;
+  const wrap = tbl.closest(".tbl-wrap, .wide-wrap, .grid-scroll") || tbl;
+  let note = wrap.previousElementSibling && wrap.previousElementSibling.classList.contains("cl-fnote") ? wrap.previousElementSibling : null;
+  if (!nF) { if (note) note.remove(); return; }
+  if (!note) { note = document.createElement("div"); note.className = "cl-fnote"; wrap.parentNode.insertBefore(note, wrap); }
+  note._tbl = tbl;
+  note.innerHTML = `<span>Showing <b>${fNum(shown)}</b> of ${fNum(all)} rows · filtered by ${Object.keys(F).map((id) => `<button type="button" class="cl-fchip" data-clfx="${esc(id)}" title="Remove this filter">${esc(clLabelOf(tbl, id))} ✕</button>`).join(" ")}</span>
+    <button type="button" class="btn sm" data-clfx="*">Clear filters</button>`;
+}
+function clHidden(tbl, id) { return (clGet(tbl).h || []).includes(id); }
+// hidden and pinned columns, with a style of the table's own (they follow the columns' current order)
+function clStyleApply(tbl) {
+  if (!tbl._uid) { tbl._uid = ++CL_UID; tbl.classList.add("clt-" + tbl._uid); }
+  for (const [u, st] of CL_STYLE) if (!st._tbl.isConnected) { st.remove(); CL_STYLE.delete(u); }
+  let st = CL_STYLE.get(tbl._uid);
+  const L = clGet(tbl), ids = clIds(tbl), canMove = !!tbl.dataset.clMove;
+  const hid = canMove ? (L.h || []).filter((id) => ids.includes(id)) : [];
+  const pin = canMove ? (L.pin || []).filter((id) => ids.includes(id) && !hid.includes(id)) : [];
+  const sel = (k) => `.clt-${tbl._uid} > thead > tr:last-child > :nth-child(${k}), .clt-${tbl._uid} > tbody > tr > :nth-child(${k}):not([colspan]), .clt-${tbl._uid} > tfoot > tr > :nth-child(${k}):not([colspan])`;
+  let css = hid.map((id) => `${sel(ids.indexOf(id) + 1)} { display: none; }`).join("\n");
+  // pinned columns stay on the left while a wide table scrolls sideways
+  if (pin.length) {
+    const head = clHeadRow(tbl);
+    let left = 0;
+    ids.forEach((id, i) => {
+      if (!pin.includes(id)) return;
+      css += `\n${sel(i + 1)} { position: sticky; left: ${left}px; z-index: 2; background: var(--panel); box-shadow: inset -1px 0 0 var(--line); }`;
+      left += head.cells[i].getBoundingClientRect().width || 120;
+    });
+  }
+  if (!css) { if (st) { st.remove(); CL_STYLE.delete(tbl._uid); } }
+  else {
+    if (!st) { st = document.createElement("style"); st._tbl = tbl; document.head.appendChild(st); CL_STYLE.set(tbl._uid, st); }
+    st.textContent = css;
+  }
+  tbl.classList.toggle("cl-compact", !!L.dens);
+}
+window.addEventListener("resize", () => { for (const st of CL_STYLE.values()) if (st._tbl.isConnected && (clGet(st._tbl).pin || []).length) clStyleApply(st._tbl); });
+// after anything changes: save it, then lay the table out again
+function clSet(tbl, patch, opts) {
+  clRemember(tbl, patch);
+  if (opts && opts.order) { clUnfreeze(tbl); clApply(tbl); }
+  clStyleApply(tbl);
+  if (!clPaged(tbl) || "c" in patch) clRefresh(tbl);
+  clMenuClose();
+}
+function clNeedsRefresh(L) { return !!(clSorts(L).length || (L.f && Object.keys(L.f).length) || L.g || L.tot || (L.c && Object.keys(L.c).length) || (L.pr && L.pr.length)); }
+
+// ---- the menus
+let CL_MENU = null;
+function clMenuClose() { if (CL_MENU) { CL_MENU.remove(); CL_MENU = null; } }
+function clMenuOpen(anchor, html, tbl, ctx) {
+  clMenuClose();
+  const m = document.createElement("div");
+  m.className = "cl-menu"; m.innerHTML = html; m._tbl = tbl; m._ctx = ctx || {};
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  let x = Math.min(window.innerWidth - w - 8, Math.max(8, r.right - w)), y = r.bottom + 4;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 4);
+  Object.assign(m.style, { left: x + "px", top: y + "px" });
+  CL_MENU = m;
+  const f = m.querySelector("input:not([type=checkbox]), select"); if (f && ctx && ctx.focus) f.focus();
+  return m;
+}
+document.addEventListener("pointerdown", (e) => { if (CL_MENU && !e.target.closest(".cl-menu, .cl-mbtn, .cl-tbtn")) clMenuClose(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && CL_MENU) clMenuClose(); });
+window.addEventListener("hashchange", clMenuClose);
+const clItem = (act, label, opts = {}) => `<button type="button" class="cl-mi${opts.on ? " on" : ""}" data-clact="${act}" ${opts.v !== undefined ? `data-v="${esc(opts.v)}"` : ""} ${opts.off ? `disabled title="${esc(opts.off)}"` : ""}>${label}</button>`;
+const CL_PAGED_NOTE = "This table loads a page at a time, so the viewer can't filter, group or total it here: use the filters above it";
+// a column's menu
+function clColMenu(btn) {
+  const th = btn.closest("th"), tbl = th.closest("table"), id = th.dataset.cid, L = clGet(tbl), paged = clPaged(tbl), ids = clIds(tbl), i = ids.indexOf(id);
+  const rows = [...tbl.tBodies[0].rows].filter((r) => !clIsFold(r) && !r.classList.contains("cl-gen"));
+  const info = clColValues(tbl, i, rows), specs = clSorts(L), f = (L.f || {})[id], canMove = !!tbl.dataset.clMove;
+  const sortI = specs.findIndex((s) => s.id === id), server = th.hasAttribute("data-sort");
+  const off = paged ? CL_PAGED_NOTE : "";
+  let html = `<div class="cl-mh">${esc(clLabel(th) || "Column")}</div>`;
+  if (!server) {
+    html += clItem("sort", `▲ Sort ${info.numeric ? (info.isDate ? "oldest first" : info.isTime ? "fastest first" : "smallest first") : "A to Z"}`, { v: "asc", on: specs.length === 1 && sortI === 0 && specs[0].dir === "asc" })
+      + clItem("sort", `▼ Sort ${info.numeric ? (info.isDate ? "newest first" : info.isTime ? "slowest first" : "biggest first") : "Z to A"}`, { v: "desc", on: specs.length === 1 && sortI === 0 && specs[0].dir === "desc" });
+    if (specs.length && !(specs.length === 1 && sortI === 0)) html += clItem("then", sortI >= 0 ? "Remove from the sort" : `Then by this ${info.numeric ? "(▼)" : "(▲)"}<span class="cl-k">Shift-click a heading</span>`, { v: sortI >= 0 ? "x" : info.numeric ? "desc" : "asc" });
+    html += "<hr>";
+  }
+  // filter
+  html += `<div class="cl-sec"><div class="cl-st">Filter</div>`;
+  if (paged) html += `<div class="small muted">${CL_PAGED_NOTE}.</div>`;
+  else if (info.numeric) {
+    const vals = info.nums.slice().sort((a, b) => a - b), ex = info.texts.find(Boolean) || "";
+    html += `<div class="cl-frow"><input type="text" data-clf="lo" placeholder="From ${esc(vals.length ? clFmtLike([ex], vals[0]) : "")}" value="${f && isNum(f.lo) ? esc(clFmtLike([ex], f.lo)) : ""}"><span class="muted small">to</span>
+      <input type="text" data-clf="hi" placeholder="${esc(vals.length ? clFmtLike([ex], vals[vals.length - 1]) : "")}" value="${f && isNum(f.hi) ? esc(clFmtLike([ex], f.hi)) : ""}"></div>
+      <div class="small muted">${info.isDate ? "Dates like 1 Jan 2018" : info.isTime ? "Times like 2:01.5" : "Type it as the table shows it, e.g. " + esc(ex || "100")}</div>
+      <div class="cl-frow">${clItem("fnum", "Apply")}${f ? clItem("fclear", "Clear") : ""}</div>`;
+  } else {
+    const counts = new Map();
+    info.texts.forEach((t) => counts.set(t || "—", (counts.get(t || "—") || 0) + 1));
+    const vals = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+    const pick = f && f.t === "v" ? new Set(f.vals) : null;
+    if (vals.length <= 300) {
+      html += `<input type="search" class="cl-fq" placeholder="Find a value" aria-label="Find a value">
+        <div class="cl-vals">${vals.map(([v, c]) => `<label><input type="checkbox" data-clv="${esc(v)}" ${!pick || pick.has(v) ? "checked" : ""}> <span>${esc(v)}</span> <span class="muted small">${fNum(c)}</span></label>`).join("")}</div>
+        <div class="cl-frow">${clItem("fall", "All")}${clItem("fnone", "None")}<span class="grow"></span>${clItem("fvals", "Apply")}</div>`;
+    } else {
+      html += `<div class="cl-frow"><input type="text" data-clf="q" placeholder="Contains…" value="${f && f.t === "s" ? esc(f.q) : ""}">${clItem("fstr", "Apply")}</div>`;
+    }
+    if (f) html += clItem("fclear", "Clear this filter");
+  }
+  html += `</div><hr>`;
+  html += clItem("group", L.g === id ? "Stop grouping" : "Group rows by this column", { off, v: L.g === id ? "" : id });
+  if (info.numeric) {
+    const c = (L.c || {})[id];
+    html += `<div class="cl-sec"><div class="cl-st">Colour scale</div><div class="cl-frow">${clItem("colour", "Off", { v: "", on: !c })}${clItem("colour", info.isTime ? "Faster is better" : "Higher is better", { v: "hi", on: c === "hi" && !info.isTime || c === "lo" && info.isTime })}${clItem("colour", info.isTime ? "Slower is better" : "Lower is better", { v: "lo", on: c === "lo" && !info.isTime || c === "hi" && info.isTime })}</div></div>`;
+  }
+  html += "<hr>";
+  if (canMove) {
+    html += clItem("pin", (L.pin || []).includes(id) ? "Unpin from the left" : "Pin to the left", { v: (L.pin || []).includes(id) ? "0" : "1" });
+    html += clItem("hide", "Hide this column", { off: ids.filter((x) => !(L.h || []).includes(x)).length <= 1 ? "One column has to stay" : "" });
+  }
+  html += clItem("fit", "Natural width");
+  clMenuOpen(btn, html, tbl, { id, numeric: info.numeric, isTime: info.isTime, ex: info.texts.find(Boolean) || "" });
+}
+// the table's menu (beside its CSV button)
+function clTableMenu(btn) {
+  const tbl = btn._tbl, L = clGet(tbl), paged = clPaged(tbl), ids = clIds(tbl), canMove = !!tbl.dataset.clMove, off = paged ? CL_PAGED_NOTE : "";
+  const views = clViewsAll()[tbl.dataset.clk] || {};
+  let html = `<div class="cl-mh">Table</div>`;
+  if (canMove) html += `<div class="cl-sec"><div class="cl-st">Columns <span class="muted small">untick to hide</span></div><div class="cl-vals cl-cols">${ids.map((id) =>
+    `<label><input type="checkbox" data-clcol="${esc(id)}" ${(L.h || []).includes(id) ? "" : "checked"}> <span>${esc(clLabelOf(tbl, id) || id)}</span>${(L.pin || []).includes(id) ? ' <span class="muted small">pinned</span>' : ""}</label>`).join("")}</div></div><hr>`;
+  html += `<div class="cl-sec"><div class="cl-st">Totals row</div><div class="cl-frow">${clItem("tot", "Off", { v: "", on: !L.tot, off })}${Object.entries(CL_STATS).map(([k, v]) => clItem("tot", v, { v: k, on: L.tot === k, off })).join("")}</div></div>`;
+  html += clItem("dens", L.dens ? "✓ Compact rows" : "Compact rows");
+  html += clItem("unpinrows", (L.pr || []).length ? `Unpin ${fNum(L.pr.length)} pinned row${L.pr.length === 1 ? "" : "s"}` : "Pin rows: right-click a row", { off: (L.pr || []).length && !paged ? "" : paged ? off : "Right-click a row to keep it at the top" });
+  html += `<hr><div class="cl-sec"><div class="cl-st">Saved views</div>${Object.keys(views).length ? `<div class="cl-views">${Object.keys(views).map((v) => `<span class="cl-view">${clItem("view", esc(v), { v })}<button type="button" class="cl-vdel" data-clact="vdel" data-v="${esc(v)}" title="Delete this view">✕</button></span>`).join("")}</div>` : '<div class="small muted">None yet</div>'}
+    <div class="cl-frow"><input type="text" data-clvname placeholder="Name this view" maxlength="40">${clItem("vsave", "Save")}</div></div><hr>`;
+  html += clItem("copy", "Copy the table <span class=\"cl-k\">to paste into a spreadsheet</span>") + clItem("xlsx", "Download as Excel (.xlsx)") + clItem("reset", "Reset the table", { off: Object.keys(L).filter((k) => k !== "t").length ? "" : "It's already as standard" });
+  clMenuOpen(btn, html, tbl, {});
+}
+// a row's menu (right-click): pin it to the top
+document.addEventListener("contextmenu", (e) => {
+  const tr = e.target.closest && e.target.closest("table.data[data-clk] > tbody > tr");
+  if (!tr || clIsFold(tr) || tr.classList.contains("cl-gen") || e.target.closest("a, input, select, button")) return;
+  const tbl = tr.closest("table");
+  if (clPaged(tbl)) return;
+  e.preventDefault();
+  const pinned = (clGet(tbl).pr || []).includes(clRowKey(tr));
+  const a = document.createElement("span");
+  Object.assign(a.style, { position: "fixed", left: e.clientX + "px", top: e.clientY + "px", width: "1px", height: "1px" });
+  document.body.appendChild(a);
+  clMenuOpen(a, clItem(pinned ? "rowunpin" : "rowpin", pinned ? "Unpin this row" : "📌 Pin this row to the top"), tbl, { row: clRowKey(tr) });
+  a.remove();
+});
+// the ⋮ is caught before the heading's own click (which may sort on the server)
+document.addEventListener("click", (e) => {
+  const mb = e.target.closest && e.target.closest(".cl-mbtn");
+  if (!mb) return;
+  e.preventDefault(); e.stopPropagation();
+  if (CL_MENU && CL_MENU._ctx.btn === mb) return clMenuClose();
+  clColMenu(mb); CL_MENU._ctx.btn = mb;
+}, true);
+document.addEventListener("click", (e) => {
+  const tb = e.target.closest(".cl-tbtn");
+  if (tb) { e.preventDefault(); if (CL_MENU && CL_MENU._ctx.btn === tb) return clMenuClose(); clTableMenu(tb); CL_MENU._ctx.btn = tb; return; }
+  const gt = e.target.closest(".cl-gtog");
+  if (gt) { const tbl = gt.closest("table"), k = gt.dataset.clg, s = tbl._gc || (tbl._gc = new Set()); if (s.has(k)) s.delete(k); else s.add(k); clRefresh(tbl); return; }
+  const fx = e.target.closest("[data-clfx]");
+  if (fx) { const note = fx.closest(".cl-fnote"), tbl = note && note._tbl; if (!tbl) return; const f = Object.assign({}, clGet(tbl).f || {}); if (fx.dataset.clfx === "*") clSet(tbl, { f: undefined }); else { delete f[fx.dataset.clfx]; clSet(tbl, { f }); } return; }
+  const it = e.target.closest(".cl-menu [data-clact]");
+  if (!it || !CL_MENU) return;
+  const m = CL_MENU, tbl = m._tbl, ctx = m._ctx, L = clGet(tbl), act = it.dataset.clact, v = it.dataset.v;
+  const id = ctx.id;
+  switch (act) {
+    case "sort": return clSet(tbl, { s: [{ id, dir: v }] });
+    case "then": { let s = clSorts(L).filter((x) => x.id !== id); if (v !== "x") s = s.concat([{ id, dir: v }]); return clSet(tbl, { s: s.length ? s : undefined }); }
+    case "fnum": {
+      const lo = clNum(m.querySelector("[data-clf=lo]").value), hi = clNum(m.querySelector("[data-clf=hi]").value);
+      const f = Object.assign({}, L.f || {});
+      if (!lo && !hi) delete f[id]; else f[id] = { t: "n", lo: lo ? lo.v : null, hi: hi ? hi.v : null };
+      return clSet(tbl, { f });
+    }
+    case "fstr": { const q = m.querySelector("[data-clf=q]").value.trim(), f = Object.assign({}, L.f || {}); if (q) f[id] = { t: "s", q }; else delete f[id]; return clSet(tbl, { f }); }
+    case "fall": case "fnone": m.querySelectorAll("[data-clv]").forEach((c) => { if (!c.closest("label").hidden) c.checked = act === "fall"; }); return;
+    case "fvals": {
+      const all = [...m.querySelectorAll("[data-clv]")], on = all.filter((c) => c.checked).map((c) => c.dataset.clv), f = Object.assign({}, L.f || {});
+      if (on.length === all.length) delete f[id]; else f[id] = { t: "v", vals: on };
+      return clSet(tbl, { f });
+    }
+    case "fclear": { const f = Object.assign({}, L.f || {}); delete f[id]; return clSet(tbl, { f }); }
+    case "group": return clSet(tbl, { g: v || undefined });
+    case "colour": {
+      const c = Object.assign({}, L.c || {});
+      // for times the faster (smaller) one is better: "hi" means higher is better
+      const want = v === "" ? null : ctx.isTime ? (v === "hi" ? "lo" : "hi") : v;
+      if (want) c[id] = want; else delete c[id];
+      return clSet(tbl, { c });
+    }
+    case "pin": {
+      let pin = (L.pin || []).filter((x) => x !== id);
+      if (v === "1") {
+        pin.push(id);
+        // pinned columns go first, in the order they were pinned
+        const ids = clIds(tbl), order = pin.concat(ids.filter((x) => !pin.includes(x)));
+        return clSet(tbl, { pin, o: order }, { order: true });
+      }
+      return clSet(tbl, { pin: pin.length ? pin : undefined });
+    }
+    case "hide": return clSet(tbl, { h: (L.h || []).concat([id]) }, { order: true });
+    case "fit": { const w = Object.assign({}, L.w || {}); delete w[id]; return clSet(tbl, { w }, { order: true }); }
+    case "tot": return clSet(tbl, { tot: v || undefined });
+    case "dens": return clSet(tbl, { dens: L.dens ? undefined : 1 });
+    case "unpinrows": return clSet(tbl, { pr: undefined });
+    case "rowpin": return clSet(tbl, { pr: (L.pr || []).concat([ctx.row]).slice(-50) });
+    case "rowunpin": return clSet(tbl, { pr: (L.pr || []).filter((x) => x !== ctx.row) });
+    case "vsave": {
+      const name = m.querySelector("[data-clvname]").value.trim();
+      if (!name) return m.querySelector("[data-clvname]").focus();
+      const all = clViewsAll(), cur = Object.assign({}, L); delete cur.t;
+      all[tbl.dataset.clk] = Object.assign(all[tbl.dataset.clk] || {}, { [name]: cur });
+      clViewsWrite(all); clMenuClose(); toast(`✓ Saved the view “${esc(name)}”.`); return;
+    }
+    case "view": {
+      const view = (clViewsAll()[tbl.dataset.clk] || {})[v];
+      if (!view) return;
+      const all = clAll(); all[tbl.dataset.clk] = Object.assign({}, view, { t: Date.now() }); clWrite(all);
+      clMenuClose(); render(); return;
+    }
+    case "vdel": { const all = clViewsAll(); if (all[tbl.dataset.clk]) { delete all[tbl.dataset.clk][v]; if (!Object.keys(all[tbl.dataset.clk]).length) delete all[tbl.dataset.clk]; } clViewsWrite(all); clTableMenu(m._ctx.btn || tbl._clTBtn); return; }
+    case "copy": {
+      const tsv = tableMatrix(tbl).map((r) => r.map((c) => String(c).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
+      const done = () => { clMenuClose(); toast("✓ Copied: paste it into a spreadsheet."); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tsv).then(done, () => { clCopyFallback(tsv); done(); });
+      else { clCopyFallback(tsv); done(); }
+      return;
+    }
+    case "xlsx": {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(xlsxBlob(tableMatrix(tbl), csvName(tbl).replace(/\.csv$/, "").slice(0, 31)));
+      a.download = csvName(tbl).replace(/\.csv$/, ".xlsx"); document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000); clMenuClose(); return;
+    }
+    case "reset": { const all = clAll(); delete all[tbl.dataset.clk]; clWrite(all); clMenuClose(); render(); return; }
+  }
+});
+document.addEventListener("change", (e) => {
+  const c = e.target.closest && e.target.closest(".cl-menu [data-clcol]");
+  if (c) {
+    const m = CL_MENU, tbl = m._tbl, L = clGet(tbl);
+    let h = (L.h || []).filter((x) => x !== c.dataset.clcol);
+    if (!c.checked) h.push(c.dataset.clcol);
+    if (h.length >= clIds(tbl).length) { c.checked = true; return toast("One column has to stay."); }
+    clRemember(tbl, { h: h.length ? h : undefined }); clUnfreeze(tbl); clApply(tbl); clStyleApply(tbl); clRefresh(tbl);
+    return;
+  }
+  const ts = e.target.closest && e.target.closest("select.cl-totsel");
+  if (ts) clSet(ts.closest("table"), { tot: ts.value });
+});
+document.addEventListener("input", (e) => {
+  const q = e.target.closest && e.target.closest(".cl-menu .cl-fq");
+  if (!q) return;
+  const t = q.value.trim().toLowerCase();
+  CL_MENU.querySelectorAll(".cl-vals label").forEach((l) => (l.hidden = !!t && !l.textContent.toLowerCase().includes(t)));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !CL_MENU || !e.target.closest(".cl-menu")) return;
+  const b = CL_MENU.querySelector(e.target.matches("[data-clvname]") ? "[data-clact=vsave]" : "[data-clact=fnum], [data-clact=fstr], [data-clact=fvals]");
+  if (b) { e.preventDefault(); b.click(); }
+});
+function clCopyFallback(text) {
+  const t = document.createElement("textarea");
+  t.value = text; Object.assign(t.style, { position: "fixed", left: "-9999px" });
+  document.body.appendChild(t); t.select();
+  try { document.execCommand("copy"); } catch (e) { /* nothing to do */ }
+  t.remove();
+}
+// the table as rows of values, as shown: hidden columns, filtered-out rows and the viewer's own rows left out
+function tableMatrix(tbl) {
+  const clean = (el) => (el.offsetParent !== null ? el.innerText : el.textContent).replace(/[▲▼▸▾⤓⋮]/g, "").replace(/\s*\n\s*(of \d)/g, " $1").replace(/\s*\n\s*/g, " · ").replace(/\s+/g, " ").trim();
+  const hr = tbl.tHead.rows, hid = new Set(clGet(tbl).h || []);
+  const hcells = [...hr[hr.length - 1].cells];
+  let head = hcells.map((c) => { const x = c.cloneNode(true); x.querySelectorAll(".cl-mbtn, .sarr, .cl-rs").forEach((y) => y.remove()); return clean(x); });
+  if (hr.length > 1) {
+    const grp = [];
+    for (const c of hr[0].cells) for (let i = 0; i < (c.colSpan || 1); i++) grp.push(c.textContent.trim());
+    head = head.map((h, i) => (grp[i] && h ? `${grp[i]} ${h}` : h));
+  }
+  const keep = head.map((h, i) => h !== "" && !(hcells[i].dataset.cid && hid.has(hcells[i].dataset.cid) && tbl.dataset.clMove));
+  const out = [head.filter((_, i) => keep[i])];
+  const trs = [...tbl.tBodies].filter((tb) => !tb.hidden).flatMap((tb) => [...tb.rows]);
+  for (const tr of trs) {
+    if (clIsFold(tr) || tr.classList.contains("cl-gen") || tr.classList.contains("cf-out") || tr.classList.contains("tf-out")) continue;
+    out.push([...tr.cells].filter((_, i) => keep[i]).map((td) => (td.dataset.csv !== undefined ? td.dataset.csv : clean(td))));
+  }
+  return out;
+}
+// a small Excel file (one sheet): numbers as numbers, the rest as text
+function xlsxBlob(rows, sheet) {
+  const X = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+  const colName = (i) => { let s = ""; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const data = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+    const ref = colName(ci) + (ri + 1), s = String(v ?? "");
+    return ri && /^-?\d+(\.\d+)?$/.test(s) && s.length < 16 ? `<c r="${ref}"><v>${s}</v></c>` : `<c r="${ref}" t="inlineStr"${ri === 0 ? ' s="1"' : ""}><is><t xml:space="preserve">${X(s)}</t></is></c>`;
+  }).join("")}</row>`).join("");
+  const files = {
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${X((sheet || "Sheet1").replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1")}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    "xl/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>`,
+    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetData>${data}</sheetData></worksheet>`,
+  };
+  return new Blob([zipStore(files)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+// a zip file without compression (enough for a spreadsheet)
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  const u16 = (v) => [v & 255, (v >>> 8) & 255], u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  for (const [name, text] of Object.entries(files)) {
+    const nb = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const local = new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nb.length), ...u16(0)]);
+    parts.push(local, nb, data);
+    central.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nb.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), nb);
+    off += local.length + nb.length + data.length;
+  }
+  const cdLen = central.reduce((a, b) => a + b.length, 0), n = Object.keys(files).length;
+  const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(n), ...u16(n), ...u32(cdLen), ...u32(off), ...u16(0)]);
+  return new Blob([...parts, ...central, end]);
+}
+// the ⋮ on each heading, and the Table button beside the CSV button
+function clTools(tbl) {
+  for (const th of clHeadRow(tbl).cells) {
+    if (th.querySelector(":scope > .cl-mbtn")) continue;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "cl-mbtn"; b.setAttribute("aria-label", "Column options"); b.title = "Sort, filter, group, colour, pin or hide this column";
+    b.textContent = "⋮";
+    th.appendChild(b);
+  }
+  if (tbl._clTBtn) return;
+  const t = document.createElement("button");
+  t.type = "button"; t.className = "btn sm cl-tbtn"; t._tbl = tbl;
+  t.innerHTML = "Table ▾"; t.dataset.tip = "Columns, totals, compact rows, pinned rows, saved views, copy and Excel";
+  tbl._clTBtn = t;
+  const csv = [...document.querySelectorAll(".btn-csv")].find((x) => x._tbl === tbl);
+  const reset = tbl._clReset;
+  const wrap = tbl.closest(".tbl-wrap, .wide-wrap, .grid-scroll") || tbl;
+  if (csv) csv.parentNode.insertBefore(t, csv);
+  else if (reset) reset.parentNode.insertBefore(t, reset.nextSibling);
+  else { const bar = document.createElement("div"); bar.className = "csv-bar"; bar.appendChild(t); wrap.parentNode.insertBefore(bar, wrap); }
 }
