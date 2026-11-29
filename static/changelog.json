@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.9.4",
+    "date": "2026-11-29",
+    "title": "Pages stay quick after an update from your save",
+    "changes": [
+      "After the viewer updates from your save (by hand or automatically), People overview and the stable Rankings open straight away. Their totals are now worked out while the update runs, before the new data is switched in; before, the first one opened afterwards read every race result again (20 seconds or more on a big save) and slowed other pages meanwhile.",
+      "Updates from your save build two fewer lookups on payments (the two added in 16.9.1 cover them), which takes back most of the time 16.9.1 added to each update."
+    ]
+  },
+  {
     "version": "16.9.3",
     "date": "2026-11-29",
     "title": "Fixes from a full test pass",

@@ -50,8 +50,7 @@ INDEXES = [
     ("races", "races_race_day_id"),
     ("races", "races_race_date_time"),
     ("races", "races_prize_money_total"),
-    ("transactions", "transaction_from_entity_id"),
-    ("transactions", "transaction_to_entity_id"),
+    # (transactions: the two lookups in MULTI_INDEXES below cover every payment query, 16.9.4)
     ("training_fee_months", "tfm_horse_id"),
     ("travel_history", "travel_history_entity_id"),
     ("breeding", "breeding_stallion_id"),
@@ -1110,6 +1109,19 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
         if META.get("compact"):
             meta["compact"] = META["compact"]
 
+    # 16.9.4: the People totals (People overview, Rankings) for the new data, worked out now so they're ready the moment
+    # it's swapped in, instead of the first page that needs them reading every race result again
+    set_job(step="Working out People totals", pct=94)
+    try:
+        pcon = sqlite3.connect(ro_uri(INCOMING_DB), uri=True)
+        try:
+            totals = po_scan_build(pcon, manager_tenures_build(pcon))
+        finally:
+            pcon.close()
+        po_disk_save(po_disk_sig(INCOMING_DB), totals)
+        totals = None
+    except Exception as e:
+        print("Couldn't work out the People totals ahead:", e)
     if cset["disk"]:
         # before the swap: pages keep reading the old stored data at full speed meanwhile (a file Windows is
         # compressing can hardly be read until it's done, so doing it after the swap would make pages hang)
@@ -4813,18 +4825,22 @@ def manager_tenures(con):
     the viewer credits a stable's race to every manager it had that day. Kept for the loaded save."""
     t = MGR_TENURE.get(DB_GEN)
     if t is None:
-        by_st, by_p = {}, {}
-        if has_table(con, "staff"):
-            for st, a, b, pid in con.execute("""select staff_stable_id, staff_start_date, staff_end_date, staff_person_id from staff
-                    where staff_current_role='Manager' and staff_stable_id>0 and staff_person_id>0"""):
-                a = a if a is not None else -1e18
-                b = b if b is not None else 1e18
-                by_st.setdefault(st, []).append((a, b, pid))
-                by_p.setdefault(pid, []).append((st, a, b))
-        t = (by_st, by_p)
+        t = manager_tenures_build(con)
         MGR_TENURE.clear()
         MGR_TENURE[DB_GEN] = t
     return t
+
+
+def manager_tenures_build(con):
+    by_st, by_p = {}, {}
+    if has_table(con, "staff"):
+        for st, a, b, pid in con.execute("""select staff_stable_id, staff_start_date, staff_end_date, staff_person_id from staff
+                where staff_current_role='Manager' and staff_stable_id>0 and staff_person_id>0"""):
+            a = a if a is not None else -1e18
+            b = b if b is not None else 1e18
+            by_st.setdefault(st, []).append((a, b, pid))
+            by_p.setdefault(pid, []).append((st, a, b))
+    return (by_st, by_p)
 
 
 def managers_on(by_st, stable, date, recorded):
@@ -4860,62 +4876,66 @@ def po_scan(con):
             PO_AGG.pop(k, None)
         sig = po_disk_sig()
         out = po_disk_load(sig)
-        if out is not None:
-            PO_AGG[key] = out
-            return out
-        rc = columns(con, "race_results")
-        want = ["race_result_person_jockey_id", "race_result_trainer_id", "race_result_stable_head_trainer_id", "race_result_stable_manager_id",
-                "race_result_stable_id"]
-        sel = ", ".join(c if c in rc else "null" for c in want)
-        grade = {}
-        if has_table(con, "races") and "races_type_of_race" in columns(con, "races"):
-            gi = {"G1": 0, "G2": 1, "G3": 2, "listed": 3}
-            grade = {rid: gi[t] for rid, t in con.execute(
-                "select races_race_id, races_type_of_race from races where races_type_of_race in ('G1','G2','G3','listed')")}
-        out = {"jockeys": {}, "trainers": {}, "managers": {}, "stables": {}}     # stables: for the stable rankings
-        J, T, M, S = out["jockeys"], out["trainers"], out["managers"], out["stables"]
-        years = {}
-        mgr = manager_tenures(con)[0]
-        mgr_from = {st: min(a for a, _, _ in lst) for st, lst in mgr.items()}     # races before anyone's job record: only the recorded manager
-
-        def add(d, pid, y, rk, cash, dt, g):
-            a = d.get((pid, y))
-            if a is None:
-                a = d[(pid, y)] = [0, 0, 0, 0, None, 0, 0, 0, 0]   # starts wins places prize last G1 G2 G3 listed
-            a[0] += 1
-            if rk is not None and 1 <= rk <= 3:
-                a[2] += 1
-                if rk == 1:
-                    a[1] += 1
-                    if g is not None:
-                        a[5 + g] += 1
-            if cash:
-                a[3] += cash
-            if dt is not None and (a[4] is None or dt > a[4]):
-                a[4] = dt
-        for j, tr, ht, mg, st, dt, rk, cash, rid in con.execute(
-                "select %s, race_result_date, race_result_rank, race_result_cash_received, race_result_race_id from race_results" % sel):
-            y = years.get(dt)
-            if y is None:
-                y = years[dt] = utc_year(dt) if dt is not None else None
-            g = grade.get(rid)
-            if j and j > 0:
-                add(J, j, y, rk, cash, dt, g)
-            if tr and tr > 0:
-                add(T, tr, y, rk, cash, dt, g)
-            if ht and ht > 0 and ht != tr:
-                add(T, ht, y, rk, cash, dt, g)
-            f0 = mgr_from.get(st)
-            if f0 is not None and dt is not None and dt >= f0:
-                for m in managers_on(mgr, st, dt, mg):
-                    add(M, m, y, rk, cash, dt, g)
-            elif mg and mg > 0:
-                add(M, mg, y, rk, cash, dt, g)
-            if st and st > 0:
-                add(S, st, y, rk, cash, dt, g)
+        if out is None:
+            out = po_scan_build(con, manager_tenures(con))
+            po_disk_save(sig, out)
         PO_AGG[key] = out
-        po_disk_save(sig, out)
         return out
+
+
+def po_scan_build(con, tenures):
+    """po_scan's work, for any connection (16.9.4: a load also runs it on the new data before it's swapped in)."""
+    rc = columns(con, "race_results")
+    want = ["race_result_person_jockey_id", "race_result_trainer_id", "race_result_stable_head_trainer_id", "race_result_stable_manager_id",
+            "race_result_stable_id"]
+    sel = ", ".join(c if c in rc else "null" for c in want)
+    grade = {}
+    if has_table(con, "races") and "races_type_of_race" in columns(con, "races"):
+        gi = {"G1": 0, "G2": 1, "G3": 2, "listed": 3}
+        grade = {rid: gi[t] for rid, t in con.execute(
+            "select races_race_id, races_type_of_race from races where races_type_of_race in ('G1','G2','G3','listed')")}
+    out = {"jockeys": {}, "trainers": {}, "managers": {}, "stables": {}}     # stables: for the stable rankings
+    J, T, M, S = out["jockeys"], out["trainers"], out["managers"], out["stables"]
+    years = {}
+    mgr = tenures[0]
+    mgr_from = {st: min(a for a, _, _ in lst) for st, lst in mgr.items()}     # races before anyone's job record: only the recorded manager
+
+    def add(d, pid, y, rk, cash, dt, g):
+        a = d.get((pid, y))
+        if a is None:
+            a = d[(pid, y)] = [0, 0, 0, 0, None, 0, 0, 0, 0]   # starts wins places prize last G1 G2 G3 listed
+        a[0] += 1
+        if rk is not None and 1 <= rk <= 3:
+            a[2] += 1
+            if rk == 1:
+                a[1] += 1
+                if g is not None:
+                    a[5 + g] += 1
+        if cash:
+            a[3] += cash
+        if dt is not None and (a[4] is None or dt > a[4]):
+            a[4] = dt
+    for j, tr, ht, mg, st, dt, rk, cash, rid in con.execute(
+            "select %s, race_result_date, race_result_rank, race_result_cash_received, race_result_race_id from race_results" % sel):
+        y = years.get(dt)
+        if y is None:
+            y = years[dt] = utc_year(dt) if dt is not None else None
+        g = grade.get(rid)
+        if j and j > 0:
+            add(J, j, y, rk, cash, dt, g)
+        if tr and tr > 0:
+            add(T, tr, y, rk, cash, dt, g)
+        if ht and ht > 0 and ht != tr:
+            add(T, ht, y, rk, cash, dt, g)
+        f0 = mgr_from.get(st)
+        if f0 is not None and dt is not None and dt >= f0:
+            for m in managers_on(mgr, st, dt, mg):
+                add(M, m, y, rk, cash, dt, g)
+        elif mg and mg > 0:
+            add(M, mg, y, rk, cash, dt, g)
+        if st and st > 0:
+            add(S, st, y, rk, cash, dt, g)
+    return out
 
 
 # 16.9.1: the scan above reads every race result (several seconds on a big save, and it slows every other page while it runs),
@@ -4927,9 +4947,9 @@ def po_disk_path():
     return os.path.join(os.path.dirname(CURRENT_DB), "people-totals.cache")
 
 
-def po_disk_sig():
+def po_disk_sig(db=None):
     try:
-        st = os.stat(CURRENT_DB)
+        st = os.stat(db or CURRENT_DB)
         return [PO_DISK_VER, st.st_size, st.st_mtime_ns]
     except OSError:
         return None
@@ -9130,7 +9150,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.3"
+VERSION = "16.9.4"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
