@@ -3663,9 +3663,17 @@ def notes_import(data):
             cur = {"v": 2, "tags": [], "items": {}}
         have = {t["id"]: t for t in cur.get("tags", [])}
         for t in src.get("tags") or []:
-            if isinstance(t, dict) and t.get("id") and t["id"] not in have and len(cur["tags"]) < TAGS_MAX:
-                cur["tags"].append({k: t.get(k) for k in ("id", "name", "color", "icon")})
-                have[t["id"]] = t
+            if not isinstance(t, dict):
+                continue
+            # 16.9.5: only a tag's plain fields come in from a backup file (a colour or icon is one of the viewer's own)
+            tid = re.sub(r"[^A-Za-z0-9_-]", "", str(t.get("id") or ""))[:40]
+            if tid and tid not in have and len(cur["tags"]) < TAGS_MAX:
+                row = {"id": tid, "name": str(t.get("name") or tid).strip()[:TAG_MAX] or tid,
+                       "color": t.get("color") if t.get("color") in TAG_COLORS else TAG_COLORS[len(cur["tags"]) % len(TAG_COLORS)]}
+                if isinstance(t.get("icon"), str) and re.fullmatch(r"[a-z]{1,20}", t["icon"]):
+                    row["icon"] = t["icon"]
+                cur["tags"].append(row)
+                have[tid] = row
         added = 0
         for k, it in src["items"].items():
             if not isinstance(it, dict) or not re.match(r"^horse:-?\d+$", k):
@@ -3675,13 +3683,15 @@ def notes_import(data):
             seen = {(n.get("text"), n.get("at")) for n in log}
             nmax = max([to_int(str(n.get("id", ""))[1:], 0) for n in log] + [0])
             for n in it.get("log") or ([{"text": it["note"], "at": it.get("updated")}] if it.get("note") else []):
-                if (n.get("text"), n.get("at")) in seen or not n.get("text"):
+                if not isinstance(n, dict) or (n.get("text"), n.get("at")) in seen or not n.get("text"):
                     continue
                 nmax += 1
-                log.append({"id": "n%d" % nmax, "text": str(n["text"])[:NOTE_MAX], "at": n.get("at") or time.time(), "gd": n.get("gd"), "edited": n.get("edited")})
+                num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+                log.append({"id": "n%d" % nmax, "text": str(n["text"])[:NOTE_MAX], "at": num(n.get("at")) or time.time(), "gd": num(n.get("gd")), "edited": num(n.get("edited"))})
                 added += 1
-            mine["tags"] = sorted(set(mine.get("tags") or []) | {x for x in it.get("tags") or [] if x in have})
-            mine["updated"] = max(mine.get("updated") or 0, it.get("updated") or 0) or time.time()
+            mine["tags"] = sorted(set(mine.get("tags") or []) | {x for x in (it.get("tags") if isinstance(it.get("tags"), list) else []) if isinstance(x, str) and x in have})
+            upd = it.get("updated") if isinstance(it.get("updated"), (int, float)) else 0
+            mine["updated"] = max(mine.get("updated") or 0, upd) or time.time()
         write_json(notes_path(), cur)
     NOTES_REV[0] += 1
     return {"ok": True, "notes_added": added, "horses": len(src["items"]), "tags": len(cur["tags"])}, 200
@@ -8527,11 +8537,34 @@ def linux_menu_entry():
     return path
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "HRMViewer/1.0"
 
     def log_message(self, fmt, *args):
         pass
+
+    def end_headers(self):
+        # 16.9.5: other websites can't show the viewer inside their own page (to trick a click on it), and the browser
+        # takes each file as the type the viewer says it is
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def host_ok(self):
+        """16.9.5: only answer requests addressed to this computer. A website can point its own name at 127.0.0.1
+        ("DNS rebinding") to read the viewer through your browser; its requests then carry its own name, so they're refused."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return True
+        name = host[:host.find("]") + 1] if host.startswith("[") else host.split(":")[0]
+        if name in LOCAL_HOSTS:
+            return True
+        self.send_json({"error": "Not allowed."}, 403)
+        return False
 
     def send_body(self, body, code=200):
         self.send_response(code)
@@ -8545,6 +8578,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(json.dumps(obj, default=str).encode("utf-8"), code)
 
     def do_GET(self):
+        if not self.host_ok():
+            return
         url = urlparse(self.path)
         path = unquote(url.path)
         q = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
@@ -8836,7 +8871,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("", "/"):
             path = "/index.html"
         full = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
-        if not full.startswith(STATIC_DIR) or not os.path.isfile(full):
+        if not full.startswith(os.path.join(STATIC_DIR, "")) or not os.path.isfile(full):      # (inside static, not a folder named like it)
             full = os.path.join(STATIC_DIR, "index.html")
         # the browser keeps its copy and only asks whether it changed, so pages open without re-reading the files
         st = os.stat(full)
@@ -8858,6 +8893,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if not self.host_ok():
+            return
         path = urlparse(self.path).path
         # only the viewer's own pages (and the desktop apps, which send no Origin) may change things:
         # a web page elsewhere can't reach into the viewer through your browser
@@ -9150,7 +9187,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.4"
+VERSION = "16.9.5"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

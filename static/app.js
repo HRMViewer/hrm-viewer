@@ -2264,7 +2264,9 @@ const TAG_ICONS = {
   flag: '<path d="M3.5 14V2.5"/><path d="M3.5 3h8l-1.6 2.5L11.5 8h-8"/>',
 };
 const tagIc = (k) => `<svg class="fic" viewBox="0 0 16 16" aria-hidden="true">${TAG_ICONS[k] || TAG_ICONS.tag}</svg>`;
-const tagChip = (t) => `<span class="tg ${t.color || "grey"}">${tagIc(t.icon || "tag")}${esc(t.name)}</span>`;
+// a tag's colour is one of the viewer's own (16.9.5: anything else in a notes file shows grey)
+const tagCol = (t) => (TAG_COLOURS.some(([c]) => c === t.color) ? t.color : "grey");
+const tagChip = (t) => `<span class="tg ${tagCol(t)}">${tagIc(t.icon || "tag")}${esc(t.name)}</span>`;
 // a horse's tags (and a note icon you can point at) for lists and its page heading
 function horseTagsHtml(id, withNote = true, auto = null) {
   const it = noteOf(id), extra = autoTagsInner(auto);
@@ -2339,7 +2341,7 @@ const latestNote = (it) => noteLog(it)[0] || null;
 const fWhen = (t) => (isNum(t) ? new Date(t * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 function horseTagsPanel(id) {
   const it = noteOf(id) || {}, on = new Set(it.tags || []);
-  const chips = NOTES.tags.map((t) => `<button class="tg-tog ${t.color || "grey"}${on.has(t.id) ? " on" : ""}" data-hn-tag="${esc(t.id)}" aria-pressed="${on.has(t.id)}">${tagIc(t.icon || "tag")}${esc(t.name)}</button>`).join("");
+  const chips = NOTES.tags.map((t) => `<button class="tg-tog ${tagCol(t)}${on.has(t.id) ? " on" : ""}" data-hn-tag="${esc(t.id)}" aria-pressed="${on.has(t.id)}">${tagIc(t.icon || "tag")}${esc(t.name)}</button>`).join("");
   return `<section class="panel hn-panel" data-hn="${id}"><div class="panel-head"><h2>Your tags</h2><span class="note"><a href="#/tags">Create or edit tags in Settings</a></span></div>
     <div class="hn-tags">${chips || '<span class="muted small">No tags yet. Create them in <a href="#/tags">Settings → Tags</a>.</span>'}</div>
     <div class="small muted hn-state" style="margin-top:8px">Click a tag to put it on this horse or take it off.</div></section>`;
@@ -2435,7 +2437,7 @@ async function notesPage(route) {
   let html = `<div class="page-head"><div><div class="crumb"><a href="#/horses">Horses</a></div><h1>Notes &amp; tags</h1>
     <div class="sub">Your own notes and tags on horses: websites, fan clubs, merchandise, plans, anything. Only you see them; they're kept with this database, so they stay when you load a newer save into it.</div></div></div>`;
   html += sectionTabs("horses", "notes");
-  html += `<div class="nt-sum">${NOTES.tags.map((t) => `<a class="tg ${t.color || "grey"}" href="${hashFor(["notes"], { ...q, tag: t.id })}">${tagIc(t.icon || "tag")}${esc(t.name)} <b>${fNum(count[t.id] || 0)}</b></a>`).join("")}
+  html += `<div class="nt-sum">${NOTES.tags.map((t) => `<a class="tg ${tagCol(t)}" href="${hashFor(["notes"], { ...q, tag: t.id })}">${tagIc(t.icon || "tag")}${esc(t.name)} <b>${fNum(count[t.id] || 0)}</b></a>`).join("")}
     <a class="btn sm" href="#/tags">Create or edit tags</a></div>`;
   const text = (q.q || "").trim().toLowerCase(), tag = q.tag || "";
   const list = Object.entries(NOTES.items).filter(([k]) => k.startsWith("horse:")).map(([k, it]) => ({ id: +k.slice(6), ...it, ...(horses[+k.slice(6)] || {}) }))
@@ -2459,7 +2461,7 @@ async function tagsPage() {
   const count = {};
   Object.values(NOTES.items).forEach((it) => (it.tags || []).forEach((t) => (count[t] = (count[t] || 0) + 1)));
   let html = settingsTabs("tags") + `<div class="page-head"><div><h1>Tags</h1><div class="sub">Your own tags for horses. Make them here, then tick them on a horse's <b>Fans, sponsors &amp; notes</b> tab. They're kept with this database.</div></div></div>`;
-  const tagRows = NOTES.tags.map((t, i) => `<div class="nt-row" data-nt="${i}"><span class="tg ${t.color || "grey"}">${tagIc(t.icon || "tag")}</span>
+  const tagRows = NOTES.tags.map((t, i) => `<div class="nt-row" data-nt="${i}"><span class="tg ${tagCol(t)}">${tagIc(t.icon || "tag")}</span>
       <input type="text" class="nt-name" value="${esc(t.name)}" maxlength="40" aria-label="Tag name">
       <span class="nt-cols" role="group" aria-label="Colour">${TAG_COLOURS.map(([c, n]) => `<button class="nt-c ${c}${(t.color || "grey") === c ? " on" : ""}" data-nt-c="${c}" aria-label="${n}" aria-pressed="${(t.color || "grey") === c}" title="${n}"></button>`).join("")}</span>
       <a class="small nt-cnt" href="${hashFor(["notes"], { tag: t.id })}">${fNum(count[t.id] || 0)} horse${count[t.id] === 1 ? "" : "s"}</a>

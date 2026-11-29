@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.9.5",
+    "date": "2026-11-29",
+    "title": "Security fixes",
+    "changes": [
+      "The viewer only answers requests addressed to this computer (127.0.0.1 or localhost). Before, a website could point its own web address at your computer (\"DNS rebinding\") and read the viewer's pages through your browser: your game data, notes and the path to your save.",
+      "Other websites can no longer show the viewer inside their own page, which could have been used to trick you into clicking its buttons.",
+      "A notes backup file can only bring in a tag's name and one of the viewer's own colours and icons. A specially made file could otherwise have run its own code in the viewer.",
+      "The browser takes every file the viewer sends as the type the viewer says it is, and the viewer only ever sends files from inside its static folder."
+    ]
+  },
+  {
     "version": "16.9.4",
     "date": "2026-11-29",
     "title": "Pages stay quick after an update from your save",
