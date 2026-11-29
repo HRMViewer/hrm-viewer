@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.9.3",
+    "date": "2026-11-29",
+    "title": "Fixes from a full test pass",
+    "changes": [
+      "Pedigrees: a From or To year that isn't a number no longer shows an error; it's ignored.",
+      "A person's Awards tab with no person (an empty link) no longer shows an error.",
+      "Horse, stable and person tabs wrap onto a second line in a narrow window instead of running off the side of the page.",
+      "The viewer handles unexpected requests to its settings (tags, automatic updates, databases, loading a save) more safely: they're turned away with a message instead of failing."
+    ]
+  },
+  {
     "version": "16.9.2",
     "date": "2026-11-29",
     "title": "Quicker Horses and Pedigrees lists",

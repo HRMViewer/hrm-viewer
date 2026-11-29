@@ -419,6 +419,15 @@ def columns(con, table):
     return [r[1] for r in con.execute("pragma table_info(" + qident(table) + ")")]
 
 
+def json_obj(raw):
+    """A request body as a dict: bad JSON, or anything that isn't an object (a list, a number…), counts as empty (16.9.3)."""
+    try:
+        v = json.loads(raw)
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
 def to_int(v, default=None):
     try:
         return int(v)
@@ -1169,7 +1178,7 @@ def valid_slot(sid):
         return False
     if sid == LEGACY_ID:
         return legacy_present()
-    return bool(re.match(r"^[a-z0-9-]{1,60}$", sid)) and os.path.isfile(os.path.join(DBS_DIR, sid, "slot.json"))
+    return isinstance(sid, str) and bool(re.match(r"^[a-z0-9-]{1,60}$", sid)) and os.path.isfile(os.path.join(DBS_DIR, sid, "slot.json"))
 
 
 def slot_name(sid):
@@ -1205,7 +1214,7 @@ def list_slots():
 
 
 def new_slot(name):
-    name = (name or "").strip()[:80] or "New database"
+    name = str(name or "").strip()[:80] or "New database"
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "database"
     sid, n = base, 2
     while os.path.exists(os.path.join(DBS_DIR, sid)):
@@ -1346,7 +1355,7 @@ def migrate_legacy(name):
 
 def find_viewer_data(path):
     """Where is the stored data in another HRM Viewer folder? Returns (current.db, meta.json or None)."""
-    path = os.path.expandvars(os.path.expanduser((path or "").strip().strip('"')))
+    path = os.path.expandvars(os.path.expanduser(str(path or "").strip().strip('"')))
     if os.path.isfile(path):
         meta = os.path.join(os.path.dirname(path), "meta.json")
         return path, (meta if os.path.isfile(meta) else None)
@@ -2029,7 +2038,7 @@ def api_awards_of(con, kind, eid):
     else:
         data = rows(con, sel % "" + " where a.award_entity_type='person' and a.award_entity_id=?", (eid,))
         # horse awards and Group/Listed race wins they shared in, with their role(s)
-        for r in person_horse_awards(con, [eid], races=True)[eid]:
+        for r in person_horse_awards(con, [eid], races=True).get(eid, []):
             r["role"] = " & ".join(r.pop("roles"))
             r["horse_award"] = r["cat"] not in AWARD_RACE_CATS.values()
             r["stable_award"] = r["etype"] == "stable"
@@ -7279,9 +7288,9 @@ def pedigree_query(con, q):
     else:
         parent, frm = "o.horse_breeding_parent_stallion_id", "horses o"
     inner_where, params = ["%s>0" % parent], []      # (params here are the inner query's; see ped_inner below)
-    if q.get("from"):
+    if to_int(q.get("from")) is not None:      # (a year that isn't a number is ignored, 16.9.3)
         inner_where.append("o.horse_birth_date>=?"); params.append(year_start(to_int(q["from"])))
-    if q.get("to"):
+    if to_int(q.get("to")) is not None:
         inner_where.append("o.horse_birth_date<?"); params.append(year_start(to_int(q["to"]) + 1))
     if q.get("osex") in ("Male", "Female"):
         inner_where.append("o.horse_sex=?"); params.append(q["osex"])
@@ -8284,8 +8293,11 @@ def notes_post(path, data):
         if path == "/api/notes/tags":
             old = {t["id"]: t for t in d["tags"]}
             new, taken = [], set()
-            for t in (data.get("tags") or [])[:TAGS_MAX]:
-                name = str((t or {}).get("name") or "").strip()[:TAG_MAX]
+            tags = data.get("tags") if isinstance(data.get("tags"), list) else []
+            for t in tags[:TAGS_MAX]:
+                if not isinstance(t, dict):
+                    continue
+                name = str(t.get("name") or "").strip()[:TAG_MAX]
                 if not name:
                     continue
                 tid = str(t.get("id") or "")
@@ -8635,7 +8647,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_dbs(self, action):
         length = to_int(self.headers.get("Content-Length"), 0)
         try:
-            data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            data = json_obj(self.rfile.read(length) or b"{}") if length else {}
         except ValueError:
             data = {}
         sid = data.get("id")
@@ -8646,7 +8658,7 @@ class Handler(BaseHTTPRequestHandler):
                 start_job(run_switch, sid)
                 return self.send_json({"ok": True})
             if action == "rename":
-                name = (data.get("name") or "").strip()[:80]
+                name = str(data.get("name") or "").strip()[:80]
                 if not name or not valid_slot(sid) or sid == LEGACY_ID:
                     return self.send_json({"error": "Enter a name."}, 400)
                 f = os.path.join(DBS_DIR, sid, "slot.json")
@@ -8734,7 +8746,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_rollback(self):
         length = to_int(self.headers.get("Content-Length"), 0)
         try:
-            want = (json.loads(self.rfile.read(length) or b"{}") if length else {}).get("name")
+            want = (json_obj(self.rfile.read(length) or b"{}") if length else {}).get("name")
         except ValueError:
             want = None
         backups = [b for b in list_backups() if b["version"] != VERSION]
@@ -8847,7 +8859,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/desktop/open", "/api/desktop/reveal"):
             length = to_int(self.headers.get("Content-Length"), 0)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 data = {}
             if path == "/api/desktop/open":
@@ -8872,7 +8884,7 @@ class Handler(BaseHTTPRequestHandler):
             if not notes_path():
                 return self.send_json({"error": "Load a database first."}, 409)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 return self.send_json({"error": "That isn't an HRM Viewer notes backup."}, 400)
             out, code = notes_import(data if isinstance(data, dict) else {}) if isinstance(data, dict) else ({"error": "That isn't an HRM Viewer notes backup."}, 400)
@@ -8882,7 +8894,7 @@ class Handler(BaseHTTPRequestHandler):
             if length > 1024 * 1024:
                 return self.send_json({"error": "That's too much."}, 413)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 data = {}
             return self.send_json({"tables": ct_save((data or {}).get("tables"))})
@@ -8891,7 +8903,7 @@ class Handler(BaseHTTPRequestHandler):
             if length > 512 * 1024:
                 return self.send_json({"error": "That's too long."}, 413)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 data = {}
             out, code = notes_post(path, data if isinstance(data, dict) else {})
@@ -8910,7 +8922,7 @@ class Handler(BaseHTTPRequestHandler):
                     if length > IMG_MAX:
                         return self.send_json({"error": "That picture is too big (the limit is 25 MB)."}, 400)
                     return self.send_json(gallery_add(hid, self.rfile.read(length)))
-                data = json.loads(self.rfile.read(length) or b"{}")
+                data = json_obj(self.rfile.read(length) or b"{}")
                 if act == "bannerview":
                     return self.send_json(gallery_banner_view(hid, data.get("view")))
                 fn = {"main": gallery_main, "banner": gallery_banner, "delete": gallery_delete}[act]
@@ -8921,8 +8933,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "A database is already being loaded."}, 409)
         if path == "/api/import/path":
             length = to_int(self.headers.get("Content-Length"), 0)
-            data = json.loads(self.rfile.read(length) or b"{}")
-            src = os.path.expandvars(os.path.expanduser((data.get("path") or "").strip().strip('"')))
+            data = json_obj(self.rfile.read(length) or b"{}")
+            src = os.path.expandvars(os.path.expanduser(str(data.get("path") or "").strip().strip('"')))
             if not src:
                 return self.send_json({"error": "Enter the full path to database.db."}, 400)
             if os.path.isdir(src):
@@ -8939,7 +8951,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if path == "/api/import/confirm":
             length = to_int(self.headers.get("Content-Length"), 0)
-            data = json.loads(self.rfile.read(length) or b"{}")
+            data = json_obj(self.rfile.read(length) or b"{}")
             if data.get("decision") not in ("replace", "add", "merge", "cancel", "newdb"):
                 return self.send_json({"error": "Unknown choice."}, 400)
             if not answer_confirm(data["decision"]):
@@ -8950,7 +8962,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/compact":
             length = to_int(self.headers.get("Content-Length"), 0)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 data = {}
             cfg = read_json(CONFIG_FILE, {})
@@ -8979,7 +8991,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/auto", "/api/auto/check"):
             length = to_int(self.headers.get("Content-Length"), 0)
             try:
-                data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                data = json_obj(self.rfile.read(length) or b"{}") if length else {}
             except ValueError:
                 data = {}
             if path == "/api/auto":
@@ -9043,7 +9055,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/github/auto":
             length = to_int(self.headers.get("Content-Length"), 0)
             try:
-                on = bool((json.loads(self.rfile.read(length) or b"{}") if length else {}).get("on"))
+                on = bool((json_obj(self.rfile.read(length) or b"{}") if length else {}).get("on"))
             except ValueError:
                 return self.send_json({"error": "Bad request."}, 400)
             cfg = read_json(CONFIG_FILE, {})
@@ -9053,7 +9065,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/github/install":
             length = to_int(self.headers.get("Content-Length"), 0)
             try:
-                want = str((json.loads(self.rfile.read(length) or b"{}") if length else {}).get("version") or "")
+                want = str((json_obj(self.rfile.read(length) or b"{}") if length else {}).get("version") or "")
             except ValueError:
                 want = ""
             if want:    # a particular version, newer or older (going back)
@@ -9118,7 +9130,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.2"
+VERSION = "16.9.3"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

@@ -361,7 +361,8 @@ table.data tr.me td { background: #fff6dc; }
 h1 .badge { font-size: var(--fs-xs); line-height: 1.55; padding: 0 5px; vertical-align: 4px; }
 
 /* Races sub-tabs */
-.subtabs { display: flex; gap: 0; margin: -4px 0 16px; border-bottom: 1px solid var(--line); }
+.subtabs { display: flex; flex-wrap: wrap; gap: 0; margin: -4px 0 16px; border-bottom: 1px solid var(--line); }
+.subtabs a { white-space: nowrap; }
 .subtabs a { padding: 8px 16px; font-weight: 700; font-size: var(--fs); color: #4b556b; border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .subtabs a:hover { color: var(--blue); text-decoration: none; }
 .subtabs a.on { color: var(--blue); border-bottom-color: var(--blue); }
