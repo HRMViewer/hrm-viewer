@@ -920,9 +920,9 @@ async function render() {
   if (sec !== SIDE_SECTION) renderSidebar(); else markSidebar();
   closeSearch();
   favSync();
-  if ((!STATUS || !STATUS.loaded) && !["databases", "versions", "settings", "shortcuts"].includes(key)) return welcome();
+  if ((!STATUS || !STATUS.loaded) && !["databases", "versions", "settings", "shortcuts"].includes(key)) { APP.classList.remove("busy"); return welcome(); }
   const fn = PAGES[key];
-  if (!fn) { APP.innerHTML = `<div class="err-box">Page not found. <a href="#/">Go home</a></div>`; return; }
+  if (!fn) { APP.classList.remove("busy"); APP.innerHTML = `<div class="err-box">Page not found. <a href="#/">Go home</a></div>`; return; }
   if (!APP.dataset.keep) APP.innerHTML = `<div class="loading">Loading…</div>`;
   delete APP.dataset.keep;
   try {
@@ -939,6 +939,8 @@ async function render() {
   } catch (e) {
     if (seq !== RENDER_SEQ) return;
     APP.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
+  } finally {
+    if (seq === RENDER_SEQ) APP.classList.remove("busy");
   }
 }
 
@@ -971,8 +973,9 @@ function table(cols, rows, opts = {}) {
   const body = rows.map((r) => `<tr class="${rowCls(r)}">${cols.map((c) => `<td class="${c.cls || ""}">${c.f(r)}</td>`).join("")}</tr>`).join("");
   const tcls = opts.tcls ? " " + opts.tcls : "";
   const key = owns ? OWN_KEY : "";
-  return opts.wide ? `<div class="wide-wrap"><table class="data wide${tcls}"><thead>${groups}<tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${key}`
-    : `<div class="tbl-wrap"><table class="data${tcls}"><thead>${groups}<tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${key}`;
+  const hide = opts.hideCols && opts.hideCols.length ? ` data-cl-hide="${esc(opts.hideCols.join("|"))}"` : "";     // columns hidden until you show them (16.9.6)
+  return opts.wide ? `<div class="wide-wrap"><table class="data wide${tcls}"${hide}><thead>${groups}<tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${key}`
+    : `<div class="tbl-wrap"><table class="data${tcls}"${hide}><thead>${groups}<tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${key}`;
 }
 const PAGE_SIZES = [25, 50, 100, 250, 500, 1000, 2500, 5000];
 function prefPageSize() { try { const v = parseInt(localStorage.getItem("hrm.pageSize"), 10); return PAGE_SIZES.includes(v) ? v : null; } catch (e) { return null; } }
@@ -1982,7 +1985,7 @@ async function listPage(cfg, route) {
   const count = `${fNum(data.total)} ${data.total === 1 ? singular(cfg.noun) : cfg.noun}`;
   return (cfg.noHead ? (cfg.head || "") : `<div class="page-head"><div><h1>${cfg.title}</h1><div class="sub">${count}</div></div>${exp}</div>${savedViewsBar()}`) + `
     <section class="panel">${cfg.noHead ? `<div class="panel-head"><h2>${cfg.title}</h2><span class="note">${count}</span>${exp ? `<span style="margin-left:auto">${exp}</span>` : ""}</div>` : ""}<div class="filters">${cfg.filters(q, data)}</div>${cfg.intro ? `<div class="note-line">${cfg.intro}</div>` : ""}
-    ${table(cfg.rankCol ? [rankCol(sort)].concat(cfg.cols) : cfg.cols, cfg.rankCol ? numberRows(data) : data.rows, { sort, dir, rowClass: cfg.rowClass, wide: cfg.wide, ascCols: cfg.ascDefault, empty: "No matches. Try a different search or filter.", ...(cfg.rankCol ? { tcls: "ranked" } : {}), ...(cfg.tableOpts || {}) })}
+    ${table(cfg.rankCol ? [rankCol(sort)].concat(cfg.cols) : cfg.cols, cfg.rankCol ? numberRows(data) : data.rows, { sort, dir, rowClass: cfg.rowClass, wide: cfg.wide, ascCols: cfg.ascDefault, empty: "No matches. Try a different search or filter.", ...(cfg.rankCol ? { tcls: "ranked" } : {}), hideCols: cfg.hideCols, ...(cfg.tableOpts || {}) })}
     ${pager(data)}</section>`;
 }
 // a "#" column (16.7.11): each row's rank in the sorted column. The server works it out (_rank) over everything the filters
@@ -2029,11 +2032,14 @@ function afterRender(route) {
     const q = { ...route.q, ...changes };
     if (!("page" in changes)) delete q.page;
     APP.dataset.keep = "1";
+    APP.classList.add("busy");      // 16.9.6: the table dims at once while the new sort, filter or page loads
+    const before = location.hash;
     go(route.parts, q);
+    if (location.hash === before) { APP.classList.remove("busy"); delete APP.dataset.keep; }     // nothing changed: no reload
   };
   $$("[data-q]", APP).forEach((el) => {
     if (el.type === "search") {
-      el.addEventListener("input", debounce(() => { LAST_FOCUS = el.dataset.q; update({ [el.dataset.q]: el.value.trim() }); }, 350));
+      el.addEventListener("input", debounce(() => { LAST_FOCUS = el.dataset.q; update({ [el.dataset.q]: el.value.trim() }); }, 250));
     } else el.addEventListener("change", () => {
       if (el.hasAttribute("data-size-pref")) { try { localStorage.setItem("hrm.pageSize", el.value); } catch (e) { /* this page only */ } }
       update({ [el.dataset.q]: el.value });
@@ -6597,6 +6603,8 @@ async function horseTablePage(route) {
   if (q.stable) chip += `<span class="chip">Stable #${esc(q.stable)} <a href="${hashFor(["horse-table"], { ...q, stable: "" })}">✕</a></span>`;
   return listPage({
     title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings",
+    // 16.9.6: these start hidden; tick them in Table ▾ → Columns to show them
+    hideCols: ["Last run", "Distance", "Condition", "Breeding ability", "Fans", "Fan level", "Sponsor", "Colour"],
     ascDefault: ["name", "gender", "stable", "sire", "dam", "earn_pct"], exportName: "horse_table", wide: true, rankCol: true,
     intro: "Click any column heading to sort. Export CSV downloads every matching horse, not just this page.",
     filters: (q) => searchBox(q, "Search horses") + searchBox(q, "Search stables", "stableq") + statusSeg("horse", q, "alive") +
@@ -7550,10 +7558,18 @@ function clLabel(th) {
   c.querySelectorAll(".sarr, .cl-rs, .cl-mbtn").forEach((x) => x.remove());
   return c.textContent.replace(/[▲▼]/g, "").replace(/\s+/g, " ").trim();
 }
-function clGet(tbl) { return (tbl.dataset.clk && clAll()[tbl.dataset.clk]) || {}; }
+function clGet(tbl) { return (tbl.dataset.clk && clAll()[tbl.dataset.clk]) || clDefaults(tbl); }
+// a table's standard layout before you change it: some columns start hidden (data-cl-hide, 16.9.6)
+function clDefaults(tbl) {
+  const want = tbl.dataset.clHide ? tbl.dataset.clHide.split("|") : [];
+  if (!want.length || !tbl.dataset.clMove) return {};
+  const ids = new Set(clIds(tbl));
+  const h = want.filter((id) => ids.has(id));
+  return h.length && h.length < ids.size ? { h } : {};
+}
 function clRemember(tbl, patch) {
   if (!tbl.dataset.clk) return;
-  const all = clAll(), cur = Object.assign({}, all[tbl.dataset.clk] || {});
+  const all = clAll(), cur = Object.assign({}, all[tbl.dataset.clk] || clDefaults(tbl));
   for (const [k, v] of Object.entries(patch)) { if (v === undefined || (typeof v === "object" && v && !Array.isArray(v) && !Object.keys(v).length)) delete cur[k]; else cur[k] = v; }
   if (Object.keys(cur).length) all[tbl.dataset.clk] = Object.assign(cur, { t: Date.now() }); else delete all[tbl.dataset.clk];
   // keep the most recent 400 layouts
@@ -7685,7 +7701,7 @@ function clEnhance(root) {
 // "Reset columns" beside the table's CSV button, while its layout has been changed
 function clResetShow(tbl) {
   let b = tbl._clReset;
-  const L = clGet(tbl), on = Object.keys(L).some((k) => k !== "t");
+  const L = clAll()[tbl.dataset.clk] || {}, on = Object.keys(L).some((k) => k !== "t");     // (only once you've changed it)
   if (!b && on) {
     b = document.createElement("button");
     b.type = "button"; b.className = "btn sm cl-reset";

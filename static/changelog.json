@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.9.6",
+    "date": "2026-11-29",
+    "title": "Horse table: fewer columns to start with, and quicker to respond",
+    "changes": [
+      "Horse table: Last run, Distance, Condition, Breeding ability, Fans, Fan level, Sponsor and Colour start hidden. Tick them in Table ▾ → Columns to show them (the table remembers); Reset table hides them again.",
+      "Every list (horses, races, stables, people…) dims its table straight away when you sort, filter or change page, so you can see it's loading, then shows the new rows.",
+      "Search boxes on the lists react a little sooner after you stop typing."
+    ]
+  },
+  {
     "version": "16.9.5",
     "date": "2026-11-29",
     "title": "Security fixes",

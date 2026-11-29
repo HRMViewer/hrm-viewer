@@ -1723,3 +1723,7 @@ table.data tr.cl-pinned > td:first-child { box-shadow: inset 3px 0 0 #e0a800; }
 table.data tr.cl-pinlast > td { border-bottom: 2px solid rgba(224,168,0,.55); }
 table.data.cl-compact td, table.data.cl-compact th { padding-top: 3px !important; padding-bottom: 3px !important; }
 table.data.cl-compact { font-size: 0.93em; }
+
+/* 16.9.6: while a list loads a new sort, filter or page, its table dims (after a moment, so quick ones don't flicker) */
+#app.busy { cursor: progress; }
+#app.busy .tbl-wrap, #app.busy .wide-wrap, #app.busy .pager { opacity: .55; transition: opacity .12s ease .12s; pointer-events: none; }
