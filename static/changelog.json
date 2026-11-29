@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.9.2",
+    "date": "2026-11-29",
+    "title": "Quicker Horses and Pedigrees lists",
+    "changes": [
+      "Horse table and All horses: sorting by a column without a quick lookup (name, stable, sire, dam, pedigree ranking…) is about three times faster. The page's horses are picked first and only those fifty or hundred rows are filled in, instead of sorting every horse with all its columns.",
+      "Horse table: sorting by Fans, Sponsor pay, Earnings % or Pedigree % works again (it showed an error).",
+      "Pedigrees (sires, dams and broodmare sires): each list's offspring totals are worked out once and kept while the viewer is open, so sorting, searching and paging it take a fraction of a second instead of half a second or more each time."
+    ]
+  },
+  {
     "version": "16.9.1",
     "date": "2026-11-29",
     "title": "Faster pages and a code clean-up",

@@ -2387,6 +2387,36 @@ def rank_select(sort_expr, natural_asc):
     return ", case when %s is null then null else rank() over (order by %s) end as _rank " % (sort_expr, order_sql(sort_expr, "asc" if natural_asc else "desc"))
 
 
+def ranked_ids(con, id_col, from_sql, joins, w, params, sort, d, natural_asc, size, off):
+    """The ids on one page of a sorted list, with each row's rank, in a small first query (16.9.2): only the joins the
+    filters and the sort need, and none of the page's other columns, so a sort no index covers (by name, stable, sire…)
+    sorts a list of ids rather than every row with all its columns. joins: [(alias, join sql)]."""
+    used = w + " " + sort
+    need = " ".join(j for a, j in joins if re.search(r"\b%s\." % re.escape(a), used))
+    sql = "select %s as id %s from %s %s %s order by %s limit %d offset %d" % (
+        id_col, rank_select(sort, natural_asc), from_sql, need, w, order_sql(sort, d), size, off)
+    return [(r[0], r[1]) for r in con.execute(sql, params)]
+
+
+def rows_in_order(con, sql_head, id_col, ranked):
+    """The full rows for ranked_ids, in the same order, with _rank."""
+    if not ranked:
+        return []
+    ids = [i for i, _ in ranked]
+    got = {}
+    for i in range(0, len(ids), 900):
+        part = ids[i:i + 900]
+        for r in rows(con, sql_head + (" where %s in (%s)" % (id_col, ",".join("?" * len(part)))), part):
+            got[r["id"]] = r
+    out = []
+    for i, rk in ranked:
+        r = got.get(i)
+        if r is not None:
+            r["_rank"] = rk
+            out.append(r)
+    return out
+
+
 def api_horses(con, q):
     where, params = [], []
     if q.get("q"):
@@ -2408,12 +2438,13 @@ def api_horses(con, q):
     w = (" where " + " and ".join(where)) if where else ""
     sj = " left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id" if needs_stats else ""
     total = count_rows(con, "select count(*) from horses h" + sj + w, params)
-    data = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
+    ranked = ranked_ids(con, "h.horse_horse_id", "horses h", [("s", sj), ("st", "left join stables st on st.stable_stable_id=h.horse_stable_id")],
+                        w, params, sort, d, (q.get("sort") or "earnings") == "name", page_size(), off)
+    data = rows_in_order(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_deceased_date as died, h.horse_career_earnings as earnings, h.horse_international_rating as rating,
         h.horse_value_calculated as value, h.horse_g1_wins as g1, h.horse_form as form, h.horse_color as color,
-        h.horse_stable_id as stable_id, st.stable_name as stable_name""" + rank_select(sort, (q.get("sort") or "earnings") == "name") + """
-        from horses h left join stables st on st.stable_stable_id=h.horse_stable_id""" + sj + w +
-                " order by %s limit %d offset %d" % (order_sql(sort, d), page_size(), off), params)
+        h.horse_stable_id as stable_id, st.stable_name as stable_name
+        from horses h left join stables st on st.stable_stable_id=h.horse_stable_id""", "h.horse_horse_id", ranked)
     auto = horse_auto(con, [r["id"] for r in data])
     for r in data:
         r["auto"] = auto.get(r["id"])
@@ -6851,7 +6882,7 @@ HT_SORTS = {
 }
 
 
-def horse_table_query(con, q):
+def horse_table_query(con, q, parts=False):
     gd = META.get("game_date") or time.time()
     where, params = [], []
     if q.get("q"):
@@ -6879,29 +6910,30 @@ def horse_table_query(con, q):
     horse_role_where(con, q, where)       # its join "s" is in the base query already
     if q.get("stakes") == "1":
         where.append("(coalesce(s.stakes_wins,0)>0 or coalesce(h.horse_g1_wins,0)+coalesce(h.horse_g2_wins,0)+coalesce(h.horse_g3_wins,0)+coalesce(h.horse_listed_wins,0)>0)")
-    base = """from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id
-        left join stables st on st.stable_stable_id=h.horse_stable_id
-        left join horses sp on sp.horse_horse_id=h.horse_breeding_parent_stallion_id
-        left join horses dp on dp.horse_horse_id=h.horse_breeding_parent_mare_id"""
+    joins = [("s", "left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id"),
+             ("st", "left join stables st on st.stable_stable_id=h.horse_stable_id"),
+             ("sp", "left join horses sp on sp.horse_horse_id=h.horse_breeding_parent_stallion_id"),
+             ("dp", "left join horses dp on dp.horse_horse_id=h.horse_breeding_parent_mare_id")]
     hc = set(columns(con, "horses"))
-    fan_sel = "cast(round(h.horse_fame_calculated) as integer) as fans, h.horse_fan_band_notified as fan_band" if {"horse_fame_calculated", "horse_fan_band_notified"} <= hc else "null as fans, 0 as fan_band"
+    # the columns that come from a join or a sum, by name, so a sort can use them too (16.9.2: sorting by these failed)
+    x = {"fans": "cast(round(h.horse_fame_calculated) as integer)" if "horse_fame_calculated" in hc else "null"}
+    fan_sel = "%s as fans, %s as fan_band" % (x["fans"], "h.horse_fan_band_notified" if "horse_fan_band_notified" in hc else "0")
     if has_table(con, "horse_sponsors"):      # the sponsor it has now (one at a time)
-        base += """ left join horse_sponsors hs on hs.sponsor_id=(select x.sponsor_id from horse_sponsors x where x.sponsor_horse_id=h.horse_horse_id
-            and x.sponsor_contract_start_date<=%r and (x.sponsor_contract_end_date is null or x.sponsor_contract_end_date>%r) limit 1)""" % (float(gd), float(gd))
-        sp_sel = "hs.sponsor_brand_name as sponsor, hs.sponsor_monthly_payment as sponsor_pay"
+        joins.append(("hs", """left join horse_sponsors hs on hs.sponsor_id=(select x.sponsor_id from horse_sponsors x where x.sponsor_horse_id=h.horse_horse_id
+            and x.sponsor_contract_start_date<=%r and (x.sponsor_contract_end_date is null or x.sponsor_contract_end_date>%r) limit 1)""" % (float(gd), float(gd))))
+        x["sponsor"], x["sponsor_pay"] = "hs.sponsor_brand_name", "hs.sponsor_monthly_payment"
     else:
-        base += " left join (select null as sponsor_id, null as sponsor_monthly_payment) hs on 0"
-        sp_sel = "null as sponsor, null as sponsor_pay"
+        x["sponsor"] = x["sponsor_pay"] = "null"
     # 16.5: the game's earnings and pedigree rankings (top x% by career earnings; how a horse's pedigree compares)
     if has_table(con, "horse_earnings_rankings"):
-        base += " left join horse_earnings_rankings er on er.horse_id=h.horse_horse_id"
-        sp_sel += ", er.career_percentile as earn_pct"
+        joins.append(("er", "left join horse_earnings_rankings er on er.horse_id=h.horse_horse_id"))
+        x["earn_pct"] = "er.career_percentile"
     else:
-        sp_sel += ", null as earn_pct"
-    if has_table(con, "horse_pedigree_percentiles"):
-        sp_sel += ", (select pp.pedigree_rank from horse_pedigree_percentiles pp where pp.pedigree_horse_id=h.horse_horse_id order by pp.pedigree_percentile_id desc limit 1) as ped_pct"
-    else:
-        sp_sel += ", null as ped_pct"
+        x["earn_pct"] = "null"
+    x["ped_pct"] = ("(select pp.pedigree_rank from horse_pedigree_percentiles pp where pp.pedigree_horse_id=h.horse_horse_id order by pp.pedigree_percentile_id desc limit 1)"
+                    if has_table(con, "horse_pedigree_percentiles") else "null")
+    sp_sel = ", ".join("%s as %s" % (x[k], k) for k in ("sponsor", "sponsor_pay", "earn_pct", "ped_pct"))
+    base = "from horses h " + " ".join(j for _, j in joins)
     w = (" where " + " and ".join(where)) if where else ""
     sel = """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_deceased_date as died, h.horse_stable_id as stable_id, st.stable_name as stable,
@@ -6912,20 +6944,24 @@ def horse_table_query(con, q):
         h.horse_distance_preference as distance_pref, h.horse_condition as condition, h.horse_breeding_ability as breeding,
         h.horse_color as color, h.horse_breed as breed, %s, %s """ % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"), fan_sel, sp_sel)
     sort, d = sort_args(q, HT_SORTS, "earnings")
-    sel += rank_select(sort, (q.get("sort") or "earnings") in ("name", "gender", "stable", "sire", "dam", "earn_pct"))
-    order = " order by " + order_sql(sort, d)
+    sort = re.sub(r"\b(fans|sponsor_pay|earn_pct|ped_pct)\b", lambda m: x[m.group(1)], sort)
+    natural_asc = (q.get("sort") or "earnings") in ("name", "gender", "stable", "sire", "dam", "earn_pct")
     # the other joins are one-to-one, so the count only needs the ones the filters use
     cbase = "from horses h" + (" left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id" if re.search(r"\bs\.", w) else "") + \
         (" left join stables st on st.stable_stable_id=h.horse_stable_id" if re.search(r"\bst\.", w) else "")
-    return sel + base + w + order, "select count(*) " + cbase + w, params
+    if parts:
+        return {"sel": sel + base, "joins": joins, "w": w, "params": params, "sort": sort, "d": d, "natural_asc": natural_asc,
+                "count": "select count(*) " + cbase + w}
+    return sel + rank_select(sort, natural_asc) + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params
 
 
 def api_horse_table(con, q):
-    sql, count_sql, params = horse_table_query(con, q)
+    p = horse_table_query(con, q, parts=True)
     page = max(1, to_int(q.get("page"), 1))
     size = getattr(PAGE_LOCAL, "size", None) or 100
-    total = count_rows(con, count_sql, params)
-    data = rows(con, sql + " limit %d offset %d" % (size, (page - 1) * size), params)
+    total = count_rows(con, p["count"], p["params"])
+    ranked = ranked_ids(con, "h.horse_horse_id", "horses h", p["joins"], p["w"], p["params"], p["sort"], p["d"], p["natural_asc"], size, (page - 1) * size)
+    data = rows_in_order(con, p["sel"], "h.horse_horse_id", ranked)
     auto = horse_auto(con, [r["id"] for r in data])
     for r in data:
         r["auto"] = auto.get(r["id"])
@@ -7242,7 +7278,7 @@ def pedigree_query(con, q):
         parent, frm = "dm.horse_breeding_parent_stallion_id", "horses o join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id"
     else:
         parent, frm = "o.horse_breeding_parent_stallion_id", "horses o"
-    inner_where, params = ["%s>0" % parent], []
+    inner_where, params = ["%s>0" % parent], []      # (params here are the inner query's; see ped_inner below)
     if q.get("from"):
         inner_where.append("o.horse_birth_date>=?"); params.append(year_start(to_int(q["from"])))
     if q.get("to"):
@@ -7255,6 +7291,7 @@ def pedigree_query(con, q):
         sum(o.horse_deceased_date is null) as alive_foals
         from %s left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
         where %s group by %s""" % (parent, gwins("o", "s", "g1"), frm, " and ".join(inner_where), parent)
+    inner, params = ped_inner(con, inner, params)
     outer_where = []
     if q.get("q"):
         outer_where.append("p.horse_name like ?"); params.append("%" + q["q"] + "%")
@@ -7267,13 +7304,39 @@ def pedigree_query(con, q):
     if q.get("mine") == "1":                # only those in stables you own
         ids = owned_stable_ids(con)
         outer_where.append("p.horse_stable_id in (%s)" % ",".join(str(int(i)) for i in ids) if ids else "0=1")
-    base = "from (%s) g join horses p on p.horse_horse_id=g.id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner
+    base = "from %s g join horses p on p.horse_horse_id=g.id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner
     w = (" where " + " and ".join(outer_where)) if outer_where else ""
     sel = """select g.*, p.horse_name as name, p.horse_birth_date as birth, p.horse_deceased_date as died, p.horse_stud_fee as stud_fee,
         p.horse_international_rating as rating, p.horse_career_earnings as own_earnings, p.horse_stable_id as stable_id, st.stable_name as stable,
         p.horse_breeding_parent_stallion_id as sire_id, p.horse_breeding_parent_mare_id as dam_id """
     sort, d = sort_args(q, PED_SORTS, "earnings")
     return kind, sel + base + w + " order by " + order_sql(sort, d), "select count(*) " + base + w, params
+
+
+def ped_inner(con, inner, params):
+    """Every sire's (or dam's) offspring totals read every horse (half a second or more), and paging, sorting or searching the
+    list doesn't change them: on the viewer's own connections they're kept in a temporary table for the loaded data (16.9.2).
+    Gives (the table, or the query in brackets, to put after "from"; the parameters still needed)."""
+    if not isinstance(con, PooledConnection):
+        return "(%s)" % inner, params
+    import hashlib
+    kept = getattr(con, "hrmv_ped", None)
+    if kept is None:
+        kept = con.hrmv_ped = OrderedDict()
+    key = hashlib.md5(repr((inner, params)).encode()).hexdigest()[:16]
+    name = "hrmv_ped_" + key
+    if key in kept:
+        kept.move_to_end(key)
+    else:
+        con.execute("create temp table if not exists %s as %s" % (name, inner), params)
+        kept[key] = name
+        while len(kept) > 8:
+            _, old = kept.popitem(last=False)
+            try:
+                con.execute("drop table if exists temp.%s" % old)
+            except sqlite3.Error:
+                pass
+    return "temp." + name, []
 
 
 def year_start(y):
@@ -9055,7 +9118,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.1"
+VERSION = "16.9.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
