@@ -2951,7 +2951,7 @@ function horsePed3(d) {
   return panel("Pedigree", chart, `<a href="#/horse/${h.horse_horse_id}/pedigree">Full pedigree</a>`, "compact");
 }
 async function horsePage(id) {
-  const [d, more] = await Promise.all([api("horse/" + id), api("horse_more/" + id).catch(() => ({}))]);
+  const d = await api("horse/" + id);      // (16.9.1: no longer asks for horse_more, which this tab doesn't show)
   const h = d.horse;
   const res = d.results || [];
   const wins = res.filter((r) => r.rank === 1).length, seconds = res.filter((r) => r.rank === 2).length, thirds = res.filter((r) => r.rank === 3).length;
@@ -2965,10 +2965,6 @@ async function horsePage(id) {
     ["Form", esc(h.horse_form || "—"), `Condition ${fNum(h.horse_condition)}%`],
   ]);
 
-  const ped = (x, role, cls = "") => `<div class="p ${cls}"><div class="r">${role}</div>${x ? L.horse(x.id, x.name) : '<span class="muted">Unknown</span>'}</div>`;
-  const gp = d.grandparents || {};
-  const pedigree = `<div class="ped">${ped(d.sire, "Sire", "parent")}${ped(gp.sire && gp.sire.sire, "Sire's sire")}${ped(gp.sire && gp.sire.dam, "Sire's dam")}
-    ${ped(d.dam, "Dam", "parent")}${ped(gp.dam && gp.dam.sire, "Dam's sire")}${ped(gp.dam && gp.dam.dam, "Dam's dam")}</div>`;
   const ppl = d.people || {};
   const pp = (k) => (ppl[k] ? L.person(ppl[k].id, ppl[k].name) : "—");
   const connections = kv([
@@ -2993,7 +2989,6 @@ async function horsePage(id) {
     { h: "Paid", cls: "num nowrap", f: (r) => (r.how === "first" ? '<span class="muted">—</span>' : fMoney(r.price || 0)) },
     { h: "How", cls: "nowrap", f: (r) => (r.how === "auction" && r.sale_id ? `<a href="#/auction/${r.sale_id}" title="${esc(r.sale || "")}${r.house ? " · " + esc(r.house) : ""}">Auction</a>` : HOW_TXT[r.how] || "") },
   ], own, { noOwn: true }) : '<div class="empty">No owners recorded.</div>';
-  const nSales = own.filter((o) => o.how !== "first").length;
 
   // 16.8.6: Physical and Connections on one line; below, the pedigree (three quarters) beside Owners
   html += `<div class="hp-trio hp-duo">${panel("Physical", physical, "", "compact")}${panel("Connections", connections, "", "compact")}</div>`;
@@ -3197,7 +3192,6 @@ async function courseTrialsPage(route) {
   let html = courseHead(d, "trials");
   const ss = t.sessions || [];
   if (!ss.length) return html + panel("Trials", `<div class="empty">No timing trials have been run at this racecourse.</div>`);
-  const horses = new Set((t.rows || []).map((r) => r.horse_id));
   html += tiles([
     ["Trial sessions", fNum(ss.length), `${fNum(t.tracks.length)} track${t.tracks.length === 1 ? "" : "s"}: ${esc(t.tracks.join(", "))}`],
     ["Last session", fDate(ss[0].date), `${fNum(ss[0].horses)} horse${ss[0].horses === 1 ? "" : "s"} timed · ${esc(ss[0].track || "")}`],
@@ -5561,17 +5555,6 @@ function roleRecordSection(key, rec, person) {
   return `<section class="panel rr"><div class="panel-head"><h2>${m.title}</h2><span class="note">${note}</span></div>${stats}
     <h3 class="rr-h">Latest races <span class="muted small">${fNum(rec.starts)} in all${rec.group + rec.listed ? ` · <a href="${bigHref}">Group &amp; Listed wins ${m.title.toLowerCase()} (${fNum(rec.group + rec.listed)})</a>` : ""}</span></h3>${racesHtml}</section>`;
 }
-document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-rr]");
-  if (!b) return;
-  const sec = b.closest(".rr"), k = b.dataset.rr, list = sec.querySelector(".rr-wins");
-  sec.querySelectorAll("[data-rr]").forEach((x) => x.classList.toggle("on", x === b));
-  list.dataset.show = k;
-  let any = false;
-  list.querySelectorAll("li").forEach((li) => { const on = k === "all" || li.dataset.k === k; li.hidden = !on; any = any || on; });
-  sec.querySelectorAll(".rr-none").forEach((n) => (n.hidden = any || n.dataset.none !== k));
-});
-
 async function personPage(id) {
   const d = await api("person/" + id);
   const p = d.person, R = d.roles || {};
@@ -5854,49 +5837,12 @@ const ordinal = (n) => { const sfx = ["th", "st", "nd", "rd"], v = n % 100; retu
 const placeText = (p) => (p ? `${ordinal(p[0])} of ${fNum(p[1])}` : "—");
 // the income types, each always the same colour; the rare ones go to Other
 const INCOME_COLOR = { "Tickets": "var(--viz-1)", "Food, drink & parking": "var(--viz-2)", "Media rights": "var(--viz-3)", "Betting commission": "var(--viz-4)", "Sponsorship": "var(--viz-5)", "Subsidy": "var(--viz-6)", "Fees": "var(--viz-7)" };
-const INCOME_DARK_TEXT = { "Betting commission": 1 };
 function incomeGroup(cat) { return cat === "Sponsor event bonuses" ? "Sponsorship" : INCOME_COLOR[cat] ? cat : "Other"; }
 function incomeStack(rows) {
   const names = Object.keys(INCOME_COLOR).concat(["Other"]);
   return names.map((n) => ({ name: n, color: INCOME_COLOR[n] || "var(--viz-other)",
     values: rows.map((r) => Object.entries(r.income_cats || {}).reduce((a, [c, v]) => a + (incomeGroup(c) === n ? v : 0), 0)) }));
 }
-
-// grouped bars: one group per label (a year or a month), one bar per series, with a zero line for losses (16.7.8)
-function groupBars(labels, series, opts = {}) {
-  const fmt = opts.fmt || fMoneyShort, tip = opts.tipFmt || fMoney, W = 680, H = opts.height || 230, padL = 58, padB = 26, padT = 10;
-  const vals = series.flatMap((s) => s.values).filter(isNum);
-  if (!labels.length || !vals.some((v) => v)) return '<div class="empty">No money recorded in this period.</div>';
-  // round steps for the axis (1, 2 or 5 times a power of ten), wide enough for the highest and lowest bar
-  const rawMax = Math.max(0, ...vals), rawMin = Math.min(0, ...vals), guess = (rawMax - rawMin || 1) / 4;
-  const pow = Math.pow(10, Math.floor(Math.log10(guess))), step = [1, 2, 5, 10].map((m) => m * pow).find((x) => x >= guess);
-  const max = Math.ceil(rawMax / step) * step, min = Math.floor(rawMin / step) * step, span = max - min || 1;
-  const y = (v) => padT + ((max - v) / span) * (H - padT - padB);
-  const gw = (W - padL) / labels.length, bw = Math.min(26, (gw * 0.8) / series.length);
-  const ticks = [];
-  for (let t = min; t <= max + step / 2; t += step) ticks.push(t);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="gbars" role="img" preserveAspectRatio="xMidYMid meet">`;
-  ticks.forEach((t) => { svg += `<line x1="${padL}" x2="${W}" y1="${y(t)}" y2="${y(t)}" class="gb-grid"/><text x="${padL - 6}" y="${y(t) + 4}" text-anchor="end" class="gb-ax">${esc(fmt(t))}</text>`; });
-  svg += `<line x1="${padL}" x2="${W}" y1="${y(0)}" y2="${y(0)}" class="gb-zero"/>`;
-  labels.forEach((lab, i) => {
-    const x0 = padL + i * gw + (gw - bw * series.length) / 2;
-    series.forEach((s, k) => {
-      const v = s.values[i];
-      if (!isNum(v)) return;
-      const top = y(Math.max(0, v)), h = Math.max(v ? 1 : 0, Math.abs(y(v) - y(0)));
-      svg += `<rect x="${x0 + k * bw}" y="${top}" width="${bw - 2}" height="${h}" rx="2" fill="${s.color}"><title>${esc(lab)} · ${esc(s.name)}: ${esc(tip(v))}</title></rect>`;
-    });
-    svg += `<text x="${padL + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" class="gb-ax">${esc(lab)}</text>`;
-  });
-  svg += "</svg>";
-  const legend = `<div class="gb-legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>`;
-  return `<div class="gb-box">${svg}${legend}</div>`;
-}
-const FIN_SERIES = (rows) => [
-  { name: "Income", color: "#2f9e5b", values: rows.map((r) => r.income) },
-  { name: "Expenses", color: "#d0453c", values: rows.map((r) => r.expenses) },
-  { name: "Profit", color: "#1d63d6", values: rows.map((r) => r.profit) },
-];
 
 async function stableCoursesPage(route) {
   const id = route.parts[1];
@@ -8561,13 +8507,22 @@ async function refreshStatus() {
   const m = (STATUS && STATUS.meta) || {};
   const dbn = STATUS && STATUS.db ? STATUS.db.name : "";
   $("#gamedate").innerHTML = STATUS ? `<span class="dbn">${esc(dbn || "Database")} ▾</span><b>${STATUS.loaded ? "Game date " + fDate(m.game_date) : "Empty"}</b>` : "";
-  $("#db-banner").innerHTML = STATUS && STATUS.legacy && location.hash !== "#/databases" ? `<div class="banner"><span>Version 7.9 can keep several databases. Your stored data is still in the old layout:
-    move it into the new structure so it gets its own name next to any other saves.</span><a class="btn primary" href="#/databases">Move it now</a></div>` : "";
+  drawDbBanner();
   renderFooter();
   renderSidebar();
   if (STATUS && STATUS.job && STATUS.job.state === "running" && !$("#load-ov")) { /* an import started elsewhere; leave it */ }
 }
-window.addEventListener("hashchange", () => { render(); if (STATUS && STATUS.legacy) refreshStatus(); });
+// the old-layout banner hides on the Databases page; that's all that changes between pages, so no need to ask the viewer again (16.9.1)
+function drawDbBanner() {
+  const el = $("#db-banner");
+  if (!el) return;
+  const want = !!(STATUS && STATUS.legacy && location.hash !== "#/databases");
+  const has = el.querySelector("#legacy-banner");
+  if (want && !has) el.insertAdjacentHTML("beforeend", `<div class="banner" id="legacy-banner"><span>Version 7.9 can keep several databases. Your stored data is still in the old layout:
+    move it into the new structure so it gets its own name next to any other saves.</span><a class="btn primary" href="#/databases">Move it now</a></div>`);
+  else if (!want && has) has.remove();
+}
+window.addEventListener("hashchange", () => { render(); drawDbBanner(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 (async () => {
   await refreshStatus();
@@ -8765,8 +8720,6 @@ function ctCell(kind, v) {
     default: return esc(v);
   }
 }
-// the value behind a cell, for sorting in the browser and CSV
-function ctRaw(kind, v) { return Array.isArray(v) ? v[0] : v; }
 function ctTable(res, sortable) {
   const cols = res.cols.map((c, i) => ({
     h: esc(c.label), cls: CT_NUMERIC.includes(c.kind) || c.kind === "date" || c.kind === "bool" ? "num" : "", sort: sortable ? c.key : undefined,

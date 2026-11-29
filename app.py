@@ -13,6 +13,7 @@ import calendar
 import datetime
 import json
 import os
+import pickle
 import re
 import shutil
 import socket
@@ -114,6 +115,28 @@ INDEXES = [
     ("pending_investor_offers", "offer_stable_id"),
     ("owned_assets", "asset_owner_id"),
 ]
+# 16.9.1: lookups on several columns. Payments are nearly always picked by who sent or got them (a stable, a racecourse...)
+# and a date range: with these the racecourse league and a stable's money read a few thousand rows instead of every payment.
+MULTI_INDEXES = [
+    ("hrmv_tx_to", "transactions", ("transaction_to_entity_type", "transaction_to_entity_id", "transaction_date")),
+    ("hrmv_tx_from", "transactions", ("transaction_from_entity_type", "transaction_from_entity_id", "transaction_date")),
+]
+
+
+def index_plan(con):
+    """Every lookup the viewer adds that this database can have: (name, table, columns)."""
+    out = []
+    for table, col in INDEXES:
+        if has_table(con, table) and col in columns(con, table):
+            out.append(("hrmv_%s_%s" % (table, col), table, (col,)))
+    for name, table, cols in MULTI_INDEXES:
+        if has_table(con, table) and all(c in columns(con, table) for c in cols):
+            out.append((name, table, cols))
+    return out
+
+
+def make_index(con, name, table, cols):
+    con.execute("create index if not exists %s on %s(%s)" % (qident(name), qident(table), ", ".join(qident(c) for c in cols)))
 
 PAGE_SIZE = 50
 
@@ -1021,13 +1044,10 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
         if cset["on"]:
             compact_info = compact_pre(con, cset["thin"], (META.get("compact_keep") or META.get("slim_keep")) if carry else None)
             compact_info["rebuilt"] = early_rebuilt + compact_info["rebuilt"]
-        todo = []
-        for table, col in INDEXES:
-            if has_table(con, table) and col in columns(con, table):
-                todo.append((table, col))
-        for i, (table, col) in enumerate(todo):
+        todo = index_plan(con)
+        for i, ix in enumerate(todo):
             set_job(step="Building fast lookups (%d of %d)" % (i + 1, len(todo)), pct=60 + int(22 * i / max(1, len(todo))))
-            con.execute("create index if not exists %s on %s(%s)" % (qident("hrmv_%s_%s" % (table, col)), qident(table), qident(col)))
+            make_index(con, *ix)
         con.commit()
 
         set_job(step="Working out career and stable stats", pct=84)
@@ -1233,10 +1253,11 @@ def ensure_indexes():
         try:
             have = {r[0] for r in con.execute("select name from sqlite_master where type='index'")}
             made = 0
-            for table, col in INDEXES:
-                name = "hrmv_%s_%s" % (table, col)
-                if name not in have and has_table(con, table) and col in columns(con, table):
-                    con.execute("create index if not exists %s on %s(%s)" % (qident(name), qident(table), qident(col)))
+            for ix in index_plan(con):
+                if ix[0] not in have:
+                    if not made:
+                        print("Adding faster lookups to your stored data (a few seconds, once)...")
+                    make_index(con, *ix)
                     made += 1
             if made:
                 con.commit()
@@ -1960,7 +1981,6 @@ def person_horse_awards(con, pids, races=False):
     acols = columns(con, "awards")
     roles = [(c, r) for c, r in AWARD_ROLE_COLS if c in acols]
     by_st, _ = manager_tenures(con)
-    race_cats = ("g1_race", "g2_race", "g3_race", "listed_race")
     sql = """select a.award_id as id, a.award_category as cat, a.award_year as year, a.award_date as date, a.award_rank as rank,
         a.award_value as value, a.award_description as description, a.award_race_id as race_id, a.award_entity_type as etype,
         a.award_entity_id as eid, case when a.award_entity_type='horse' then coalesce(a.award_horse_id, a.award_entity_id) end as horse_id,
@@ -1998,12 +2018,10 @@ def api_awards_of(con, kind, eid):
     if not has_table(con, "awards"):
         return {"awards": []}
     concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
-    acols = columns(con, "awards")
     sel = """select a.award_id as id, a.award_category as cat, a.award_year as year, a.award_date as date, a.award_rank as rank,
         a.award_value as value, a.award_description as description, a.award_race_id as race_id, a.award_entity_type as etype,
         a.award_entity_id as eid, a.award_horse_id as horse_id, a.award_stable_id as stable_id, a.award_jockey_id as jockey_id %s
         from awards a"""
-    roles = [(c, r) for c, r in AWARD_ROLE_COLS if c in acols]
     if kind == "horse":
         data = rows(con, sel % "" + " where a.award_entity_type='horse' and a.award_entity_id=?", (eid,))
         for r in data:
@@ -2166,7 +2184,7 @@ def home_leaders(con):
         "rated": horse_status_lists(lambda w: rows(con, hsel + "where %s order by h.horse_international_rating desc limit 10" % w)),
         "wins": horse_status_lists(lambda w: rows(con, hsel + "where h.horse_horse_id in (select s2.horse_id from hrmv_horse_stats s2 join horses h on h.horse_horse_id=s2.horse_id where %s order by s2.wins desc limit 10) order by wins desc, starts" % w)),
         "earners": horse_status_lists(lambda w: rows(con, hsel + "where %s order by h.horse_career_earnings desc limit 10" % w)),
-        "g1": horse_status_lists(lambda w: rows(con, hsel + "where %s order by g1 desc, h.horse_career_earnings desc limit 10" % w)),
+        "g1": horse_status_lists(lambda w: home_g1(con, hsel, w)),
     }
     pc = columns(con, "persons")
     if "person_jockey_wins" in pc:
@@ -2185,6 +2203,14 @@ def home_leaders(con):
             order by earnings desc limit 400) g left join horses p on p.horse_horse_id=g.sid order by g.earnings desc""")
     out["sires"] = {"all": sires[:10], "alive": [r for r in sires if r["died"] is None and not r["removed"]][:10],
                     "dead": [r for r in sires if r["died"] is not None][:10]}
+    return out
+
+
+def home_g1(con, hsel, w):
+    """The most Group 1 wins: only horses with one are sorted (16.9.1, quicker), unless fewer than ten have any."""
+    out = rows(con, hsel + "where %s and (coalesce(h.horse_g1_wins,0) > 0 or s.g1 > 0) order by g1 desc, h.horse_career_earnings desc limit 10" % w)
+    if len(out) < 10:
+        out = rows(con, hsel + "where %s order by g1 desc, h.horse_career_earnings desc limit 10" % w)
     return out
 
 
@@ -2436,15 +2462,6 @@ def api_horse(con, hid):
     out["stable"] = one(con, "select stable_stable_id as id, stable_name as name, stable_owner_id as owner_id from stables where stable_stable_id=?", (h.get("horse_stable_id"),))
     out["dam"] = one(con, "select horse_horse_id as id, horse_name as name, horse_breeding_parent_mare_id as dam_id, horse_breeding_parent_stallion_id as sire_id from horses where horse_horse_id=?", (h.get("horse_breeding_parent_mare_id"),))
     out["sire"] = one(con, "select horse_horse_id as id, horse_name as name, horse_breeding_parent_mare_id as dam_id, horse_breeding_parent_stallion_id as sire_id from horses where horse_horse_id=?", (h.get("horse_breeding_parent_stallion_id"),))
-    gp = {}
-    for side in ("sire", "dam"):
-        p = out[side]
-        if p:
-            gp[side] = {
-                "sire": one(con, "select horse_horse_id as id, horse_name as name from horses where horse_horse_id=?", (p["sire_id"],)),
-                "dam": one(con, "select horse_horse_id as id, horse_name as name from horses where horse_horse_id=?", (p["dam_id"],)),
-            }
-    out["grandparents"] = gp
     # 16.7.16: three generations for the Overview's pedigree, with a few facts about the family
     tree, frontier = {}, {"": {"sire_id": h.get("horse_breeding_parent_stallion_id"), "dam_id": h.get("horse_breeding_parent_mare_id")}}
     for g in range(3):
@@ -3947,7 +3964,6 @@ def merge_horse_money(parts, ids):
     """Horse finances for a group: each horse's money in all the group's stables added up. Transfers inside the group
     (and a group stable's purchase before passing a horse on, already counted where it was bought) drop out."""
     H, tot = {}, {"inc": {}, "exp": {}}
-    names = {}
     for sid, part in parts:
         for h in part.get("horses") or []:
             m = H.get(h["id"])
@@ -4315,10 +4331,17 @@ def horse_trades(con, sid):
         return []
     group = sorted(stable_group(con, sid))
     marks = ",".join("?" * len(group))
-    tx = rows(con, """select transaction_date as date, transaction_amount as amount, transaction_note as note,
-            cast(transaction_from_entity_id as int) as buyer, cast(transaction_to_entity_id as int) as seller from transactions
-            where transaction_category='horse_trade' and transaction_from_entity_type='stable' and transaction_to_entity_type='stable'
-            and (transaction_from_entity_id in (%s) or transaction_to_entity_id = ?)""" % marks, group + [sid])
+    # two halves (bought by the group, sold by this stable) so each can use the payment lookups; rowid drops a payment in both
+    tx = rows(con, """select date, amount, note, buyer, seller from (
+            select rowid as rid, transaction_date as date, transaction_amount as amount, transaction_note as note,
+                cast(transaction_from_entity_id as int) as buyer, cast(transaction_to_entity_id as int) as seller from transactions
+            where transaction_from_entity_type='stable' and transaction_from_entity_id in (%s)
+                and transaction_category='horse_trade' and transaction_to_entity_type='stable'
+            union
+            select rowid, transaction_date, transaction_amount, transaction_note,
+                cast(transaction_from_entity_id as int), cast(transaction_to_entity_id as int) from transactions
+            where transaction_to_entity_type='stable' and transaction_to_entity_id = ?
+                and transaction_category='horse_trade' and transaction_from_entity_type='stable')""" % marks, group + [sid])
     if not tx:
         return []
     wanted = {}
@@ -4718,6 +4741,17 @@ def result_years(con):
     """The same years as po_years (results with a jockey, trainer or head trainer), from one plain query instead of
     the full People overview scan, so the stable Rankings year picker doesn't wait for it (16.7.11). Kept for the loaded save."""
     ys = RESULT_YEARS.get(DB_GEN)
+    if ys is None and PO_AGG.get((DB_GEN, "scan")) is None and po_disk_sig():
+        # the People totals kept from last time already know the years (16.9.1)
+        with PO_LOCK:
+            if PO_AGG.get((DB_GEN, "scan")) is None:
+                kept = po_disk_load(po_disk_sig())
+                if kept is not None:
+                    PO_AGG[(DB_GEN, "scan")] = kept
+    if ys is None and PO_AGG.get((DB_GEN, "scan")) is not None:
+        ys = po_years(con)
+        RESULT_YEARS.clear()
+        RESULT_YEARS[DB_GEN] = ys
     if ys is None:
         rc = columns(con, "race_results")
         who = [c for c in ("race_result_person_jockey_id", "race_result_trainer_id", "race_result_stable_head_trainer_id") if c in rc]
@@ -4784,6 +4818,11 @@ def po_scan(con):
             return PO_AGG[key]
         for k in [k for k in PO_AGG if k[0] != DB_GEN]:
             PO_AGG.pop(k, None)
+        sig = po_disk_sig()
+        out = po_disk_load(sig)
+        if out is not None:
+            PO_AGG[key] = out
+            return out
         rc = columns(con, "race_results")
         want = ["race_result_person_jockey_id", "race_result_trainer_id", "race_result_stable_head_trainer_id", "race_result_stable_manager_id",
                 "race_result_stable_id"]
@@ -4835,7 +4874,48 @@ def po_scan(con):
             if st and st > 0:
                 add(S, st, y, rk, cash, dt, g)
         PO_AGG[key] = out
+        po_disk_save(sig, out)
         return out
+
+
+# 16.9.1: the scan above reads every race result (several seconds on a big save, and it slows every other page while it runs),
+# so its totals are kept in a file next to the data and reused after a restart until the data changes
+PO_DISK_VER = 1
+
+
+def po_disk_path():
+    return os.path.join(os.path.dirname(CURRENT_DB), "people-totals.cache")
+
+
+def po_disk_sig():
+    try:
+        st = os.stat(CURRENT_DB)
+        return [PO_DISK_VER, st.st_size, st.st_mtime_ns]
+    except OSError:
+        return None
+
+
+def po_disk_load(sig):
+    if not sig:
+        return None
+    try:
+        with open(po_disk_path(), "rb") as f:
+            d = pickle.load(f)
+        return d["data"] if d.get("sig") == sig else None
+    except Exception:
+        return None
+
+
+def po_disk_save(sig, data):
+    if not sig:
+        return
+    try:
+        tmp = po_disk_path() + ".part"
+        with open(tmp, "wb") as f:
+            pickle.dump({"sig": sig, "data": data}, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, po_disk_path())
+    except Exception as e:
+        print("Couldn't keep the People totals for next time:", e)
 
 
 def po_agg(con, key, year):
@@ -8975,7 +9055,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.0"
+VERSION = "16.9.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

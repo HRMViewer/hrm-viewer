@@ -1,5 +1,19 @@
 [
   {
+    "version": "16.9.1",
+    "date": "2026-11-29",
+    "title": "Faster pages and a code clean-up",
+    "changes": [
+      "Racecourse Finances and a stable's racecourse figures open in a fraction of a second: they used to read every payment in the save to rank the racecourses. New lookups on who sent or got each payment, and when, are added to your stored data once (a few seconds, the first time the viewer starts).",
+      "Horse finances for a whole group no longer read every payment to find horses sold between stables.",
+      "People overview, the stable Rankings and the People pages no longer go through every race result each time the viewer starts: the totals are kept next to your data and reused until the data changes. Pages are quicker in the first minute after opening the viewer.",
+      "Home page: the Group 1 leader board only sorts horses that have won one.",
+      "With data still in the old layout, moving between pages no longer asks the viewer for its status, the game's display settings and your tags again each time.",
+      "A horse's Overview no longer loads its sponsors, fans and plans, which that tab doesn't show.",
+      "Clean-up: removed code and styles left over from earlier layouts (the old two-generation pedigree, old charts and buttons that no longer appear), and fixed the warnings a code checker found. Nothing you see changes."
+    ]
+  },
+  {
     "version": "16.9.0",
     "date": "2026-11-29",
     "title": "Table tools: filter, group, total, colour, pin, hide, saved views, Excel",

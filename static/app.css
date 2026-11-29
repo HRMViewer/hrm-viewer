@@ -181,10 +181,6 @@ details[open] > summary { margin-bottom: 10px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 
 /* pedigree */
-.ped { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; align-items: center; }
-.ped .p { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: #fbfaf7; }
-.ped .p .r { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.ped .p.parent { grid-row: span 2; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: #fbfaf7; font-size: var(--fs); }
@@ -407,11 +403,10 @@ tr.rdetail > td { max-width: 0; }               /* keep the panel inside the run
 .rpanel .tbl-wrap { overflow-x: auto; max-width: 100%; }
 
 /* 7.3 horse page */
-.abil .bar-row { grid-template-columns: 110px 1fr 170px; }
+
 .pk { display: inline-block; font-size: var(--fs-xs); font-weight: 700; padding: 1px 7px; border-radius: 10px; margin-left: 6px; background: #eef1f6; color: var(--muted); }
 .pk.ok { background: #dff3e6; color: #1f7a45; }
 .pk.warn { background: #fdf0dc; color: #9a5b00; }
-.pk.dev { background: #e6eefc; color: #1d4fa8; }
 .expand.collapsed .more-row { display: none; }
 .rpanel.hp { border: 0; padding: 0; background: transparent; }
 .chart text { font-size: var(--fs-xs); fill: #5b6677; }
@@ -851,8 +846,6 @@ html.hdr-light .topbar { border-bottom: 1px solid var(--line); }
 .guide-modal { width: min(1000px, 96vw); height: 92vh; display: flex; flex-direction: column; }
 .guide-frame { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 /* 11.9: Settings — right-hand column of stacked panels */
-.set-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.set-stack > .panel { margin: 0; }
 
 /* 12.1: banner view editor */
 .bv { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
@@ -934,16 +927,9 @@ table.fin-detail.is-in .sbar.type i { background: #9fcbb6; }
 .fam-rel { display: inline-block; min-width: 150px; color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .03em; }
 .fam-root { font-weight: 700; margin-bottom: 4px; }
 .fam-tools { margin-bottom: 8px; }
-.dyn-head h2 { margin: 0 0 2px; font-size: calc(var(--fs) + 6px); }
-.dyn-head { margin: 4px 0 12px; }
 .dyn-g { display: inline-block; min-width: 30px; font-size: var(--fs-xs); font-weight: 700; color: var(--blue); }
 .dyn-sp { color: #c0567a; margin-left: 4px; }
 .dyn-tree { list-style: none; padding-left: 0; }
-.dyn-ev { list-style: none; padding: 0; margin: 0; columns: 2; font-size: var(--fs-sm); }
-.dyn-ev li { break-inside: avoid; padding: 3px 0; }
-.ev-k { display: inline-block; min-width: 64px; font-weight: 700; font-size: var(--fs-xs); text-transform: uppercase; }
-.ev-born { color: #2f7d5b; } .ev-died { color: var(--muted); } .ev-married { color: #c0567a; } .ev-divorced { color: #b5872c; }
-@media (max-width: 900px) { .dyn-ev { columns: 1; } }
 .tree-l { font-size: var(--fs-xs); color: var(--muted); margin-left: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; text-decoration: none; }
 .tree-l:hover { color: var(--blue); border-color: var(--blue); }
 .dyn-div, .dyn-div a { color: var(--muted); }
@@ -974,9 +960,6 @@ table.fin-detail.is-in .sbar.type i { background: #9fcbb6; }
 .po-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 12px; }
 @media (max-width: 1100px) { .po-layout { grid-template-columns: 1fr; } .po-side { position: static; display: grid; grid-template-columns: 1fr 1fr; } }
 @media (max-width: 700px) { .po-side { grid-template-columns: 1fr; } }
-.po-wins { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 24px; font-size: var(--fs-sm); }
-.po-wins li { break-inside: avoid; padding: 3px 0; }
-@media (max-width: 900px) { .po-wins { columns: 1; } }
 .cp .panel-head { margin-bottom: 6px; }
 .cp-list { list-style: none; margin: 0; padding: 0; }
 .cp-list li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
@@ -993,14 +976,8 @@ table.fin-detail.is-in .sbar.type i { background: #9fcbb6; }
 .rr-stat .lbl { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .rr-stat b { font-size: calc(var(--fs) + 2px); }
 .rr-stat .sub { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rr-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
-@media (max-width: 1200px) { .rr-grid { grid-template-columns: 1fr; } }
 .rr-h { font-size: var(--fs); margin: 0 0 8px; }
-.rr-seg { margin-bottom: 8px; }
-.rr-seg button { padding: 2px 10px; font-size: var(--fs-xs); }
-.rr-wins { columns: 1; max-height: 320px; overflow: auto; }
 .rr-empty .empty { padding: 8px 0; }
-.po-filters { margin: 0 0 14px; align-items: center; }
 
 /* ---------- stable rankings */
 /* country flags: Windows has no flag emoji, so they come from a small bundled font (Twemoji, CC BY 4.0) */
@@ -1268,11 +1245,7 @@ h1 .hn-head:empty { display: none; }
 .tg-tog.on.amber { background: #fbf1dc; color: #7a560c; border-color: #e8c983; } .tg-tog.on.green { background: #e2f3e8; color: #1d6b40; border-color: #9fd3b2; }
 .tg-tog.on.purple { background: #efe8fa; color: #5b3a96; border-color: #c4b2ea; } .tg-tog.on.teal { background: #def3f3; color: #17656a; border-color: #94d1d3; }
 .tg-tog.on.grey { background: #eef0f4; color: #3f4859; border-color: #b9c0cc; }
-.hn-new { display: inline-flex; gap: 6px; align-items: center; margin-left: 4px; }
-.hn-new input { height: 30px; width: 140px; padding: 0 10px; border: 1px solid var(--ctl-line, var(--line)); border-radius: 999px; font: inherit; background: var(--panel); color: inherit; }
-.hn-text { display: block; width: 100%; box-sizing: border-box; min-height: 92px; resize: vertical; padding: 10px 12px; border: 1px solid var(--ctl-line, var(--line)); border-radius: 8px; font: inherit; line-height: 1.5; background: var(--panel); color: inherit; }
-.hn-text:focus, .hn-new input:focus, .nt-name:focus, #nt-new:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
-.hn-foot { display: flex; justify-content: space-between; margin-top: 6px; }
+.nt-name:focus, #nt-new:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
 .nt-list { display: flex; flex-direction: column; gap: 8px; }
 .nt-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .nt-row .tg { padding: 4px 6px; }
@@ -1291,8 +1264,6 @@ td.nt-note { white-space: normal; min-width: 260px; max-width: 520px; color: #3f
 .tg.auto.fan { border-color: #d9b46a; color: #7a560c; }
 .tg.auto.spon { border-color: #9bb5e3; color: #1a4b9e; }
 .tg.auto.merch { border-color: #c9a3d9; color: #6a3a86; }
-.hf-top { margin-top: 16px; align-items: start; }
-.hf-top .hn-panel { margin-top: 0; }
 .fl { list-style: none; margin: 4px 0 0; padding: 0; position: relative; }
 .fl-step { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; position: relative; }
 .fl-step:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 40px; bottom: -6px; width: 2px; background: #e3e6ec; }
@@ -1314,7 +1285,6 @@ table.data.wide .tgs { flex-wrap: nowrap; }
 .tg-tog.on.navy { background: #e1e6f2; color: #1f2f5c; border-color: #a6b2d2; }
 .nt-c.red { background: #d0453a; } .nt-c.orange { background: #e07b2a; } .nt-c.navy { background: #2f4580; }
 .tc-pick { display: inline-flex; gap: 3px; align-items: center; }
-.hn-new .tc-pick .nt-c { width: 18px; height: 18px; }
 .nt-add .tc-pick { margin: 0 4px; }
 /* 15.7 Fans, sponsors & notes tab: your tags and notes log on the right */
 .hf-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); gap: 16px; margin-top: 16px; align-items: start; }
@@ -1426,14 +1396,6 @@ html.dark body .anc-table .hits { background: rgba(255, 213, 74, .14); color: #f
 .season-pick { display: inline-flex; gap: 6px; }
 
 /* 16.7.8: grouped bar charts (racecourse finances) */
-.gb-box { margin: 4px 0 12px; }
-.gbars { width: 100%; height: auto; max-height: 280px; display: block; }
-.gbars rect:hover { opacity: .8; }
-.gb-grid { stroke: var(--line); stroke-width: 1; }
-.gb-zero { stroke: var(--muted, #8a94a6); stroke-width: 1; }
-.gb-ax { font-size: 11px; fill: var(--muted, #8a94a6); }
-.gb-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted, #8a94a6); margin-top: 4px; }
-.gb-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 
 /* 16.7.9: chart colours (a colour-blind-checked categorical palette, its own steps for light and dark), and the
    column charts, profit charts, meter lists and stat deltas used on racecourse and stable racecourse pages */
@@ -1488,7 +1450,7 @@ html.dark .delta.good { color: #53c556; } html.dark .delta.bad { color: #ff7b72;
 @media (max-width: 760px) { .hp-trio { grid-template-columns: 1fr; } }
 .panel.compact.owners table.data { font-size: var(--fs-xs, 12px); }
 .panel.compact.owners table.data td, .panel.compact.owners table.data th { padding: 4px 6px; }
-.panel.compact.owners .tbl-wrap, .panel.compact.owners .table-wrap { max-height: 260px; overflow: auto; }
+.panel.compact.owners .tbl-wrap { max-height: 260px; overflow: auto; }
 /* 16.7.16: Training & plans in sections */
 .tp-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 .tp-jump a, .tp-jump a:visited { padding: 5px 12px; border-radius: 999px; background: #eef2f8; color: var(--blue); font-weight: 600; font-size: var(--fs-sm); text-decoration: none; }
@@ -1502,8 +1464,6 @@ html.dark .delta.good { color: #53c556; } html.dark .delta.bad { color: #ff7b72;
 .panel.compact .panel-head { margin-bottom: 6px; }
 .panel.compact .panel-head h2 { font-size: var(--fs-md, 15px); }
 .panel.compact .kv { gap: 2px 10px; font-size: var(--fs-sm); }
-.panel.compact .ped { gap: 4px 8px; font-size: var(--fs-sm); }
-.panel.compact .ped .p { padding: 3px 8px; }
 .hp-trio > .panel { margin: 0; }
 
 /* ---- 16.7.11: Settings → General laid out again: a menu beside one column of sections ---- */
@@ -1583,8 +1543,7 @@ table.tr-grid td.tr-best { font-weight: 700; box-shadow: inset 0 -3px 0 #d4a017;
 table.data tr.muted-row td { color: var(--muted); }
 
 /* 16.7.16: three-generation pedigree on the horse Overview */
-.ped3-wrap { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(240px, 1fr); gap: 20px; align-items: start; }
-@media (max-width: 1000px) { .ped3-wrap { grid-template-columns: 1fr; } }
+
 .ped3 { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: repeat(8, minmax(30px, auto)); gap: 4px 10px; font-size: var(--fs-sm); }
 .ped3 .p { border: 1px solid var(--line); border-left-width: 3px; border-radius: 7px; padding: 4px 9px; background: #fbfaf7; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .ped3 .p.m { border-left-color: #8fb0dd; }
@@ -1593,8 +1552,6 @@ table.data tr.muted-row td { color: var(--muted); }
 .ped3 .p .r { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .ped3 .p .sub { font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 .ped3 .p.g3 { padding: 2px 9px; }
-.ped3-facts { border-left: 1px solid var(--line); padding-left: 18px; }
-@media (max-width: 1000px) { .ped3-facts { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; } }
 
 /* 16.7.17: Update data / Update app in the header */
 .hdr-upd { display: inline-flex; gap: 8px; flex: none; }
