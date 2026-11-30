@@ -300,6 +300,7 @@ const ICON_PATHS = {
   tag: '<path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.3" cy="5.3" r=".9"/>',
   key: '<rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 6.8h.5M6.6 6.8h.5M9.2 6.8h.5M11.8 6.8h.2M4.5 9.8h7"/>',
   gavel: '<path d="m6.2 2.6 4.2 4.2M4.6 4.2l4.2 4.2M5.4 3.4 9.6 7.6"/><path d="m7.5 6.3-5 5 1.2 1.2 5-5"/><path d="M9.5 13.5h5"/>',
+  news: '<path d="M2.5 3.5h9v9.5a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 13z"/><path d="M11.5 6h2v7a1.5 1.5 0 0 1-3 0M4.5 6h5M4.5 8.5h5M4.5 11h3"/>',
   gem: '<path d="M4 2.5h8l2.5 3.2L8 13.5 1.5 5.7z"/><path d="M1.5 5.7h13M6 2.5 5 5.7l3 7.8 3-7.8-1-3.2"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[k] || ""}</svg>`;
@@ -307,6 +308,7 @@ const icon = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" 
 // and the pages inside the current section, grouped by what you want to do (results, coming up, breeding…).
 const SECTIONS = [
   { k: "home", label: "Home", ic: "home", href: "#/", routes: [""] },
+  { k: "news", label: "News", ic: "news", href: "#/news", routes: ["news"] },
   { k: "racing", label: "Racing", ic: "flag", href: "#/meetings", routes: ["meetings", "meeting", "races", "race", "courses", "course", "concepts", "concept", "qualifying"] },
   { k: "horses", label: "Horses", ic: "horse", href: "#/horses", routes: ["horses", "horse", "horse-table", "pedigrees", "pedigree", "notes"] },
   { k: "stables", label: "Stables", ic: "barn", href: "#/stables", routes: ["stables", "stable", "stable-table", "stable-rankings"] },
@@ -317,6 +319,7 @@ const SECTIONS = [
 ];
 const SIDE = {
   home: null,   // filled in below: every other area's pages
+  news: [["The Racing Gazette", [["#/news", "news", "This week's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
   racing: [["Results", [["#/meetings", "list", "Meetings"], ["#/races", "flag", "All races"], ["#/races?type=G1", "trophy", "Group 1 results"]]],
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
@@ -335,7 +338,7 @@ const SIDE = {
 };
 // on Home the side menu lists every area, each under its own heading
 SIDE.home = [["Home", [["#/", "home", "Overview"]]]].concat(
-  ["racing", "horses", "stables", "auctions", "people", "awards", "settings"].map((k) => [SECTIONS.find((x) => x.k === k).label, SIDE[k].flatMap((g) => g[1])]));
+  ["news", "racing", "horses", "stables", "auctions", "people", "awards", "settings"].map((k) => [SECTIONS.find((x) => x.k === k).label, SIDE[k].flatMap((g) => g[1])]));
 function sectionOf(key) { return (SECTIONS.find((x) => x.routes.includes(key)) || SECTIONS[0]).k; }
 const STAR_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m8 1.9 1.8 3.8 4.1.5-3 2.8.8 4.1L8 11.1l-3.7 2 .8-4.1-3-2.8 4.1-.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
 function renderNav() {
@@ -906,7 +909,7 @@ const PAGES = {
   compare: Object.assign((r) => comparePage(r), { after: (r) => comparePage.after(r) }),
   concepts: conceptsPage, concept: conceptPage, qualifying: qualifyingPage,
   pedigrees: pedigreesPage, pedigree: Object.assign((r) => pedigreePage(r.parts[1], r.q), { after: (r) => pedigreePage.after && pedigreePage.after(r) }), "horse-table": horseTablePage, "stable-table": stableTablePage, "stable-rankings": stableRankingsPage,
-  versions: versionsPage, meetings: meetingsPage, awards: (r) => awardsPage(r.q || {}), settings: Object.assign(() => settingsPage(), { after: (r) => settingsPage.after(r) }), databases: Object.assign(() => databasesPage(), { after: () => databasesPage.after() }),
+  news: newsPage, versions: versionsPage, meetings: meetingsPage, awards: (r) => awardsPage(r.q || {}), settings: Object.assign(() => settingsPage(), { after: (r) => settingsPage.after(r) }), databases: Object.assign(() => databasesPage(), { after: () => databasesPage.after() }),
   shortcuts: Object.assign(() => shortcutsPage(), { after: () => shortcutsPage.after() }),
   meeting: Object.assign((r) => meetingPage(r.parts[1]), { after: (r) => meetingPage.after && meetingPage.after(r) }),
 };
@@ -5600,8 +5603,7 @@ async function personPage(id) {
       ${a.description && !a.horse_id && !a.stable_award ? `<div class="muted small">${esc(a.description)}</div>` : ""}</div>` });
   const news = compactPanel({ key: "news", title: "Latest news", items: d.events, empty: "No news yet.",
     row: (n) => `<div class="cp-d">${fDate(n.date)}</div><div class="small">${esc(n.text || n.type)}</div>` });
-  html += `<div class="po-layout" style="margin-top:16px"><div class="po-main">${roles}</div><aside class="po-side">${awards}${news}
-    <div class="small"><a href="#/person/${p.person_person_id}/awards">Awards tab · every award and race win</a></div></aside></div>`;
+  html += `<div style="margin-top:16px">${roles}</div>`;      // 16.10: the roles take the full width; awards and news are at the bottom
   // stables they own (16.8.1): every stable they hold shares in, however few, or only those they own outright or hold a majority of
   // (with the stables those hold a majority of, and one click to the group's combined financials and horse finances)
   const sh = d.shares_held || [], og = d.owned_groups || [];
@@ -5640,6 +5642,8 @@ async function personPage(id) {
   ], d.jobs, { empty: "No jobs on record." }))}
     ${ownPanel}</div>`;
   html += personMorePanels(d);
+  // 16.10: latest awards and news as small windows at the bottom of the page
+  html += `<div class="mini-wins">${awards.replace('<span class="note"></span>', `<span class="note"><a class="small" href="#/person/${p.person_person_id}/awards">Every award and race win</a></span>`)}${news}</div>`;
   html += `<div style="margin-top:16px">${allFields(p)}</div>`;
   return html;
 }
@@ -5651,6 +5655,113 @@ document.addEventListener("click", (e) => {
   box.querySelectorAll("[data-pown]").forEach((x) => x.classList.toggle("on", x === b));
   box.querySelectorAll("[data-pown-v]").forEach((x) => (x.hidden = x.dataset.pownV !== b.dataset.pown));
 });
+// ------------------------------------------------------------------ News: the Racing Gazette (16.10)
+// a newspaper for a week (or month) of the game: race results, sales, deals, staff moves, health, births, awards, gossip
+const NEWS_KICK = { HORSE_SALE: "Sale", AUCTION_WIN: "Auction", STABLE_DEAL: "Deal", HIRE_STAFF: "Hired", FIRE_STAFF: "Let go", STAFF_RESIGNATION: "Resigned",
+  HORSE_DEATH: "Death", HORSE_INJURY: "Injury", HORSE_ILLNESS: "Illness", DISASTER: "Disaster", HORSE_BIRTH: "Foal", RUMOR: "Rumour", SECRET_BLACKMAIL: "Blackmail",
+  SECRET_EXPOSED: "Exposed", LOVE_LETTER: "Love letter", MARRIAGE_PROPOSAL: "Proposal", DIVORCE_REQUEST: "Divorce", DRUNK_CALL: "Late night", ARGUMENT: "Clash",
+  HOSTILE_ACTION: "Feud", SOCIAL_ACTIVITY: "Out and about", PRAISE: "Praise", TRAINING_SUCCESS: "Training", AWARD_RECEIVED: "Award", TRADE_OFFER_ACCEPTED: "Trade" };
+// a story's words with the people, horses and stables it names turned into links
+function newsText(e, N) {
+  let t = e.text || "";
+  const found = [];
+  const add = (kind, id) => { const n = id && N[kind] && N[kind][String(id)]; if (n && !found.some((f) => f[0] === n)) found.push([n, kind, id]); };
+  add(e.at, e.a); add(e.bt, e.b);
+  // a horse's name in the story is the one it had then: without the marks the game adds later (†, (I), (F)…)
+  const bare = (n) => n.replace(/^(?:†\s*|\([A-Z]{1,3}\)\s*)+/, "").trim();
+  // horses and stables the story names only in its words
+  for (const [kind, name] of e.refs || []) {
+    const hit = Object.entries(N[kind] || {}).find(([, n]) => n === name) || Object.entries(N[kind] || {}).find(([, n]) => bare(n) === name);
+    if (hit) add(kind, +hit[0]);
+  }
+  const inText = (n) => (t.includes(n) ? n : t.includes(bare(n)) ? bare(n) : null);
+  // the people in a short story ("Went drinking together") are named before it
+  if (found.length && !found.some(([n]) => inText(n))) t = found.map((f) => f[0]).join(" and ") + ": " + t.charAt(0).toLowerCase() + t.slice(1);
+  found.sort((a, b) => b[0].length - a[0].length);
+  const marks = [];
+  for (const [n, kind, id] of found) {
+    const w = inText(n);
+    if (!w) continue;
+    const i = t.indexOf(w);
+    marks.push(L[kind](id, w));
+    t = t.slice(0, i) + "\u0001" + (marks.length - 1) + "\u0002" + t.slice(i + w.length);
+  }
+  return esc(t).replace(/\u0001(\d+)\u0002/g, (_, k) => marks[+k]);
+}
+const newsWeekNo = (ts) => { const d = new Date(ts * 1000), y = Date.UTC(d.getUTCFullYear(), 0, 1); return Math.ceil(((ts * 1000 - y) / 864e5 + new Date(y).getUTCDay() + 1) / 7); };
+const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+async function newsPage(route) {
+  const q = route.q || {};
+  const d = await api("news?" + new URLSearchParams(q));
+  const N = d.names || {};
+  const nm = (kind, id) => (id && N[kind] && N[kind][String(id)] ? L[kind](id, N[kind][String(id)]) : "");
+  const month = d.span === "month";
+  const step = (month ? 30 : 7) * 86400;
+  const prevQ = { ...q, to: newsDay(d.to - step) };
+  const nextTo = d.to + step;
+  const nextQ = { ...q };
+  if (nextTo >= d.game_date || d.latest) delete nextQ.to; else nextQ.to = newsDay(nextTo);
+  const qs = (o) => { const u = new URLSearchParams(o).toString(); return "#/news" + (u ? "?" + u : ""); };
+  const spanQ = (sp) => { const o = { ...q }; if (sp === "month") o.span = "month"; else delete o.span; return qs(o); };
+  const R = d.results || [], lead = R[0];
+  const date = (ts) => fDate(ts);
+  const story = (e, cls = "") => `<li class="${cls}"><span class="np-k">${esc(NEWS_KICK[e.type] || "")}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
+  const sec = (title, body, cls = "") => (body ? `<section class="np-sec ${cls}"><h2>${title}</h2>${body}</section>` : "");
+  const ul = (items, fn = story) => (items && items.length ? `<ul class="np-list">${items.map((e) => fn(e)).join("")}</ul>` : "");
+  // the lead: the richest Group race of the edition
+  let leadHtml = "";
+  if (lead) {
+    const pic = horsePic(lead.horse_id);
+    leadHtml = `<article class="np-lead">
+      <div class="np-kick">${esc(lead.type === "listed" ? "Listed" : lead.type || "")} · ${esc(lead.course || "")}</div>
+      <h2 class="np-head">${nm("horse", lead.horse_id) || "A winner"} takes the ${L.race(lead.race_id, lead.name)}</h2>
+      ${pic ? `<img class="np-pic" src="${pic}" alt="">` : ""}
+      <p class="np-deck">${date(lead.date)} — ${nm("horse", lead.horse_id)} won the ${esc(lead.name || "")}${lead.distance ? ` over ${fNum(lead.distance)} m` : ""} at ${L.course(lead.course_id, lead.course)},
+        ${lead.jockey_id ? `ridden by ${nm("person", lead.jockey_id)}` : ""}${lead.trainer_id ? ` and trained by ${nm("person", lead.trainer_id)}` : ""}${lead.stable_id ? ` for ${nm("stable", lead.stable_id)}` : ""}.
+        ${lead.purse ? `The race was worth ${fMoney(lead.purse)} in prize money.` : ""}</p>
+    </article>`;
+  } else {
+    const top = (d.sales.top || [])[0];
+    leadHtml = `<article class="np-lead"><div class="np-kick">The week in racing</div>
+      <h2 class="np-head">${top ? `${newsText({ ...top, text: top.horse_name || "" }, N) || "A horse"} sells for ${fMoneyShort(top.price)}` : "A quiet week on the turf"}</h2>
+      <p class="np-deck">${top ? newsText(top, N) + "." : "No Group or Listed races were run in this edition."}</p></article>`;
+  }
+  const n = d.numbers || {};
+  const figs = [["Races run", fNum(n.races)], ["Prize money", fMoneyShort(n.prize)], ["Group & Listed winners", fNum(n.group_wins)], ["Horses sold", fNum(n.sales)],
+    ["Spent on horses", fMoneyShort(n.sales_total)], ["Foals born", fNum(n.born)], ["Injuries & illnesses", fNum(n.injuries)], ["Deaths", fNum(n.deaths)],
+    ["Staff hired", fNum(n.hired)], ["Staff let go", fNum(n.fired)]];
+  const numbers = `<aside class="np-box"><h2>By the numbers</h2><dl>${figs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></aside>`;
+  const resultRow = (r) => `<li><span class="np-k">${esc(r.type === "listed" ? "LR" : r.type || "")}</span>${L.race(r.race_id, r.name)} <span class="muted">· ${esc(r.course || "")}</span> — ${nm("horse", r.horse_id) || "?"}
+    <span class="np-when">${r.jockey_id ? nm("person", r.jockey_id) + " · " : ""}${fMoneyShort(r.purse)}</span></li>`;
+  const sale = (e) => `<li><span class="np-k">${fMoneyShort(e.price)}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
+  const honour = (h) => `<li><span class="np-k">${esc(h.label)}</span>${nm(h.etype, h.eid) || "—"}</li>`;
+  const up = (r) => `<li><span class="np-k">${esc(r.type)}</span>${L.race(r.id, r.name)} <span class="muted">· ${esc(r.course || "")}</span><span class="np-when">${date(r.date)} · ${fMoneyShort(r.purse)}</span></li>`;
+  const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};
+  const health = ul(H.deaths) + ul(H.disasters) + ul(H.serious) +
+    `<p class="np-foot">${fNum(H.injuries)} injuries and ${fNum(H.illnesses)} illnesses reported${H.pregnancy_losses ? `, and ${fNum(H.pregnancy_losses)} mares lost a foal` : ""}.</p>`;
+  const yours = ul(Y.wins, resultRow) + ul(Y.stories);
+  const editionLabel = `${month ? "Month" : "Week"} ending ${fDate(d.to)}`;
+  return `<div class="np">
+    <div class="np-top"><span>Vol. ${new Date(d.to * 1000).getUTCFullYear()} · No. ${newsWeekNo(d.to)}</span><span>${editionLabel}</span><span>${month ? "Monthly" : "Weekly"} edition</span></div>
+    <h1 class="np-title">The Racing Gazette</h1>
+    <div class="np-nav"><a class="btn sm" href="${qs(prevQ)}">◀ ${month ? "Previous month" : "Previous week"}</a>
+      <span class="seg"><a class="${month ? "" : "on"}" href="${spanQ("week")}">Week</a><a class="${month ? "on" : ""}" href="${spanQ("month")}">Month</a></span>
+      ${d.latest ? '<span class="muted small">Latest edition</span>' : `<a class="btn sm" href="${qs(nextQ)}">${month ? "Next month" : "Next week"} ▶</a> <a class="btn sm" href="${qs(Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to")))}">Latest</a>`}</div>
+    <div class="np-front">${leadHtml}${numbers}</div>
+    <div class="np-cols">
+      ${sec("Results", ul(R.slice(lead ? 1 : 0, 16), resultRow) + (R.length > 16 ? `<p class="np-foot"><a href="#/races?type=G1">Every Group result</a></p>` : ""))}
+      ${sec("Your corner", yours, "np-you")}
+      ${sec("Honours", ul(d.honours, honour))}
+      ${sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : ""))}
+      ${sec("Business", ul(d.deals))}
+      ${sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`)}
+      ${sec("Vets' report", health)}
+      ${(d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : ""}
+      ${sec("Gossip", ul(d.gossip), "np-gossip")}
+      ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
+    </div></div>`;
+}
+
 // ------------------------------------------------------------------ racecourses
 async function coursesPage(route) {
   const data = await api("courses?" + new URLSearchParams(withSize(route.q)));

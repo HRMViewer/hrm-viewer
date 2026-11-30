@@ -1727,3 +1727,42 @@ table.data.cl-compact { font-size: 0.93em; }
 /* 16.9.6: while a list loads a new sort, filter or page, its table dims (after a moment, so quick ones don't flicker) */
 #app.busy { cursor: progress; }
 #app.busy .tbl-wrap, #app.busy .wide-wrap, #app.busy .pager { opacity: .55; transition: opacity .12s ease .12s; pointer-events: none; }
+
+/* ---- 16.10: a person's latest awards and news as small windows at the bottom of their page */
+.mini-wins { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 380px)); gap: 16px; margin-top: 16px; }
+.mini-wins .panel { margin: 0; }
+.mini-wins .cp-list { max-height: 260px; overflow: auto; }
+
+/* ---- 16.10: News — the Racing Gazette */
+.np { --np-serif: Georgia, "Times New Roman", "Iowan Old Style", serif; max-width: 1280px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 18px 26px 26px; }
+.np-top { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+  border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.np-title { font-family: var(--np-serif); font-weight: 700; font-size: clamp(30px, 5vw, 54px); text-align: center; letter-spacing: .02em; margin: 10px 0 6px; line-height: 1.05; }
+.np-nav { display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; border-top: 3px double var(--line); border-bottom: 3px double var(--line);
+  padding: 7px 0; margin-bottom: 18px; }
+.np-nav .seg a { padding: 4px 12px; text-decoration: none; color: inherit; }
+.np-nav .seg a.on { background: var(--blue); color: #fff; border-radius: 6px; }
+.np-front { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.np-kick { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .1em; color: var(--blue); font-weight: 600; }
+.np-head { font-family: var(--np-serif); font-size: clamp(22px, 3vw, 34px); line-height: 1.15; margin: 6px 0 10px; font-weight: 700; }
+.np-head a { color: inherit; }
+.np-pic { float: right; width: min(42%, 340px); max-height: 240px; object-fit: cover; border-radius: 6px; margin: 4px 0 10px 16px; }
+.np-deck { font-family: var(--np-serif); font-size: 16px; line-height: 1.55; margin: 0; }
+.np-box { border-left: 1px solid var(--line); padding-left: 20px; }
+.np-box h2, .np-sec h2 { font-family: var(--np-serif); font-size: 18px; margin: 0 0 8px; padding-bottom: 4px; border-bottom: 2px solid currentColor; }
+.np-box dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; font-size: var(--fs-sm); }
+.np-box dt { color: var(--muted); }
+.np-box dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.np-cols { columns: 3 300px; column-gap: 30px; column-rule: 1px solid var(--line); }
+.np-sec { break-inside: avoid; margin: 0 0 20px; }
+.np-list { list-style: none; margin: 0; padding: 0; font-family: var(--np-serif); font-size: 14.5px; line-height: 1.45; }
+.np-list li { padding: 6px 0; border-bottom: 1px dotted var(--line); }
+.np-list li:last-child { border-bottom: 0; }
+.np-k { display: inline-block; font-family: var(--font, inherit); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--blue);
+  margin-right: 6px; }
+.np-when { display: block; font-family: var(--font, inherit); font-size: var(--fs-xs); color: var(--muted); margin-top: 1px; }
+.np-foot { font-size: var(--fs-xs); color: var(--muted); margin: 6px 0 0; }
+.np-gossip .np-list { font-style: italic; }
+.np-you h2 { color: var(--blue); }
+@media (max-width: 820px) { .np-front { grid-template-columns: 1fr; } .np-box { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; } .np { padding: 14px; } }

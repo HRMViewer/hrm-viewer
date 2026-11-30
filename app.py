@@ -95,6 +95,7 @@ INDEXES = [
     ("stable_financial_snapshots", "snapshot_stable_id"),
     ("stable_investors", "investor_stable_id"),
     ("story_events", "event_primary_actor_id"),
+    ("story_events", "event_timestamp"),          # News (16.10): a week's stories
     ("story_events", "event_secondary_actor_id"),
     ("awards", "award_entity_id"),
     ("children", "child_person_id"),
@@ -362,7 +363,7 @@ def warm_up(delay=1.0):
             pages += ["stable/%s" % ps, "stable_more/%s" % ps, "horse_table?stable=%s" % ps, "stable_races/%s" % ps, "stable_courses/%s" % ps,
                       # your stable's money pages, alone and for its whole ownership group
                       "stable_finance/%s" % ps, "stable_finance/%s?group=1" % ps, "stable_horse_money/%s" % ps, "stable_horse_money/%s?group=1" % ps]
-        pages += ["people", "people_overview", "awards", "courses", "pedigrees", "pedigrees?kind=dams", "pedigrees?kind=damsires", "horse_table", "tables"]
+        pages += ["news", "people", "people_overview", "awards", "courses", "pedigrees", "pedigrees?kind=dams", "pedigrees?kind=damsires", "horse_table", "tables"]
         if META.get("player_id"):
             pages.append("person/%s" % META["player_id"])
         for pg in pages:
@@ -1829,6 +1830,198 @@ def name_map(con, table, idcol, namecol, ids):
         sql = "select %s, %s from %s where %s in (%s)" % (idcol, namecol, table, idcol, ",".join("?" * len(chunk)))
         for r in con.execute(sql, chunk):
             out[r[0]] = r[1]
+    return out
+
+
+# --------------------------------------------------------------------------- News (16.10)
+# A newspaper for a week (or month) of the game: the big race results, sales, stable deals, staff moves, health news,
+# births, awards and gossip, from the game's own story log, its races and its awards.
+NEWS_TYPES = ("HORSE_SALE", "AUCTION_WIN", "STABLE_DEAL", "HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "HORSE_DEATH", "HORSE_INJURY",
+              "HORSE_ILLNESS", "DISASTER", "HORSE_BIRTH", "PREGNANCY_LOSS", "RUMOR", "SECRET_BLACKMAIL", "SECRET_EXPOSED", "LOVE_LETTER",
+              "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST", "DRUNK_CALL", "ARGUMENT", "HOSTILE_ACTION", "SOCIAL_ACTIVITY", "PRAISE",
+              "TRADE_OFFER_ACCEPTED", "TRAINING_SUCCESS", "AWARD_RECEIVED")
+NEWS_GOSSIP = ("RUMOR", "SECRET_BLACKMAIL", "SECRET_EXPOSED", "LOVE_LETTER", "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST", "DRUNK_CALL", "ARGUMENT", "HOSTILE_ACTION")
+NEWS_KEY_ROLES = ("Manager", "Assistant manager", "Head trainer", "Head Trainer", "Trainer", "Jockey", "Apprentice jockey")
+NEWS_SERIOUS = re.compile(r"fracture|bowed|tendon|colic|laminitis|catastroph|severe|major|ruptur|pneumonia|founder", re.I)
+
+
+def news_money(text):
+    """$29.88K in a story's text → 29880."""
+    m = re.search(r"\$([\d,]+(?:\.\d+)?)\s*([KMB]?)", text or "")
+    if not m:
+        return None
+    v = float(m.group(1).replace(",", ""))
+    return v * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2)]
+
+
+def api_news(con, q):
+    gd = META.get("game_date") or time.time()
+    span = 30 if q.get("span") == "month" else 7
+    to = gd
+    # a save's date can run a few days past its last stories: the latest edition then ends with them
+    last = []
+    if has_table(con, "story_events"):
+        last.append(con.execute("select max(event_timestamp) from story_events where event_type in ('HORSE_SALE','HORSE_INJURY','FIRE_STAFF')").fetchone()[0])
+    if has_table(con, "awards"):
+        last.append(con.execute("select max(award_date) from awards where award_date<=?", (gd,)).fetchone()[0])
+    last = max([x for x in last if x] or [gd])
+    if gd - 21 * 86400 < last < gd:
+        to = last
+    if q.get("to"):
+        try:
+            to = min(to, calendar.timegm(time.strptime(q["to"], "%Y-%m-%d")) + 86399)      # (no later than the latest edition)
+        except ValueError:
+            pass
+    frm = to - span * 86400
+    out = {"from": frm, "to": to, "game_date": gd, "span": "month" if span == 30 else "week", "latest": not q.get("to") or to >= last}
+    names = {"person": {}, "horse": {}, "stable": {}}
+
+    def want(kind, i):
+        if i and i > 0:
+            names[kind].setdefault(i, None)
+
+    # --- the big race results (from the awards the game gives for each Group and Listed win)
+    results = []
+    if has_table(con, "awards") and has_table(con, "races"):
+        for r in rows(con, """select a.award_race_id as race_id, a.award_horse_id as horse_id, a.award_jockey_id as jockey_id,
+                a.award_trainer_id as trainer_id, a.award_stable_id as stable_id, a.award_date as date, a.award_description as name,
+                x.races_type_of_race as type, x.races_prize_money_total as purse, x.races_distance as distance,
+                c.racecourse_racecourse_id as course_id, c.racecourse_name as course
+                from awards a left join races x on x.races_race_id=a.award_race_id
+                left join race_days d on d.raceday_race_day_id=x.races_race_day_id
+                left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+                where a.award_category in ('g1_race','g2_race','g3_race','listed_race') and a.award_date>? and a.award_date<=?
+                order by x.races_prize_money_total desc, a.award_date desc limit 60""", (frm, to)):
+            results.append(r)
+            want("horse", r["horse_id"]); want("person", r["jockey_id"]); want("person", r["trainer_id"]); want("stable", r["stable_id"])
+    order = {"G1": 0, "G2": 1, "G3": 2, "listed": 3}
+    results.sort(key=lambda r: (order.get(r["type"], 4), -(r["purse"] or 0)))
+    out["results"] = results
+
+    # --- coming up: the next week's Group races (current edition only)
+    out["upcoming"] = []
+    if out["latest"] and has_table(con, "races"):
+        out["upcoming"] = rows(con, """select x.races_race_id as id, x.races_race_name as name, x.races_type_of_race as type,
+                x.races_race_date_time as date, x.races_prize_money_total as purse, x.races_distance as distance,
+                c.racecourse_racecourse_id as course_id, c.racecourse_name as course
+                from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
+                left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+                where x.races_race_date_time>? and x.races_race_date_time<=? and x.races_type_of_race in ('G1','G2','G3')
+                order by x.races_prize_money_total desc limit 10""", (gd, gd + 7 * 86400))
+
+    # --- season awards given in this edition (Horse of the Year and so on)
+    honours = []
+    if has_table(con, "awards"):
+        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+        for r in rows(con, """select award_category as cat, award_entity_type as etype, award_entity_id as eid, award_date as date,
+                award_rank as rank, award_value as value from awards
+                where award_date>? and award_date<=? and award_category not in ('g1_race','g2_race','g3_race','listed_race')
+                and (award_rank is null or award_rank=1) order by award_value desc limit 40""", (frm, to)):
+            r["label"] = award_label(r["cat"], concepts)
+            if r["etype"] in names:
+                want(r["etype"], r["eid"])
+            honours.append(r)
+    out["honours"] = honours
+
+    # --- the game's story log
+    ev = []
+    if has_table(con, "story_events"):
+        ev = rows(con, """select event_type as type, event_timestamp as date, event_primary_actor_id as a, event_primary_actor_type as at,
+                event_secondary_actor_id as b, event_secondary_actor_type as bt, event_outcome as text, event_emotional_impact as impact
+                from story_events where event_timestamp>? and event_timestamp<=? and event_type in (%s)
+                order by event_timestamp desc limit 20000""" % ",".join("'%s'" % t for t in NEWS_TYPES), (frm, to))
+    pid = META.get("player_id")
+    by = {}
+    for e in ev:
+        by.setdefault(e["type"], []).append(e)
+
+    sales, seen = [], set()
+    for e in by.get("HORSE_SALE", []) + by.get("AUCTION_WIN", []):
+        e["price"] = news_money(e["text"])
+        m = (re.match(r"^.+? sold (.+?) to (.+?) for \$", e["text"] or "") if e["type"] == "HORSE_SALE"
+             else re.match(r"^.+? successfully bid \$[\d.,]+[KMB]? for (.+?) at (.+)$", e["text"] or ""))
+        e["horse_name"] = m.group(1) if m else None
+        e["refs"] = [["horse", m.group(1)]] + ([["stable", m.group(2)]] if e["type"] == "HORSE_SALE" else []) if m else []
+        k = (e["horse_name"], round(e["price"] or 0))      # a sale at auction is in the log twice: the sale and the winning bid
+        if e["horse_name"] and k in seen:
+            continue
+        seen.add(k)
+        sales.append(e)
+    sales.sort(key=lambda e: -(e["price"] or 0))
+    out["sales"] = {"top": sales[:10], "count": len(sales), "total": sum(e["price"] or 0 for e in sales)}
+    out["deals"] = (by.get("STABLE_DEAL") or [])[:10]
+
+    staff = []
+    for e in by.get("HIRE_STAFF", []) + by.get("FIRE_STAFF", []):
+        m = re.search(r" as (.+?), hired by" if e["type"] == "HIRE_STAFF" else r"\(([^)]+)\)", e["text"] or "")
+        e["role"] = m.group(1) if m else ""
+        if e["type"] == "HIRE_STAFF" and e["a"] == e["b"]:
+            continue        # someone taking the job at their own new stable
+        sm = re.search(r" joined (.+?) as " if e["type"] == "HIRE_STAFF" else r"\) from (.+)$", e["text"] or "")
+        e["refs"] = [["stable", sm.group(1)]] if sm else []
+        if e["role"] in NEWS_KEY_ROLES:
+            staff.append(e)
+    rank = {"Manager": 0, "Head trainer": 1, "Head Trainer": 1, "Assistant manager": 2, "Trainer": 3, "Jockey": 4}
+    staff.sort(key=lambda e: (rank.get(e["role"], 5), -e["date"]))
+    out["staff"] = {"moves": staff[:14], "hired": len(by.get("HIRE_STAFF", [])), "fired": len(by.get("FIRE_STAFF", [])),
+                    "resigned": len(by.get("STAFF_RESIGNATION", []))}
+
+    inj = by.get("HORSE_INJURY", []) + by.get("HORSE_ILLNESS", [])
+    out["health"] = {"deaths": (by.get("HORSE_DEATH") or [])[:12], "disasters": (by.get("DISASTER") or [])[:6],
+                     "serious": [e for e in inj if NEWS_SERIOUS.search((e["text"] or "").split(" diagnosed with ", 1)[-1])][:10],
+                     "injuries": len(by.get("HORSE_INJURY", [])), "illnesses": len(by.get("HORSE_ILLNESS", [])),
+                     "pregnancy_losses": len(by.get("PREGNANCY_LOSS", []))}
+
+    gossip = []
+    for t in NEWS_GOSSIP:
+        gossip += [e for e in by.get(t, []) if (e["text"] or "").count(" ") >= 2 or e["b"]]
+    gossip.sort(key=lambda e: (-abs(e["impact"] or 0), -e["date"]))
+    out["gossip"] = gossip[:12]
+
+    births = by.get("HORSE_BIRTH", [])
+    born = con.execute("select count(*) from horses where horse_birth_date>? and horse_birth_date<=?", (frm, to)).fetchone()[0] if has_table(con, "horses") else 0
+    out["births"] = {"stories": births[:8], "count": born}
+
+    # your corner: stories about you, and your stables' big wins
+    mine = [e for e in ev if pid and ((e["at"] == "person" and e["a"] == pid) or (e["bt"] == "person" and e["b"] == pid))]
+    mine.sort(key=lambda e: -e["date"])
+    own = set(owned_stable_ids(con)) if pid else set()
+    out["yours"] = {"stories": mine[:12], "wins": [r for r in results if r["stable_id"] in own][:10]}
+
+    # the numbers
+    races = con.execute("""select count(*), coalesce(sum(races_prize_money_total), 0) from races where races_race_date_time>? and races_race_date_time<=?""",
+                        (frm, to)).fetchone() if has_table(con, "races") else (0, 0)
+    out["numbers"] = {"races": races[0], "prize": races[1], "group_wins": len(results), "sales": len(sales),
+                      "sales_total": out["sales"]["total"], "born": born, "deaths": len(by.get("HORSE_DEATH", [])),
+                      "injuries": len(inj), "hired": out["staff"]["hired"], "fired": out["staff"]["fired"]}
+
+    # the names of everyone in the stories shown, plus the horses a sale names only in its words
+    shown = (out["sales"]["top"] + out["deals"] + out["staff"]["moves"] + out["health"]["deaths"] + out["health"]["disasters"] +
+             out["health"]["serious"] + out["gossip"] + out["births"]["stories"] + out["yours"]["stories"])
+    for e in shown:
+        for k, kt in (("a", "at"), ("b", "bt")):
+            if e[kt] in names:
+                want(e[kt], e[k])
+    tables = {"person": ("persons", "person_person_id", "person_full_name"), "horse": ("horses", "horse_horse_id", "horse_name"),
+              "stable": ("stables", "stable_stable_id", "stable_name")}
+    for kind, (t, idc, nc) in tables.items():
+        if has_table(con, t):
+            names[kind] = name_map(con, t, idc, nc, list(names[kind]))
+    # horses and stables a story names only in its words (a horse that has died since has † before its name now)
+    for e in shown:
+        if e["type"] == "HORSE_DEATH":
+            sm = re.search(r" at (.+)$", e["text"] or "")
+            e["refs"] = [["stable", sm.group(1)]] if sm else []
+    for kind, t, idc, nc, pre in (("horse", "horses", "horse_horse_id", "horse_name", ("", "† ")), ("stable", "stables", "stable_stable_id", "stable_name", ("",))):
+        want_n = list({p + n for e in shown for k, n in e.get("refs") or [] if k == kind and n for p in pre})
+        if not want_n or not has_table(con, t):
+            continue
+        for i in range(0, len(want_n), 500):
+            part = want_n[i:i + 500]
+            for rid, nm in con.execute("select %s, %s from %s where %s in (%s)" % (idc, nc, t, nc, ",".join("?" * len(part))), part):
+                names[kind][rid] = nm
+    out["names"] = {k: {str(i): n for i, n in v.items() if n} for k, v in names.items()}
+    out["my_stables"] = sorted(own)
     return out
 
 
@@ -8040,6 +8233,7 @@ ROUTES = [
     (re.compile(r"^/api/stable_races/(-?\d+)$"), lambda con, m, q: api_stable_races(con, int(m.group(1)), q)),
     (re.compile(r"^/api/table/([A-Za-z0-9_]+)$"), lambda con, m, q: api_table(con, m.group(1), q)),
     (re.compile(r"^/api/awards$"), lambda con, m, q: api_awards(con, q)),
+    (re.compile(r"^/api/news$"), lambda con, m, q: api_news(con, q)),
     (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
 ]
 
@@ -9187,7 +9381,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.9.6"
+VERSION = "16.10.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
