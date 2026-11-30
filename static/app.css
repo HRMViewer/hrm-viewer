@@ -1729,7 +1729,8 @@ table.data.cl-compact { font-size: 0.93em; }
 #app.busy .tbl-wrap, #app.busy .wide-wrap, #app.busy .pager { opacity: .55; transition: opacity .12s ease .12s; pointer-events: none; }
 
 /* ---- 16.10: a person's latest awards and news as small windows at the bottom of their page */
-.mini-wins { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 380px)); gap: 16px; margin-top: 16px; }
+.mini-wins { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }      /* half the page each */
+@media (max-width: 760px) { .mini-wins { grid-template-columns: 1fr; } }
 .mini-wins .panel { margin: 0; }
 .mini-wins .cp-list { max-height: 260px; overflow: auto; }
 

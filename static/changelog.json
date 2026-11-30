@@ -5,7 +5,7 @@
     "title": "News: The Racing Gazette",
     "changes": [
       "New News tab at the top: The Racing Gazette, a newspaper for the latest week (or month) of your save. The front page leads with the richest Group race of the edition, with the week's figures beside it. Inside: Group and Listed results, Your corner (your stables' big wins and stories about you), season honours, the sales ring, stable deals, staff comings and goings, the vets' report, births, gossip and the Group races coming up. Names in the stories link to their pages; Previous week goes back an edition at a time.",
-      "A person's page: Latest awards and Latest news are now small windows at the bottom of the Overview, and the jockey, trainer and manager sections use the full width.",
+      "A person's page: Latest awards and Latest news are now side by side at the bottom of the Overview, half the page each, and the jockey, trainer and manager sections use the full width.",
       "The game's story log gets a lookup by date (built once, a few seconds, the first time this version starts), so a week's news is read in a moment."
     ]
   },
