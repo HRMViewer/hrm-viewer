@@ -319,7 +319,7 @@ const SECTIONS = [
 ];
 const SIDE = {
   home: null,   // filled in below: every other area's pages
-  news: [["The Racing Gazette", [["#/news", "news", "Headlines"], ["#/news/lists", "news", "Results & lists"], ["#/news/stats", "news", "Stats"], ["#/news?span=day", "news", "Today's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
+  news: [["The Racing Gazette", [["#/news", "news", "Front page"], ["#/news/lists", "news", "Results & lists"], ["#/news/stats", "news", "Stats"], ["#/news?span=day", "news", "Today's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
   racing: [["Results", [["#/meetings", "list", "Meetings"], ["#/races", "flag", "All races"], ["#/races?type=G1", "trophy", "Group 1 results"]]],
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
@@ -5702,13 +5702,20 @@ async function newsPage(route) {
   const nm = (kind, id) => (name(kind, id) ? L[kind](id, name(kind, id)) : "");
   const base = "#/news" + (tab === "headlines" ? "" : "/" + tab);
   const qs = (o, b = base) => { const u = new URLSearchParams(o).toString(); return b + (u ? "?" + u : ""); };
-  const head = `<div class="nw-head">
-      <div class="nw-mast"><h1>The Racing Gazette</h1><span class="muted">${newsPeriodLabel(d)}</span></div>
-      ${newsPeriodNav(d, qq, qs, stats ? ["day", "week", "month", "year", "custom"] : ["day", "week", "month"])}
-    </div>
-    <div class="subtabs"><a href="${qs(qq, "#/news")}" class="${tab === "headlines" ? "on" : ""}">Headlines</a><a href="${qs(qq, "#/news/lists")}" class="${tab === "lists" ? "on" : ""}">Results &amp; lists</a><a href="${qs(qq, "#/news/stats")}" class="${stats ? "on" : ""}">Stats</a></div>`;
-  if (stats) return head + newsStats(d, nm);
-  return head + (tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(qq, "#/news/lists")));
+  const long = new Date(d.to * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const yr = new Date(d.to * 1000).getUTCFullYear(), no = Math.floor((d.to - Date.UTC(yr, 0, 1) / 1000) / 86400) + 1;
+  const edition = { day: "Daily edition", week: "Weekly edition", month: "Monthly edition", year: "Yearly review", custom: "Special edition" }[d.span] || "";
+  const tabs = [["headlines", "Front page", "#/news"], ["lists", "Results & lists", "#/news/lists"], ["stats", "Stats", "#/news/stats"]];
+  const head = `<header class="gz-mast">
+      <div class="gz-strap"><span>Vol. ${yr} · No. ${no}</span><span>${esc(long)}</span><span>${edition}</span></div>
+      <h1 class="gz-title">The Racing Gazette</h1>
+      <div class="gz-motto">${esc(newsPeriodLabel(d))} · all the news from the turf</div>
+      <nav class="gz-index">${tabs.map(([k, label, h]) => `<a href="${qs(qq, h)}" class="${tab === k ? "on" : ""}">${esc(label)}</a>`).join("")}
+        ${newsPeriodNav(d, qq, qs, stats ? ["day", "week", "month", "year", "custom"] : ["day", "week", "month"])}</nav>
+    </header>`;
+  const wrap = (body) => `<div class="gz">${head}${body}</div>`;
+  if (stats) return wrap(newsStats(d, nm));
+  return wrap(tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(qq, "#/news/lists")));
 }
 // 16.11: the period a News page covers, and how to move between periods
 const NEWS_SPAN = { day: ["Day", 1, "Previous day", "Next day"], week: ["Week", 7, "Previous week", "Next week"], month: ["Month", 30, "Previous month", "Next month"],
@@ -5744,7 +5751,7 @@ function newsStats(d, nm) {
     const body = rows && rows.length
       ? `<ol class="nws-list">${rows.map((r, i) => `<li><span class="nws-rank">${i + 1}</span><span class="nws-name">${nm(kind, r.id) || "—"}</span><span class="nws-val">${val(r)}</span></li>`).join("")}</ol>`
       : `<p class="np-foot">${note || "Nothing in this period."}</p>`;
-    return `<section class="panel compact nws-board"><div class="panel-head"><h2>${title}</h2></div>${body}</section>`;
+    return `<section class="gz-board"><h4>${title}</h4>${body}</section>`;
   };
   const runs = (r) => `<span class="muted">${fNum(r.wins)}/${fNum(r.starts)}</span>`;
   const hNote = d.min_horse ? "" : `<p class="muted small">Horses' strike rates and average ratings show for a month or longer (horses run every few weeks).</p>`;
@@ -5752,7 +5759,7 @@ function newsStats(d, nm) {
   const minP = ` <span class="muted small">(${d.min_people}+ rides)</span>`;
   const group = (title, boards, note = "") => `<h3 class="nws-group">${title}</h3>${note}<div class="nws-grid">${boards.filter(Boolean).join("")}</div>`;
   return `<div class="nws">
-    <p class="muted">${fNum(d.races)} races and ${fNum(d.runs)} runs in this period. Figures count only the races run in it.</p>
+    <p class="gz-standfirst"><b>The form book</b> · ${esc(newsPeriodLabel(d))} · ${fNum(d.races)} races and ${fNum(d.runs)} runs. Every figure counts only the races run in this period.</p>
     ${group("Horses", [
       board("Best race rating", B.horse_best, "horse", (r) => `<b>${fNum(r.best)}</b>`),
       d.min_horse && board("Best average race rating" + minH, B.horse_avg, "horse", (r) => `<b>${r.avg}</b> ${runs(r)}`),
@@ -5793,7 +5800,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     const h = name("horse", r.horse_id) || "A winner", j = name("person", r.jockey_id), st = name("stable", r.stable_id);
     const heads = lead ? [`${h} takes the ${r.name}`] : [`${h} wins the ${r.name}`, j ? `${j} steers ${h} to ${r.name} win` : `${h} too good in the ${r.name}`,
       `${h} too good in the ${r.name}`, st ? `${st}'s ${h} claims the ${r.name}` : `${h} claims the ${r.name}`];
-    return { key: "r" + r.race_id, href: `#/race/${r.race_id}`, title: pick(heads, r.race_id), date: r.date,
+    return { key: "r" + r.race_id, href: `#/race/${r.race_id}`, title: pick(heads, r.race_id), date: r.date, place: (r.course || "").toUpperCase(),
       chip: mine.has(Number(r.stable_id)) ? "Your stable" : typeName(r.type) + " result", chipCls: mine.has(Number(r.stable_id)) ? "you" : "r-" + (r.type || "listed").toLowerCase(),
       img: art(r.horse_id, "na-r-" + (r.type || "listed").toLowerCase(), esc(r.type === "listed" ? "LR" : r.type || ""), r.course),
       lede: `${nm("horse", r.horse_id) || "The winner"} won the ${typeName(r.type)} ${esc(r.name || "")}${r.distance ? ` over ${fNum(r.distance)} m` : ""} at ${L.course(r.course_id, r.course)}` +
@@ -5819,7 +5826,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     const who = name("person", e.type === "HIRE_STAFF" ? e.a : e.b), st = ((e.refs || [])[0] || [])[1] || "a stable";
     add(ev(e, { href: `#/person/${e.type === "HIRE_STAFF" ? e.a : e.b}`, chip: "Stable news", chipCls: "staff",
       title: e.type === "HIRE_STAFF" ? `${st} appoints ${who} as ${e.role.toLowerCase()}` : `${st} parts ways with ${e.role.toLowerCase()} ${who}`,
-      img: art(null, "na-staff", e.type === "HIRE_STAFF" ? "In" : "Out", e.role) })); });
+      img: art(null, "na-staff", e.type === "HIRE_STAFF" ? "NEW" : "OUT", e.role) })); });
   (H.deaths || []).slice(0, 1).forEach((e) => add(ev(e, { href: `#/horse/${e.a}`, chip: "Vale", chipCls: "vets", title: `Vale ${(name("horse", e.a) || "").replace(/^†\s*/, "") || "a horse"}`,
     img: art(e.a, "na-vets", "†", "Vale") })));
   (H.serious || []).slice(0, 1).forEach((e) => { const cond = ((e.text || "").split(" diagnosed with ")[1] || "injury").replace(/ and requires.*$/, "");
@@ -5841,18 +5848,27 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (d.deals || []).slice(0, 1).forEach((e) => add(ev(e, { href: "#/stables", chip: "Business", chipCls: "sales", title: e.text || "Stable deal", img: art(null, "na-sales", "$", "Business") })));
   R.slice(1).forEach((r) => { if (stories.length < 12) add(race(r)); });
   const top = stories.slice(0, 12);
-  const chip = (st) => `<div class="nw-meta"><span class="nw-chip ${st.chipCls}">${esc(st.chip)}</span><span class="nw-date">${fDate(st.date)}</span></div>`;
-  const card = (st) => `<article class="nw-card">${st.img}<h3><a href="${st.href}">${esc(st.title)}</a></h3>${chip(st)}<p>${st.lede}</p></article>`;
-  let hero;
+  const kicker = (st) => `<div class="gz-kick ${st.chipCls}">${esc(st.chip)}</div>`;
+  const dateline = (st) => `<div class="gz-dateline">${st.place ? `<b>${esc(st.place)}</b> · ` : ""}${fDate(st.date)}</div>`;
+  const card = (st) => `<article class="gz-story">${st.img}${kicker(st)}<h3><a href="${st.href}">${esc(st.title)}</a></h3>${dateline(st)}<p>${st.lede}</p></article>`;
+  let leadHtml;
   if (lead) {
-    hero = `<article class="nw-hero na-r-${esc((R[0].type || "listed").toLowerCase())}"><div class="nw-hero-text"><h2><a href="${lead.href}">${esc(lead.title)}</a></h2>${chip(lead)}<p>${lead.lede}</p></div>
-      <div class="nw-hero-img">${lead.img}</div></article>`;
+    const r = R[0];
+    const run = (d.top_runs || []).find((x) => x.race_id === r.race_id && x.horse_id === r.horse_id);
+    const best = run && (d.top_runs || [])[0] && run.rating >= d.top_runs[0].rating;
+    const deck = `${typeName(r.type)} over ${fNum(r.distance || 0)} m${r.purse ? `, worth ${fMoneyShort(r.purse)}` : ""}${r.jockey_id ? ` — ridden by ${esc(name("person", r.jockey_id))}` : ""}`;
+    leadHtml = `<article class="gz-lead na-r-${esc((r.type || "listed").toLowerCase())}">
+      <div class="gz-lead-text">${kicker(lead)}<h2><a href="${lead.href}">${esc(lead.title)}</a></h2>
+        <p class="gz-deck">${deck}</p>
+        <div class="gz-byline">By our racing correspondent · <b>${esc((r.course || "").toUpperCase())}</b>, ${fDate(r.date)}</div>
+        <p class="gz-body">${lead.lede}${run ? ` The run earned a race rating of ${fNum(run.rating)}${best ? ", the best of the " + d.span : ""}.` : ""}</p></div>
+      <figure class="gz-lead-fig">${lead.img}<figcaption>${nm("horse", r.horse_id) || "The winner"}, ${esc(r.name || "")}</figcaption></figure></article>`;
   } else {
-    hero = `<article class="nw-hero"><div class="nw-hero-text"><h2>A quiet ${d.span} on the turf</h2><p>No Group or Listed races were run in this edition. The stories below are what happened off the track.</p></div>
-      <div class="nw-hero-img">${art(null, "na-r-listed", "—", "")}</div></article>`;
+    leadHtml = `<article class="gz-lead"><div class="gz-lead-text"><div class="gz-kick">The ${d.span} in racing</div><h2>A quiet ${d.span} on the turf</h2>
+      <p class="gz-deck">No Group or Listed races were run in this edition</p><p class="gz-body">The stories below are what happened off the track.</p></div></article>`;
   }
-  return `<div class="nw">${hero}${top.length ? `<div class="nw-grid">${top.map(card).join("")}</div>` : ""}
-    <p class="nw-more"><a href="${listsHref}">Every result, sale, staff move and race coming up → Results &amp; lists</a></p></div>`;
+  return `<div class="gz-front">${leadHtml}${top.length ? `<div class="gz-stories"><div class="gz-stories-in">${top.map(card).join("")}</div></div>` : ""}
+    <p class="gz-more"><a href="${listsHref}">Every result, record, sale and staff move, and the races coming up, on the Results &amp; lists page →</a></p></div>`;
 }
 
 // the second page: short lists of everything in the edition
@@ -5881,7 +5897,7 @@ function newsLists(d, N, nm) {
   const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};
   const health = ul(H.deaths) + ul(H.disasters) + ul(H.serious) +
     `<p class="np-foot">${fNum(H.injuries)} injuries and ${fNum(H.illnesses)} illnesses reported${H.pregnancy_losses ? `, and ${fNum(H.pregnancy_losses)} mares lost a foal` : ""}.</p>`;
-  return `<div class="np np-lists"><div class="np-cols">
+  return `<div class="gz-lists"><div class="np-cols">
       ${sec("Results", ul(R, resultRow) || '<p class="np-foot">No Group or Listed races in this edition.</p>')}
       ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
       ${sec("Top rated runs", ul(d.top_runs, topRun) + (d.top_runs && d.top_runs.length ? '<p class="np-foot">The game\'s race rating for each run.</p>' : ""))}
