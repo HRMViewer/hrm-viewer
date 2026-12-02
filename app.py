@@ -244,7 +244,7 @@ class ConnPool:
         con.row_factory = sqlite3.Row
         con.text_factory = lambda b: b.decode("utf-8", errors="replace")
         try:
-            con.execute("pragma mmap_size=1073741824")
+            con.execute("pragma mmap_size=%d" % MMAP_BYTES)
             con.execute("pragma cache_size=-32768")
         except sqlite3.Error:
             pass
@@ -393,6 +393,11 @@ def refresh_meta_if_changed():
 def ro_uri(path):
     """Read-only SQLite URI that works for Windows drive paths, spaces and odd characters."""
     return Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+
+
+# how much of the stored data is read straight from memory (16.10.2: asks for 2.5 GB, was 1 GB). Windows keeps the pages in its
+# own file cache. SQLite as shipped with Python stops at 2 GB (its built-in limit), so 2 GB is what's used in practice.
+MMAP_BYTES = int(2.5 * 1024 ** 3)
 
 
 def connect_ro():
@@ -9381,7 +9386,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.10.1"
+VERSION = "16.10.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

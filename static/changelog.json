@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.10.2",
+    "date": "2026-12-02",
+    "title": "More of your data read straight from memory",
+    "changes": [
+      "The viewer now reads up to 2 GB of your stored data straight from memory (it was 1 GB). It asks for 2.5 GB, but 2 GB is the most the database engine allows. Pages that read a lot (sorting the Horse table, Pedigrees, Home) are a little quicker on big saves. Task Manager may show the viewer using more memory; most of it is Windows' own file cache, which it gives back when other programs need it."
+    ]
+  },
+  {
     "version": "16.10.1",
     "date": "2026-12-02",
     "title": "News: a headlines front page",
