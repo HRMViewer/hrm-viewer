@@ -5693,7 +5693,8 @@ async function newsPage(route) {
   const tab = ["lists", "stats", "following"].includes(route.parts[1]) ? route.parts[1] : "headlines";
   const stats = tab === "stats", follow = tab === "following";
   const qq = { ...q };
-  if (!stats) { if (qq.span === "year" || qq.span === "custom") delete qq.span; delete qq.from; }   // (the paper comes daily, weekly or monthly)
+  if (!stats) { if (qq.span === "custom") delete qq.span; delete qq.from; }   // (dates of your own are for Stats)
+  if (qq.span !== "days") delete qq.n;
   const F = follow ? newsFollowIds() : null;
   const d = await api((stats ? "news_stats?" : follow ? "news_follow?" : "news?") + new URLSearchParams(follow ? { ...qq, h: F.horse, p: F.person, s: F.stable } : qq));
   const N = d.names || {};
@@ -5703,45 +5704,75 @@ async function newsPage(route) {
   const qs = (o, b = base) => { const u = new URLSearchParams(o).toString(); return b + (u ? "?" + u : ""); };
   const long = new Date(d.to * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const yr = new Date(d.to * 1000).getUTCFullYear(), no = Math.floor((d.to - Date.UTC(yr, 0, 1) / 1000) / 86400) + 1;
-  const edition = { day: "Daily edition", week: "Weekly edition", month: "Monthly edition", year: "Yearly review", custom: "Special edition" }[d.span] || "";
+  const edition = { day: "Daily edition", week: "Weekly edition", month: "Monthly edition", year: "Yearly review", days: "Special edition", custom: "Special edition" }[d.span] || "";
   const tabs = [["headlines", "Front page", "#/news"], ["lists", "Results & lists", "#/news/lists"], ["stats", "Stats", "#/news/stats"], ["following", "Following", "#/news/following"]];
   const head = `<header class="gz-mast">
       <div class="gz-strap"><span>Vol. ${yr} · No. ${no}</span><span>${esc(long)}</span><span>${edition}</span></div>
       <h1 class="gz-title">The Racing Gazette</h1>
       <div class="gz-motto">${esc(newsPeriodLabel(d))} · all the news from the turf</div>
       <nav class="gz-index">${tabs.map(([k, label, h]) => `<a href="${qs(qq, h)}" class="${tab === k ? "on" : ""}">${esc(label)}</a>`).join("")}
-        ${newsPeriodNav(d, qq, qs, stats ? ["day", "week", "month", "year", "custom"] : ["day", "week", "month"])}</nav>
+        ${newsPeriodNav(d, qq, qs, stats ? ["day", "week", "month", "year", "days", "custom"] : ["day", "week", "month", "year", "days"])}</nav>
     </header>`;
   const wrap = (body) => `<div class="gz">${head}${body}</div>`;
   if (stats) return wrap(newsStats(d, nm));
   if (follow) return wrap(newsFollow(d, N, nm, F));
   return wrap(tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(qq, "#/news/lists")));
 }
-// 16.11: the period a News page covers, and how to move between periods
-const NEWS_SPAN = { day: ["Day", 1, "Previous day", "Next day"], week: ["Week", 7, "Previous week", "Next week"], month: ["Month", 30, "Previous month", "Next month"],
-  year: ["Year", 365, "Previous year", "Next year"], custom: ["Custom", 0, "Earlier", "Later"] };
+// 16.11: the period a News page covers, and how to move between periods. Months and years are calendar ones (so far, for the
+// current one); "Last … days" is a number of days you choose; Custom (Stats) is dates of your own
+const NEWS_SPAN = { day: ["Day", "Previous day", "Next day"], week: ["Week", "Previous week", "Next week"], month: ["Month", "Previous month", "Next month"],
+  year: ["Year", "Previous year", "Next year"], days: ["Last … days", "Earlier", "Later"], custom: ["Custom", "Earlier", "Later"] };
 function newsPeriodLabel(d) {
-  const to = fDate(d.to), from = fDate(d.from + 1);
-  return { day: to, week: `Week ending ${to}`, month: `Month ending ${to}`, year: `Year ending ${to}`, custom: `${from} – ${to}` }[d.span] || to;
+  const to = fDate(d.to), from = fDate(d.from + 1), dt = new Date(d.to * 1000);
+  const so = d.partial ? " (so far)" : "";
+  const month = dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  return { day: to, week: `Week ending ${to}`, month: month + so, year: dt.getUTCFullYear() + so,
+    days: d.latest ? `Last ${fNum(d.n)} day${d.n === 1 ? "" : "s"} (${from} – ${to})` : `${fNum(d.n)} day${d.n === 1 ? "" : "s"}: ${from} – ${to}`, custom: `${from} – ${to}` }[d.span] || to;
 }
 function newsPeriodNav(d, q, qs, spans) {
   const sp = d.span;
-  const len = sp === "custom" ? Math.round((d.to - d.from) / 86400) : NEWS_SPAN[sp][1];
-  const shift = (days) => { const o = { ...q }; o.to = newsDay(d.to + days * 86400); if (sp === "custom") o.from = newsDay(d.from + 1 + days * 86400); return o; };
+  const keep = (o) => { if (sp !== "custom") delete o.from; return o; };
   const latest = Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to" && k !== "from"));
-  const spanQ = (k) => { const o = { ...latest }; if (k === "week") delete o.span; else o.span = k; if (k === "custom") { o.from = newsDay(d.from + 1); o.to = newsDay(d.to); } return qs(o); };
-  const later = d.latest ? '<span class="muted small">Latest</span>' : `<a class="btn sm" href="${qs(shift(len))}">${NEWS_SPAN[sp][3]} ▶</a> <a class="btn sm" href="${qs(latest)}">Latest</a>`;
-  const custom = sp === "custom" ? `<span class="nw-custom"><input type="date" id="nw-from" value="${newsDay(d.from + 1)}"> to <input type="date" id="nw-to" value="${newsDay(d.to)}"> <button class="btn sm" data-nw-apply>Show</button></span>` : "";
-  return `<div class="nw-nav"><a class="btn sm" href="${qs(shift(-len))}">◀ ${NEWS_SPAN[sp][2]}</a>
-    <span class="seg">${spans.map((k) => `<a class="${sp === k ? "on" : ""}" href="${spanQ(k)}">${NEWS_SPAN[k][0]}</a>`).join("")}</span>${custom}${later}</div>`;
+  const spanQ = (k) => {
+    const o = { ...latest };
+    if (k === "week") delete o.span; else o.span = k;
+    if (k !== "days") delete o.n; else o.n = d.n || q.n || 14;
+    if (k === "custom") { o.from = newsDay(d.from + 1); o.to = newsDay(d.to); }
+    return qs(o);
+  };
+  const prev = d.prev ? `<a class="btn sm" href="${qs(keep({ ...q, ...d.prev }))}">◀ ${NEWS_SPAN[sp][1]}</a>` : "";
+  const later = d.latest ? '<span class="muted small">Latest</span>'
+    : `${d.next ? `<a class="btn sm" href="${qs(keep({ ...q, ...d.next }))}">${NEWS_SPAN[sp][2]} ▶</a> ` : ""}<a class="btn sm" href="${qs(latest)}">Latest</a>`;
+  let pick = "";
+  if (sp === "custom") {
+    const href = qs({ ...latest, span: "custom", from: "__F__", to: "__T__" });
+    pick = `<span class="nw-custom"><input type="date" id="nw-from" value="${newsDay(d.from + 1)}"> to <input type="date" id="nw-to" value="${newsDay(d.to)}"> <button class="btn sm" data-nw-apply="${esc(href)}">Show</button></span>`;
+  } else if (sp === "days") {
+    const href = qs({ ...latest, span: "days", n: "__N__" });
+    pick = `<span class="nw-custom">Last <input type="number" id="nw-n" min="1" max="3660" value="${d.n}" style="width:64px"> days <button class="btn sm" data-nw-days="${esc(href)}">Show</button></span>`;
+  }
+  return `<div class="nw-nav">${prev}
+    <span class="seg">${spans.map((k) => `<a class="${sp === k ? "on" : ""}" href="${spanQ(k)}">${NEWS_SPAN[k][0]}</a>`).join("")}</span>${pick}${later}</div>`;
+}
+function newsApply(b) {
+  if (b.dataset.nwApply) {
+    const f = $("#nw-from").value, t = $("#nw-to").value;
+    if (!f || !t) return;
+    const [a, z] = f <= t ? [f, t] : [t, f];
+    location.hash = b.dataset.nwApply.replace("__F__", a).replace("__T__", z);
+  } else if (b.dataset.nwDays) {
+    const n = Math.max(1, Math.min(3660, parseInt($("#nw-n").value, 10) || 0));
+    if (n) location.hash = b.dataset.nwDays.replace("__N__", n);
+  }
 }
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-nw-apply]");
-  if (!b) return;
-  const f = $("#nw-from").value, t = $("#nw-to").value;
-  if (!f || !t) return;
-  const [a, z] = f <= t ? [f, t] : [t, f];
-  location.hash = `#/news/stats?span=custom&from=${a}&to=${z}`;
+  const b = e.target.closest("[data-nw-apply], [data-nw-days]");
+  if (b) newsApply(b);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.closest(".nw-custom input")) return;
+  const b = e.target.closest(".nw-custom").querySelector("button");
+  if (b) newsApply(b);
 });
 
 // 16.11: Following: the edition's news about the horses, people and stables you've starred (★)
@@ -5875,16 +5906,16 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (d.sales.top || []).slice(0, 2).forEach((e, i) => { const h = e.horse_name || "A horse";
     add(ev(e, { href: horseId(e) ? `#/horse/${horseId(e)}` : "#/auctions", title: i ? `${h} changes hands for ${fMoneyShort(e.price)}` : `${h} sells for ${fMoneyShort(e.price)}`,
       chip: "Sales ring", chipCls: "sales", img: art(horseId(e), "na-sales", fMoneyShort(e.price), "Sale"),
-      lede: newsText(e, N) + (i ? "." : `, the dearest sale of the ${d.span}. ${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.`) })); });
+      lede: newsText(e, N) + (i ? "." : `, the dearest sale of the ${d.word}. ${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.`) })); });
   (d.honours || []).slice(0, 2).forEach((h) => add({ key: "h" + h.cat + h.eid, href: `#/${h.etype}/${h.eid}`, date: h.date, chip: "Honours", chipCls: "honours",
     title: `${name(h.etype, h.eid) || "A winner"} named ${h.label}`, img: art(h.etype === "horse" ? h.eid : null, "na-honours", "★", h.label),
     lede: `${nm(h.etype, h.eid)} is the ${esc(h.label)}.` }));
   // the leading sire of the edition: his foals' prize money and wins (16.11)
   (d.sires || []).slice(0, 1).forEach((s1) => { const sn = name("horse", s1.sire_id) || "A sire", nx = (d.sires || [])[1];
-    add({ key: "sire" + s1.sire_id, href: `#/horse/${s1.sire_id}`, date: d.to, chip: `Sire of the ${d.span}`, chipCls: "honours",
+    add({ key: "sire" + s1.sire_id, href: `#/horse/${s1.sire_id}`, date: d.to, chip: `Sire of the ${d.word}`, chipCls: "honours",
       title: s1.wins > 1 ? `${sn}'s foals win ${fNum(s1.wins)} races and ${fMoneyShort(s1.prize)}` : `${sn} tops the sires' table with ${fMoneyShort(s1.prize)}`,
       img: art(s1.sire_id, "na-honours", fMoneyShort(s1.prize), "Leading sire"),
-      lede: `Foals by ${nm("horse", s1.sire_id)} won ${fNum(s1.wins)} of their ${fNum(s1.starts)} starts this ${d.span}${s1.winners > 1 ? `, with ${fNum(s1.winners)} different winners` : ""}, and earned ${fMoney(s1.prize)}, more than any other sire's.` +
+      lede: `Foals by ${nm("horse", s1.sire_id)} won ${fNum(s1.wins)} of their ${fNum(s1.starts)} starts this ${d.word}${s1.winners > 1 ? `, with ${fNum(s1.winners)} different winners` : ""}, and earned ${fMoney(s1.prize)}, more than any other sire's.` +
         (nx ? ` ${nm("horse", nx.sire_id)} was next with ${fMoneyShort(nx.prize)} from ${fNum(nx.wins)} win${nx.wins === 1 ? "" : "s"}.` : "") }); });
   (S.moves || []).filter((e) => /^(Manager|Head trainer|Head Trainer)$/.test(e.role)).slice(0, 2).forEach((e) => {
     const who = name("person", e.type === "HIRE_STAFF" ? e.a : e.b), st = ((e.refs || [])[0] || [])[1] || "a stable";
@@ -5899,7 +5930,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (d.records || []).slice(0, 1).forEach((r) => add({ key: "tr" + r.race_id + r.horse_id, href: `#/course/${r.course_id}`, date: r.date, chip: "Track record", chipCls: "staff",
     title: `${name("horse", r.horse_id) || "A horse"} breaks the ${r.course} ${fNum(r.distance)} m record`, img: art(r.horse_id, "na-staff", (r.prev_best - r.time).toFixed(2) + "s", "Faster"),
     lede: `${nm("horse", r.horse_id)} ran ${fNum(r.distance)} m on the ${esc(r.track || "")} at ${L.course(r.course_id, r.course)} in ${newsSecs(r.time)}, ${(r.prev_best - r.time).toFixed(2)} seconds inside the old record of ${newsSecs(r.prev_best)}${r.jockey_id ? `, ridden by ${nm("person", r.jockey_id)}` : ""}.` +
-      (d.records_count > 1 ? ` ${fNum(d.records_count - 1)} other track records fell this ${d.span}.` : "") }));
+      (d.records_count > 1 ? ` ${fNum(d.records_count - 1)} other track records fell this ${d.word}.` : "") }));
   (d.upcoming || []).slice(0, 1).forEach((r) => add({ key: "u" + r.id, href: `#/race/${r.id}`, date: r.date, chip: "Coming up", chipCls: "preview",
     title: `${r.name} headlines next week`, img: art(null, "na-r-" + (r.type || "g1").toLowerCase(), esc(r.type || ""), r.course),
     lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
@@ -5919,10 +5950,10 @@ function newsHeadlines(d, N, name, nm, listsHref) {
       <div class="gz-lead-text">${kicker(lead)}<h2><a href="${lead.href}">${esc(lead.title)}</a></h2>
         <p class="gz-deck">${deck}</p>
         <div class="gz-byline">By our racing correspondent · <b>${esc((r.course || "").toUpperCase())}</b>, ${fDate(r.date)}</div>
-        <p class="gz-body">${lead.lede}${run ? ` The run earned a race rating of ${fNum(run.rating)}${best ? ", the best of the " + d.span : ""}.` : ""}</p></div>
+        <p class="gz-body">${lead.lede}${run ? ` The run earned a race rating of ${fNum(run.rating)}${best ? ", the best of the " + d.word : ""}.` : ""}</p></div>
       <figure class="gz-lead-fig">${lead.img}<figcaption>${nm("horse", r.horse_id) || "The winner"}, ${esc(r.name || "")}</figcaption></figure></article>`;
   } else {
-    leadHtml = `<article class="gz-lead"><div class="gz-lead-text"><div class="gz-kick">The ${d.span} in racing</div><h2>A quiet ${d.span} on the turf</h2>
+    leadHtml = `<article class="gz-lead"><div class="gz-lead-text"><div class="gz-kick">The ${d.word} in racing</div><h2>A quiet ${d.word} on the turf</h2>
       <p class="gz-deck">No Group or Listed races were run in this edition</p><p class="gz-body">The stories below are what happened off the track.</p></div></article>`;
   }
   return `<div class="gz-front">${leadHtml}${top.length ? `<div class="gz-stories"><div class="gz-stories-in">${top.map(card).join("")}</div></div>` : ""}

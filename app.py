@@ -1873,27 +1873,60 @@ def news_last(con):
     return gd, (last if gd - 21 * 86400 < last < gd else gd)
 
 
-def news_range(con, q, spans=("day", "week", "month")):
-    """The period a News page covers: the latest day, week or month (or year) by default, ending with the last day that has
-    stories; ?to=YYYY-MM-DD for an earlier one; ?from=…&to=… for a period of your own (Stats). Whole days, in game time."""
+NEWS_DAYS_MAX = 3660
+
+
+def news_range(con, q, spans=("day", "week", "month", "year", "days")):
+    """The period a News page covers, in whole game days, ending with the last day that has stories (or ?to=YYYY-MM-DD):
+    day and week (the 1 or 7 days to `to`); month and year (the calendar month or year that `to` falls in, so far if it's
+    the current one); days (the last ?n= days); custom (?from=…&to=…, Stats). prev/next are the neighbouring periods."""
     gd, last = news_last(con)
     eod = lambda t: int(t // 86400) * 86400 + 86399
     day = lambda v: calendar.timegm(time.strptime(v, "%Y-%m-%d"))
+    ymd = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t))
     span = q.get("span") if q.get("span") in spans else "week"
-    to = eod(last)
+    latest = eod(last)
+    to = latest
     if q.get("to"):
         try:
-            to = min(to, day(q["to"]) + 86399)      # (no later than the latest)
-        except ValueError:
+            to = max(86399, min(to, day(q["to"]) + 86399))      # (no later than the latest)
+        except (ValueError, OverflowError):
             pass
-    frm = to - NEWS_SPANS.get(span, 7) * 86400
-    if q.get("from") and "custom" in spans:
-        try:
-            frm = min(day(q["from"]), to - 86399) - 1
-            span = "custom"
-        except ValueError:
-            pass
-    return {"from": frm, "to": to, "game_date": gd, "span": span, "latest": to >= eod(last)}
+    n, partial = None, False
+    if span in ("month", "year"):
+        y, m = time.gmtime(to)[:2]
+        start = calendar.timegm((y, m if span == "month" else 1, 1, 0, 0, 0))
+        nxt = calendar.timegm((y + (m == 12 if span == "month" else 1), (m % 12 + 1) if span == "month" else 1, 1, 0, 0, 0))
+        frm, end = start - 1, nxt - 1
+        partial = end > latest
+        to = min(end, latest)
+        prev = {"to": ymd(start - 1)}
+        if span == "month":
+            after = calendar.timegm((y + (m >= 11), (m + 1) % 12 + 1, 1, 0, 0, 0))
+        else:
+            after = calendar.timegm((y + 2, 1, 1, 0, 0, 0))
+        nexts = {"to": ymd(min(latest, after - 1))} if not partial else None
+    else:
+        n = NEWS_SPANS.get(span, 7)
+        if span == "days":
+            n = max(1, min(NEWS_DAYS_MAX, to_int(q.get("n")) or 14))
+        frm = to - n * 86400
+        if q.get("from") and "custom" in spans:
+            try:
+                frm = min(day(q["from"]), to - 86399) - 1
+                span, n = "custom", None
+            except (ValueError, OverflowError):
+                pass
+        length = to - frm
+        prev = {"to": ymd(to - length)}
+        nexts = {"to": ymd(min(latest, to + length))} if to < latest else None
+        if span == "custom":
+            prev["from"] = ymd(frm + 1 - length)
+            if nexts:
+                nexts["from"] = ymd(frm + 1 + length)
+    word = {"day": "day", "week": "week", "month": "month", "year": "year"}.get(span, "period")
+    return {"from": frm, "to": to, "game_date": gd, "span": span, "n": n, "partial": partial, "word": word,
+            "prev": prev, "next": nexts, "latest": to >= latest}
 
 
 def api_news(con, q):
@@ -2197,10 +2230,10 @@ STATS_MIN = {"day": (None, 2), "week": (None, 3), "month": (2, 8), "year": (5, 2
 
 
 def api_news_stats(con, q):
-    out = news_range(con, q, spans=("day", "week", "month", "year", "custom"))
+    out = news_range(con, q, spans=("day", "week", "month", "year", "days", "custom"))
     frm, to = out["from"], out["to"]
     days = max(1, round((to - frm) / 86400))
-    hmin, pmin = STATS_MIN.get(out["span"]) or ((None if days < 28 else max(2, min(5, days // 75 + 1))), max(2, min(25, days // 14 + 2)))
+    hmin, pmin = (not out["partial"] and STATS_MIN.get(out["span"])) or ((None if days < 28 else max(2, min(5, days // 75 + 1))), max(2, min(25, days // 14 + 2)))
     out.update({"days": days, "min_horse": hmin, "min_people": pmin})
     if not has_table(con, "race_results"):
         out["boards"] = {}
