@@ -5656,11 +5656,9 @@ document.addEventListener("click", (e) => {
   box.querySelectorAll("[data-pown-v]").forEach((x) => (x.hidden = x.dataset.pownV !== b.dataset.pown));
 });
 // ------------------------------------------------------------------ News: the Racing Gazette (16.10)
-// a newspaper for a week (or month) of the game: race results, sales, deals, staff moves, health, births, awards, gossip
+// a newspaper for a day, week or month of the game: race results, records, sales, deals, staff moves, health, births, awards, the leading sire
 const NEWS_KICK = { HORSE_SALE: "Sale", AUCTION_WIN: "Auction", STABLE_DEAL: "Deal", HIRE_STAFF: "Hired", FIRE_STAFF: "Let go", STAFF_RESIGNATION: "Resigned",
-  HORSE_DEATH: "Death", HORSE_INJURY: "Injury", HORSE_ILLNESS: "Illness", DISASTER: "Disaster", HORSE_BIRTH: "Foal", RUMOR: "Rumour", SECRET_BLACKMAIL: "Blackmail",
-  SECRET_EXPOSED: "Exposed", LOVE_LETTER: "Love letter", MARRIAGE_PROPOSAL: "Proposal", DIVORCE_REQUEST: "Divorce", DRUNK_CALL: "Late night", ARGUMENT: "Clash",
-  HOSTILE_ACTION: "Feud", SOCIAL_ACTIVITY: "Out and about", PRAISE: "Praise", TRAINING_SUCCESS: "Training", AWARD_RECEIVED: "Award", TRADE_OFFER_ACCEPTED: "Trade" };
+  HORSE_DEATH: "Death", HORSE_INJURY: "Injury", HORSE_ILLNESS: "Illness", DISASTER: "Disaster", HORSE_BIRTH: "Foal", AWARD_RECEIVED: "Award", TRADE_OFFER_ACCEPTED: "Trade" };
 // a story's words with the people, horses and stables it names turned into links
 function newsText(e, N) {
   let t = e.text || "";
@@ -5812,7 +5810,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   // the lead: the richest Group race (or the dearest sale in a quiet week)
   const lead = R[0] ? race(R[0], true) : null;
   if (lead) used.add(lead.key);
-  // your stable first, then the big races, the sales ring, honours, staff, the vets, what's coming, gossip
+  // your stable first, then the big races, the sales ring, honours, the leading sire, staff, records, the vets, what's coming
   (Y.wins || []).slice(0, 2).forEach((r) => add(race(r)));
   R.filter((r) => r.type === "G1").slice(0, 4).forEach((r) => add(race(r)));
   (d.sales.top || []).slice(0, 2).forEach((e, i) => { const h = e.horse_name || "A horse";
@@ -5822,6 +5820,13 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (d.honours || []).slice(0, 2).forEach((h) => add({ key: "h" + h.cat + h.eid, href: `#/${h.etype}/${h.eid}`, date: h.date, chip: "Honours", chipCls: "honours",
     title: `${name(h.etype, h.eid) || "A winner"} named ${h.label}`, img: art(h.etype === "horse" ? h.eid : null, "na-honours", "★", h.label),
     lede: `${nm(h.etype, h.eid)} is the ${esc(h.label)}.` }));
+  // the leading sire of the edition: his foals' prize money and wins (16.11)
+  (d.sires || []).slice(0, 1).forEach((s1) => { const sn = name("horse", s1.sire_id) || "A sire", nx = (d.sires || [])[1];
+    add({ key: "sire" + s1.sire_id, href: `#/horse/${s1.sire_id}`, date: d.to, chip: `Sire of the ${d.span}`, chipCls: "honours",
+      title: s1.wins > 1 ? `${sn}'s foals win ${fNum(s1.wins)} races and ${fMoneyShort(s1.prize)}` : `${sn} tops the sires' table with ${fMoneyShort(s1.prize)}`,
+      img: art(s1.sire_id, "na-honours", fMoneyShort(s1.prize), "Leading sire"),
+      lede: `Foals by ${nm("horse", s1.sire_id)} won ${fNum(s1.wins)} of their ${fNum(s1.starts)} starts this ${d.span}${s1.winners > 1 ? `, with ${fNum(s1.winners)} different winners` : ""}, and earned ${fMoney(s1.prize)}, more than any other sire's.` +
+        (nx ? ` ${nm("horse", nx.sire_id)} was next with ${fMoneyShort(nx.prize)} from ${fNum(nx.wins)} win${nx.wins === 1 ? "" : "s"}.` : "") }); });
   (S.moves || []).filter((e) => /^(Manager|Head trainer|Head Trainer)$/.test(e.role)).slice(0, 2).forEach((e) => {
     const who = name("person", e.type === "HIRE_STAFF" ? e.a : e.b), st = ((e.refs || [])[0] || [])[1] || "a stable";
     add(ev(e, { href: `#/person/${e.type === "HIRE_STAFF" ? e.a : e.b}`, chip: "Stable news", chipCls: "staff",
@@ -5839,12 +5844,6 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (d.upcoming || []).slice(0, 1).forEach((r) => add({ key: "u" + r.id, href: `#/race/${r.id}`, date: r.date, chip: "Coming up", chipCls: "preview",
     title: `${r.name} headlines next week`, img: art(null, "na-r-" + (r.type || "g1").toLowerCase(), esc(r.type || ""), r.course),
     lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
-  const gossipHead = (e) => { const A = name(e.at, e.a), B = name(e.bt, e.b);
-    return ({ LOVE_LETTER: `Love letter for ${B || "a mystery admirer"}`, MARRIAGE_PROPOSAL: `${A} pops the question`, DIVORCE_REQUEST: `${A} asks for a divorce`,
-      SECRET_BLACKMAIL: `Blackmail claims: ${A} and ${B}`, SECRET_EXPOSED: `Secret out for ${B || A}`, DRUNK_CALL: `Late-night call for ${B || A}`,
-      RUMOR: `Rumour mill: ${A}${B ? " and " + B : ""}`, HOSTILE_ACTION: `${A} and ${B} at odds`, ARGUMENT: B ? `${A} and ${B} clash` : `Trouble for ${A}` })[e.type] || "Overheard"; };
-  (d.gossip || []).slice(0, 2).forEach((e) => add(ev(e, { href: e.at === "person" ? `#/person/${e.a}` : `#/horse/${e.a}`, chip: "Gossip", chipCls: "gossip", title: gossipHead(e),
-    img: art(e.bt === "horse" ? e.b : e.at === "horse" ? e.a : null, "na-gossip", e.type === "LOVE_LETTER" || e.type === "MARRIAGE_PROPOSAL" ? "♥" : "“ ”", "Gossip") })));
   (d.deals || []).slice(0, 1).forEach((e) => add(ev(e, { href: "#/stables", chip: "Business", chipCls: "sales", title: e.text || "Stable deal", img: art(null, "na-sales", "$", "Business") })));
   R.slice(1).forEach((r) => { if (stories.length < 12) add(race(r)); });
   const top = stories.slice(0, 12);
@@ -5887,6 +5886,7 @@ function newsLists(d, N, nm) {
     <span class="np-when">${date(r.date)}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${fMoneyShort(r.purse)}</span></li>`;
   const sale = (e) => `<li><span class="np-k">${fMoneyShort(e.price)}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
   const honour = (h) => `<li><span class="np-k">${esc(h.label)}</span>${nm(h.etype, h.eid) || "—"}</li>`;
+  const sireRow = (r) => `<li><span class="np-k">${fMoneyShort(r.prize)}</span>${nm("horse", r.sire_id) || "?"}<span class="np-when">${fNum(r.wins)} win${r.wins === 1 ? "" : "s"} from ${fNum(r.starts)} starts · ${fNum(r.runners)} runner${r.runners === 1 ? "" : "s"}</span></li>`;
   const place = (n) => (n === 1 ? "won" : n ? ordinal(n) : "ran");
   const topRun = (r) => `<li><span class="np-k">${fNum(r.rating)}</span>${nm("horse", r.horse_id) || "?"} ${place(r.rank)} the ${L.race(r.race_id, r.name)}
     <span class="np-when">${date(r.date)}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""} · ${esc(r.course || "")}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""}</span></li>`;
@@ -5905,6 +5905,7 @@ function newsLists(d, N, nm) {
       ${sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you")}
       ${numbers}
       ${sec("Honours", ul(d.honours, honour))}
+      ${sec("Leading sires", ul(d.sires, sireRow) + (d.sires && d.sires.length ? '<p class="np-foot">By their foals\' prize money in this edition.</p>' : ""))}
       ${sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : ""))}
       ${sec("Business", ul(d.deals))}
       ${sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`)}

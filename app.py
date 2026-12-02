@@ -1842,12 +1842,9 @@ def name_map(con, table, idcol, namecol, ids):
 
 # --------------------------------------------------------------------------- News (16.10)
 # A newspaper for a week (or month) of the game: the big race results, sales, stable deals, staff moves, health news,
-# births, awards and gossip, from the game's own story log, its races and its awards.
+# births, awards and the leading sire, from the game's own story log, its races and its awards.
 NEWS_TYPES = ("HORSE_SALE", "AUCTION_WIN", "STABLE_DEAL", "HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "HORSE_DEATH", "HORSE_INJURY",
-              "HORSE_ILLNESS", "DISASTER", "HORSE_BIRTH", "PREGNANCY_LOSS", "RUMOR", "SECRET_BLACKMAIL", "SECRET_EXPOSED", "LOVE_LETTER",
-              "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST", "DRUNK_CALL", "ARGUMENT", "HOSTILE_ACTION", "SOCIAL_ACTIVITY", "PRAISE",
-              "TRADE_OFFER_ACCEPTED", "TRAINING_SUCCESS", "AWARD_RECEIVED")
-NEWS_GOSSIP = ("RUMOR", "SECRET_BLACKMAIL", "SECRET_EXPOSED", "LOVE_LETTER", "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST", "DRUNK_CALL", "ARGUMENT", "HOSTILE_ACTION")
+              "HORSE_ILLNESS", "DISASTER", "HORSE_BIRTH", "PREGNANCY_LOSS", "TRADE_OFFER_ACCEPTED", "AWARD_RECEIVED")
 NEWS_KEY_ROLES = ("Manager", "Assistant manager", "Head trainer", "Head Trainer", "Trainer", "Jockey", "Apprentice jockey")
 NEWS_SERIOUS = re.compile(r"fracture|bowed|tendon|colic|laminitis|catastroph|severe|major|ruptur|pneumonia|founder", re.I)
 
@@ -2022,11 +2019,17 @@ def api_news(con, q):
                      "injuries": len(by.get("HORSE_INJURY", [])), "illnesses": len(by.get("HORSE_ILLNESS", [])),
                      "pregnancy_losses": len(by.get("PREGNANCY_LOSS", []))}
 
-    gossip = []
-    for t in NEWS_GOSSIP:
-        gossip += [e for e in by.get(t, []) if (e["text"] or "").count(" ") >= 2 or e["b"]]
-    gossip.sort(key=lambda e: (-abs(e["impact"] or 0), -e["date"]))
-    out["gossip"] = gossip[:12]
+    # the leading sires of the edition: their foals' wins and prize money in it (16.11)
+    out["sires"] = []
+    if has_table(con, "race_results") and has_table(con, "horses") and "horse_breeding_parent_stallion_id" in columns(con, "horses"):
+        out["sires"] = rows(con, """select x.horse_breeding_parent_stallion_id as sire_id, count(*) as starts, sum(r.race_result_rank=1) as wins,
+                count(distinct case when r.race_result_rank=1 then r.race_result_horse_id end) as winners, coalesce(sum(r.race_result_cash_received), 0) as prize,
+                count(distinct r.race_result_horse_id) as runners
+                from race_results r join horses x on x.horse_horse_id=r.race_result_horse_id
+                where r.race_result_date>? and r.race_result_date<=? and x.horse_breeding_parent_stallion_id>0
+                group by 1 order by prize desc, wins desc limit 8""", (frm, to))
+        for r in out["sires"]:
+            want("horse", r["sire_id"])
 
     births = by.get("HORSE_BIRTH", [])
     born = con.execute("select count(*) from horses where horse_birth_date>? and horse_birth_date<=?", (frm, to)).fetchone()[0] if has_table(con, "horses") else 0
@@ -2047,7 +2050,7 @@ def api_news(con, q):
 
     # the names of everyone in the stories shown, plus the horses a sale names only in its words
     shown = (out["sales"]["top"] + out["deals"] + out["staff"]["moves"] + out["health"]["deaths"] + out["health"]["disasters"] +
-             out["health"]["serious"] + out["gossip"] + out["births"]["stories"] + out["yours"]["stories"])
+             out["health"]["serious"] + out["births"]["stories"] + out["yours"]["stories"])
     for e in shown:
         for k, kt in (("a", "at"), ("b", "bt")):
             if e[kt] in names:
