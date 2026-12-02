@@ -397,6 +397,7 @@ def ro_uri(path):
 
 # how much of the stored data is read straight from memory (16.10.2: asks for 2.5 GB, was 1 GB). Windows keeps the pages in its
 # own file cache. SQLite as shipped with Python stops at 2 GB (its built-in limit), so 2 GB is what's used in practice.
+# (Release re-run: GitHub had no Mac machine for the first 16.10.2 build.)
 MMAP_BYTES = int(2.5 * 1024 ** 3)
 
 
