@@ -319,7 +319,7 @@ const SECTIONS = [
 ];
 const SIDE = {
   home: null,   // filled in below: every other area's pages
-  news: [["The Racing Gazette", [["#/news", "news", "Front page"], ["#/news/lists", "news", "Results & lists"], ["#/news/stats", "news", "Stats"], ["#/news?span=day", "news", "Today's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
+  news: [["The Racing Gazette", [["#/news", "news", "Front page"], ["#/news/lists", "news", "Results & lists"], ["#/news/stats", "news", "Stats"], ["#/news/following", "star", "Following"], ["#/news?span=day", "news", "Today's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
   racing: [["Results", [["#/meetings", "list", "Meetings"], ["#/races", "flag", "All races"], ["#/races?type=G1", "trophy", "Group 1 results"]]],
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
@@ -5690,11 +5690,12 @@ const newsSecs = (t) => (t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).
 const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
 async function newsPage(route) {
   const q = route.q || {};
-  const tab = ["lists", "stats"].includes(route.parts[1]) ? route.parts[1] : "headlines";
-  const stats = tab === "stats";
+  const tab = ["lists", "stats", "following"].includes(route.parts[1]) ? route.parts[1] : "headlines";
+  const stats = tab === "stats", follow = tab === "following";
   const qq = { ...q };
   if (!stats) { if (qq.span === "year" || qq.span === "custom") delete qq.span; delete qq.from; }   // (the paper comes daily, weekly or monthly)
-  const d = await api((stats ? "news_stats?" : "news?") + new URLSearchParams(qq));
+  const F = follow ? newsFollowIds() : null;
+  const d = await api((stats ? "news_stats?" : follow ? "news_follow?" : "news?") + new URLSearchParams(follow ? { ...qq, h: F.horse, p: F.person, s: F.stable } : qq));
   const N = d.names || {};
   const name = (kind, id) => (id && N[kind] && N[kind][String(id)]) || "";
   const nm = (kind, id) => (name(kind, id) ? L[kind](id, name(kind, id)) : "");
@@ -5703,7 +5704,7 @@ async function newsPage(route) {
   const long = new Date(d.to * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const yr = new Date(d.to * 1000).getUTCFullYear(), no = Math.floor((d.to - Date.UTC(yr, 0, 1) / 1000) / 86400) + 1;
   const edition = { day: "Daily edition", week: "Weekly edition", month: "Monthly edition", year: "Yearly review", custom: "Special edition" }[d.span] || "";
-  const tabs = [["headlines", "Front page", "#/news"], ["lists", "Results & lists", "#/news/lists"], ["stats", "Stats", "#/news/stats"]];
+  const tabs = [["headlines", "Front page", "#/news"], ["lists", "Results & lists", "#/news/lists"], ["stats", "Stats", "#/news/stats"], ["following", "Following", "#/news/following"]];
   const head = `<header class="gz-mast">
       <div class="gz-strap"><span>Vol. ${yr} · No. ${no}</span><span>${esc(long)}</span><span>${edition}</span></div>
       <h1 class="gz-title">The Racing Gazette</h1>
@@ -5713,6 +5714,7 @@ async function newsPage(route) {
     </header>`;
   const wrap = (body) => `<div class="gz">${head}${body}</div>`;
   if (stats) return wrap(newsStats(d, nm));
+  if (follow) return wrap(newsFollow(d, N, nm, F));
   return wrap(tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(qq, "#/news/lists")));
 }
 // 16.11: the period a News page covers, and how to move between periods
@@ -5741,6 +5743,63 @@ document.addEventListener("click", (e) => {
   const [a, z] = f <= t ? [f, t] : [t, f];
   location.hash = `#/news/stats?span=custom&from=${a}&to=${z}`;
 });
+
+// 16.11: Following: the edition's news about the horses, people and stables you've starred (★)
+function newsFollowIds() {
+  const out = { horse: [], person: [], stable: [] };
+  for (const f of getFavs()) {
+    const m = normHash(f.h).match(/^#\/(horse|person|stable)\/(\d+)(?:[/?]|$)/);
+    if (m && !out[m[1]].includes(m[2])) out[m[1]].push(m[2]);
+  }
+  for (const k in out) out[k] = out[k].slice(0, 60).join(",");
+  return out;
+}
+function newsFollow(d, N, nm, F) {
+  const items = d.items || [];
+  if (!F.horse && !F.person && !F.stable)
+    return `<div class="gz-follow-empty"><h2>Nothing followed yet</h2><p>Open a horse, a person or a stable and click ☆ in the menu bar to add it to your Favourites. This page then fills with their news:
+      their runs and wins, sales, injuries, staff moves, awards and records for the day, week or month.</p></div>`;
+  const place = (n) => (n === 1 ? "Won" : n ? ordinal(n) : "Ran");
+  const noone = () => "";
+  const sumLine = (s, what = "runs") => (s && s.starts
+    ? `<b>${fNum(s.wins)}</b> win${s.wins === 1 ? "" : "s"} from ${fNum(s.starts)} ${s.starts === 1 ? what.slice(0, -1) : what} · ${fNum(s.places)} placed · ${fMoneyShort(s.prize)}${s.best ? ` · best rating ${fNum(s.best)}` : ""}`
+    : `No ${what} in this period.`);
+  const run = (r, who) => `<li><span class="np-k ${r.rank === 1 ? "gz-win" : ""}">${place(r.rank)}</span>${who(r)} ${L.race(r.race_id, r.name)}
+    <span class="np-when">${fDate(r.date)}${who === noone && r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${esc(r.course || "")}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""}${r.rating ? " · rated " + fNum(r.rating) : ""}${r.prize ? " · " + fMoneyShort(r.prize) : ""}</span></li>`;
+  const story = (e) => `<li><span class="np-k">${esc(NEWS_KICK[e.type] || "")}</span>${newsText(e, N)} <span class="np-when">${fDate(e.date)}</span></li>`;
+  const award = (a) => `<li><span class="np-k">Award</span>${esc(a.label || a.text || "")}${a.rank && a.rank > 1 ? ` <span class="muted">(${ordinal(a.rank)})</span>` : ""} <span class="np-when">${fDate(a.date)}</span></li>`;
+  const rec = (r) => `<li><span class="np-k">Record</span>${nm("horse", r.horse_id) || "?"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
+    <span class="np-when">${fDate(r.date)} · ${newsSecs(r.time)}${r.prev_best ? ` (was ${newsSecs(r.prev_best)})` : ""}</span></li>`;
+  const ul = (xs, fn) => (xs && xs.length ? `<ul class="np-list">${xs.map(fn).join("")}</ul>` : "");
+  const block = (it) => {
+    const title = nm(it.kind, it.id) || `${it.kind} ${it.id}`;
+    let sub, runs;
+    if (it.kind === "horse") {
+      sub = sumLine(it.sum);
+      runs = ul(it.runs, (r) => run(r, noone));
+    } else if (it.kind === "person") {
+      const parts = [];
+      if (it.rides.starts || !it.trained.starts) parts.push("Riding: " + sumLine(it.rides, "rides"));
+      if (it.trained.starts) parts.push("Training: " + sumLine(it.trained, "runners"));
+      sub = parts.join("<br>");
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "?"} ·`));
+    } else {
+      sub = sumLine(it.sum, "runners");
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "?"}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
+    }
+    // (a race-win award story only repeats the win listed above)
+    const news = ul(it.awards, award) + ul(it.records, rec) + ul(it.stories.filter((e) => !(e.type === "AWARD_RECEIVED" && /_race award/.test(e.text || ""))), story);
+    const quiet = !runs && !news;
+    return `<section class="gz-follow ${quiet ? "quiet" : ""}"><div class="gz-kick">${esc({ horse: "Horse", person: "Person", stable: "Stable" }[it.kind])}</div>
+      <h3>${title}</h3><p class="gz-follow-sum">${sub}</p>${runs}${news}${quiet ? '<p class="np-foot">No news in this period.</p>' : ""}</section>`;
+  };
+  // busiest first; the quiet ones at the end
+  const score = (it) => { const s = it.sum || it.rides || {}; return (s.wins || 0) * 100 + (it.trained ? it.trained.wins * 100 : 0) + (s.starts || 0) + it.stories.length + it.awards.length * 50 + it.records.length * 50; };
+  const sorted = items.map((it, i) => [it, i]).sort((a, b) => score(b[0]) - score(a[0]) || a[1] - b[1]).map((x) => x[0]);
+  const n = items.length;
+  return `<p class="gz-standfirst"><b>Your stable of interest</b> · ${esc(newsPeriodLabel(d))} · ${fNum(n)} followed from your Favourites (★).</p>
+    <div class="gz-follows">${sorted.map(block).join("")}</div>`;
+}
 
 // 16.11: Stats: leaderboards for the period
 function newsStats(d, nm) {

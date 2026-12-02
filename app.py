@@ -2078,6 +2078,118 @@ def api_news(con, q):
     return out
 
 
+# --------------------------------------------------------------------------- News → Following (16.11)
+# the edition's news about the horses, people and stables you've starred (Favourites): their runs, wins, stories,
+# awards and records. The page sends their ids: ?h=1,2&p=3&s=4
+
+def news_ids(v, cap=60):
+    out = []
+    for x in str(v or "").split(","):
+        i = to_int(x)
+        if i and i > 0 and i not in out:
+            out.append(i)
+    return out[:cap]
+
+
+def api_news_follow(con, q):
+    out = news_range(con, q)
+    frm, to = out["from"], out["to"]
+    H, P, S = news_ids(q.get("h")), news_ids(q.get("p")), news_ids(q.get("s"))
+    marks = lambda ids: ",".join("?" * len(ids))
+    rc = set(columns(con, "race_results")) if has_table(con, "race_results") else set()
+    runsel = """select r.race_result_horse_id as horse_id, r.race_result_person_jockey_id as jockey_id, r.race_result_trainer_id as trainer_id,
+        r.race_result_stable_id as stable_id, r.race_result_race_id as race_id, r.race_result_rank as rank, r.race_result_date as date,
+        %s as rating, r.race_result_cash_received as prize, x.races_race_name as name, x.races_type_of_race as type, x.races_distance as distance,
+        c.racecourse_racecourse_id as course_id, c.racecourse_name as course
+        from race_results r left join races x on x.races_race_id=r.race_result_race_id
+        left join racecourses c on c.racecourse_racecourse_id=r.race_result_racecourse_id
+        where r.race_result_date>? and r.race_result_date<=? and """ % ("r.race_result_rating" if "race_result_rating" in rc else "null")
+    names = {"horse": set(H), "person": set(P), "stable": set(S)}
+
+    def summary(runs, key=None):
+        wins = [r for r in runs if r["rank"] == 1]
+        return {"starts": len(runs), "wins": len(wins), "places": sum(1 for r in runs if r["rank"] and r["rank"] <= 3),
+                "prize": sum(r["prize"] or 0 for r in runs), "best": max([r["rating"] or 0 for r in runs] or [0]) or None}
+
+    # stories that name them (the paper's kinds of story, plus awards)
+    ev = []
+    if has_table(con, "story_events") and (H or P or S):
+        ev = rows(con, """select event_type as type, event_timestamp as date, event_primary_actor_id as a, event_primary_actor_type as at,
+                event_secondary_actor_id as b, event_secondary_actor_type as bt, event_outcome as text from story_events
+                where event_timestamp>? and event_timestamp<=? and event_type in (%s) order by event_timestamp desc limit 20000"""
+                  % ",".join("'%s'" % t for t in NEWS_TYPES), (frm, to))
+    snames = name_map(con, "stables", "stable_stable_id", "stable_name", S) if S and has_table(con, "stables") else {}
+
+    def stories(kind, i):
+        got = [e for e in ev if (e["at"] == kind and e["a"] == i) or (e["bt"] == kind and e["b"] == i)]
+        if kind == "stable" and snames.get(i):
+            nm = snames[i]
+            got += [e for e in ev if nm in (e["text"] or "") and e not in got]
+        got.sort(key=lambda e: -e["date"])
+        return got[:15]
+
+    aw = []
+    if has_table(con, "awards"):
+        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+        for r in rows(con, """select award_category as cat, award_entity_type as etype, award_entity_id as eid, award_date as date, award_rank as rank,
+                award_description as text from awards where award_date>? and award_date<=? and award_category not in ('g1_race','g2_race','g3_race','listed_race')""", (frm, to)):
+            r["label"] = award_label(r["cat"], concepts)
+            aw.append(r)
+    recs = rows(con, """select t.course_id, c.racecourse_name as course, t.track, t.distance, t.date, t.time, t.prev_best, t.horse_id, t.jockey_id, t.stable_id
+            from hrmv_track_records t left join racecourses c on c.racecourse_racecourse_id=t.course_id
+            where t.date>? and t.date<=?""", (frm, to)) if has_table(con, "hrmv_track_records") else []
+
+    items = []
+    if H and rc:
+        runs = rows(con, runsel + "r.race_result_horse_id in (%s) order by r.race_result_date desc" % marks(H), [frm, to] + H)
+        for i in H:
+            mine = [r for r in runs if r["horse_id"] == i]
+            items.append({"kind": "horse", "id": i, "sum": summary(mine), "runs": mine[:20], "stories": stories("horse", i),
+                          "awards": [a for a in aw if a["etype"] == "horse" and a["eid"] == i], "records": [x for x in recs if x["horse_id"] == i]})
+            for r in mine[:20]:
+                names["person"].add(r["jockey_id"])
+    if P and rc:
+        runs = rows(con, runsel + "(r.race_result_person_jockey_id in (%s) or r.race_result_trainer_id in (%s)) order by r.race_result_date desc"
+                    % (marks(P), marks(P)), [frm, to] + P + P)
+        for i in P:
+            rides = [r for r in runs if r["jockey_id"] == i]
+            trained = [r for r in runs if r["trainer_id"] == i]
+            wins = sorted([r for r in rides + trained if r["rank"] == 1], key=lambda r: -(r["date"] or 0))
+            seen, w2 = set(), []
+            for r in wins:
+                if (r["race_id"], r["horse_id"]) not in seen:
+                    seen.add((r["race_id"], r["horse_id"]))
+                    w2.append(r)
+            items.append({"kind": "person", "id": i, "rides": summary(rides), "trained": summary(trained), "runs": w2[:15],
+                          "stories": stories("person", i), "awards": [a for a in aw if a["etype"] == "person" and a["eid"] == i],
+                          "records": [x for x in recs if x["jockey_id"] == i]})
+            for r in w2[:15]:
+                names["horse"].add(r["horse_id"])
+    if S and rc:
+        runs = rows(con, runsel + "r.race_result_stable_id in (%s) order by r.race_result_date desc" % marks(S), [frm, to] + S)
+        for i in S:
+            mine = [r for r in runs if r["stable_id"] == i]
+            wins = [r for r in mine if r["rank"] == 1]
+            items.append({"kind": "stable", "id": i, "sum": summary(mine), "runs": wins[:15], "stories": stories("stable", i),
+                          "awards": [a for a in aw if a["etype"] == "stable" and a["eid"] == i], "records": [x for x in recs if x["stable_id"] == i]})
+            for r in wins[:15]:
+                names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
+    for it in items:
+        for e in it["stories"]:
+            for k, kt in (("a", "at"), ("b", "bt")):
+                if e[kt] in names and e[k]:
+                    names[e[kt]].add(e[k])
+    tables = {"person": ("persons", "person_person_id", "person_full_name"), "horse": ("horses", "horse_horse_id", "horse_name"),
+              "stable": ("stables", "stable_stable_id", "stable_name")}
+    out["names"] = {}
+    for kind, (t, idc, nc) in tables.items():
+        ids = [i for i in names[kind] if i and i > 0]
+        m = name_map(con, t, idc, nc, ids) if ids and has_table(con, t) else {}
+        out["names"][kind] = {str(i): n for i, n in m.items() if n}
+    out["items"] = items
+    return out
+
+
 # --------------------------------------------------------------------------- News → Stats (16.11)
 # leaderboards for a day, week, month, year or a period of your own, from that period's race results
 # starts needed for a strike rate or an average: (horses, people). Horses run every few weeks, so theirs need a month or more.
@@ -8378,6 +8490,7 @@ ROUTES = [
     (re.compile(r"^/api/awards$"), lambda con, m, q: api_awards(con, q)),
     (re.compile(r"^/api/news$"), lambda con, m, q: api_news(con, q)),
     (re.compile(r"^/api/news_stats$"), lambda con, m, q: api_news_stats(con, q)),
+    (re.compile(r"^/api/news_follow$"), lambda con, m, q: api_news_follow(con, q)),
     (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
 ]
 

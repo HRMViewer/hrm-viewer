@@ -2,7 +2,7 @@
   {
     "version": "16.11.0",
     "date": "2026-12-03",
-    "title": "News: a real newspaper, a daily paper, top rated runs, records broken and a Stats tab",
+    "title": "News: a real newspaper, a daily paper, top rated runs, records broken, a Stats tab and a Following page",
     "changes": [
       "News looks like a newspaper: a masthead (volume and number, the date, the edition), The Racing Gazette in a newspaper typeface, and a section index (Front page · Results & lists · Stats) between double rules. The front page leads with a big headline, an italic standfirst, a byline and dateline, and the story in two columns with a drop capital beside a captioned picture; the other stories sit in ruled columns with section kickers and datelines. Results & lists and Stats are set like a paper's results pages, with ruled headings and dotted rows. The colours are still the app's own.",
       "News comes daily now too: Day · Week · Month at the top, and Previous day goes back a day at a time.",
@@ -10,7 +10,8 @@
       "Gossip is gone from the paper. In its place the front page has the Sire of the day, week or month: the sire whose foals earned the most prize money in the edition, with their wins and starts and the runner-up. Results & lists has a Leading sires list too.",
       "Headlines: the biggest track record broken gets its own story.",
       "New Stats tab: leaderboards for a day, week, month, year or dates of your own (Custom). Horses: best race rating, best average rating, most prize money, most wins, best strike rate. Jockeys and trainers: most wins, most prize money, best strike rate. Stables: prize money and wins. Sires: wins and prize money by their foals. Strike rates need a few starts in the period, shown beside each list.",
-      "Race results get a lookup by date (built once, a few seconds, the first time this version starts), so a period's results are read quickly."
+      "Race results get a lookup by date (built once, a few seconds, the first time this version starts), so a period's results are read quickly.",
+      "New Following tab in News: the day's, week's or month's news about everything in your Favourites (★). Each horse, person and stable you've starred gets its own column: its wins, runs and places, prize money and best rating for the period; a horse's runs; a jockey's or trainer's winners (riding and training counted separately); a stable's winners; and their sales, injuries, staff moves, awards and track records. The busiest come first; ones with no news sit at the end. Star a page with ☆ in the menu bar to add it."
     ]
   },
   {
