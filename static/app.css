@@ -1807,3 +1807,17 @@ table.data.cl-compact { font-size: 0.93em; }
 .np-lists .np-list { font-family: var(--font); font-size: var(--fs-sm); line-height: 1.4; }
 .np-lists .np-list li { padding: 4px 0; }
 .np-lists .np-when { display: inline; margin-left: 6px; }
+/* ---- 16.11: News → Stats leaderboards; custom period */
+.nw-custom { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.nw-custom input[type=date] { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; }
+.nws { max-width: 1320px; }
+.nws-group { font-family: "Roboto Condensed", var(--font); font-size: 20px; text-transform: none; letter-spacing: 0; color: var(--heading); margin: 18px 0 8px; }
+.nws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.nws-grid { align-items: start; }
+.nws-grid > .panel.nws-board { margin: 0; }
+.nws-list { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.nws-list li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px dotted var(--line); }
+.nws-list li:last-child { border-bottom: 0; }
+.nws-rank { width: 1.6em; text-align: right; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.nws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nws-val { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }

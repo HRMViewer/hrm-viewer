@@ -319,7 +319,7 @@ const SECTIONS = [
 ];
 const SIDE = {
   home: null,   // filled in below: every other area's pages
-  news: [["The Racing Gazette", [["#/news", "news", "Headlines"], ["#/news/lists", "news", "Results & lists"], ["#/news?span=month", "news", "This month's paper"]]]],
+  news: [["The Racing Gazette", [["#/news", "news", "Headlines"], ["#/news/lists", "news", "Results & lists"], ["#/news/stats", "news", "Stats"], ["#/news?span=day", "news", "Today's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
   racing: [["Results", [["#/meetings", "list", "Meetings"], ["#/races", "flag", "All races"], ["#/races?type=G1", "trophy", "Group 1 results"]]],
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
@@ -5688,32 +5688,91 @@ function newsText(e, N) {
   }
   return esc(t).replace(/\u0001(\d+)\u0002/g, (_, k) => marks[+k]);
 }
+const newsSecs = (t) => (t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}` : t.toFixed(2));
 const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
 async function newsPage(route) {
   const q = route.q || {};
-  const tab = route.parts[1] === "lists" ? "lists" : "headlines";
-  const d = await api("news?" + new URLSearchParams(q));
+  const tab = ["lists", "stats"].includes(route.parts[1]) ? route.parts[1] : "headlines";
+  const stats = tab === "stats";
+  const qq = { ...q };
+  if (!stats) { if (qq.span === "year" || qq.span === "custom") delete qq.span; delete qq.from; }   // (the paper comes daily, weekly or monthly)
+  const d = await api((stats ? "news_stats?" : "news?") + new URLSearchParams(qq));
   const N = d.names || {};
   const name = (kind, id) => (id && N[kind] && N[kind][String(id)]) || "";
   const nm = (kind, id) => (name(kind, id) ? L[kind](id, name(kind, id)) : "");
-  const month = d.span === "month";
-  const step = (month ? 30 : 7) * 86400;
-  const base = "#/news" + (tab === "lists" ? "/lists" : "");
+  const base = "#/news" + (tab === "headlines" ? "" : "/" + tab);
   const qs = (o, b = base) => { const u = new URLSearchParams(o).toString(); return b + (u ? "?" + u : ""); };
-  const prevQ = { ...q, to: newsDay(d.to - step) };
-  const nextQ = { ...q };
-  if (d.to + step >= d.game_date || d.latest) delete nextQ.to; else nextQ.to = newsDay(d.to + step);
-  const spanQ = (sp) => { const o = { ...q }; if (sp === "month") o.span = "month"; else delete o.span; return qs(o); };
-  const latestQ = Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to"));
-  const editionLabel = `${month ? "Month" : "Week"} ending ${fDate(d.to)}`;
   const head = `<div class="nw-head">
-      <div class="nw-mast"><h1>The Racing Gazette</h1><span class="muted">${editionLabel} · ${month ? "monthly" : "weekly"} edition</span></div>
-      <div class="nw-nav"><a class="btn sm" href="${qs(prevQ)}">◀ ${month ? "Previous month" : "Previous week"}</a>
-        <span class="seg"><a class="${month ? "" : "on"}" href="${spanQ("week")}">Week</a><a class="${month ? "on" : ""}" href="${spanQ("month")}">Month</a></span>
-        ${d.latest ? '<span class="muted small">Latest edition</span>' : `<a class="btn sm" href="${qs(nextQ)}">${month ? "Next month" : "Next week"} ▶</a> <a class="btn sm" href="${qs(latestQ)}">Latest</a>`}</div>
+      <div class="nw-mast"><h1>The Racing Gazette</h1><span class="muted">${newsPeriodLabel(d)}</span></div>
+      ${newsPeriodNav(d, qq, qs, stats ? ["day", "week", "month", "year", "custom"] : ["day", "week", "month"])}
     </div>
-    <div class="subtabs"><a href="${qs(q, "#/news")}" class="${tab === "headlines" ? "on" : ""}">Headlines</a><a href="${qs(q, "#/news/lists")}" class="${tab === "lists" ? "on" : ""}">Results &amp; lists</a></div>`;
-  return head + (tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(q, "#/news/lists")));
+    <div class="subtabs"><a href="${qs(qq, "#/news")}" class="${tab === "headlines" ? "on" : ""}">Headlines</a><a href="${qs(qq, "#/news/lists")}" class="${tab === "lists" ? "on" : ""}">Results &amp; lists</a><a href="${qs(qq, "#/news/stats")}" class="${stats ? "on" : ""}">Stats</a></div>`;
+  if (stats) return head + newsStats(d, nm);
+  return head + (tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(qq, "#/news/lists")));
+}
+// 16.11: the period a News page covers, and how to move between periods
+const NEWS_SPAN = { day: ["Day", 1, "Previous day", "Next day"], week: ["Week", 7, "Previous week", "Next week"], month: ["Month", 30, "Previous month", "Next month"],
+  year: ["Year", 365, "Previous year", "Next year"], custom: ["Custom", 0, "Earlier", "Later"] };
+function newsPeriodLabel(d) {
+  const to = fDate(d.to), from = fDate(d.from + 1);
+  return { day: to, week: `Week ending ${to}`, month: `Month ending ${to}`, year: `Year ending ${to}`, custom: `${from} – ${to}` }[d.span] || to;
+}
+function newsPeriodNav(d, q, qs, spans) {
+  const sp = d.span;
+  const len = sp === "custom" ? Math.round((d.to - d.from) / 86400) : NEWS_SPAN[sp][1];
+  const shift = (days) => { const o = { ...q }; o.to = newsDay(d.to + days * 86400); if (sp === "custom") o.from = newsDay(d.from + 1 + days * 86400); return o; };
+  const latest = Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to" && k !== "from"));
+  const spanQ = (k) => { const o = { ...latest }; if (k === "week") delete o.span; else o.span = k; if (k === "custom") { o.from = newsDay(d.from + 1); o.to = newsDay(d.to); } return qs(o); };
+  const later = d.latest ? '<span class="muted small">Latest</span>' : `<a class="btn sm" href="${qs(shift(len))}">${NEWS_SPAN[sp][3]} ▶</a> <a class="btn sm" href="${qs(latest)}">Latest</a>`;
+  const custom = sp === "custom" ? `<span class="nw-custom"><input type="date" id="nw-from" value="${newsDay(d.from + 1)}"> to <input type="date" id="nw-to" value="${newsDay(d.to)}"> <button class="btn sm" data-nw-apply>Show</button></span>` : "";
+  return `<div class="nw-nav"><a class="btn sm" href="${qs(shift(-len))}">◀ ${NEWS_SPAN[sp][2]}</a>
+    <span class="seg">${spans.map((k) => `<a class="${sp === k ? "on" : ""}" href="${spanQ(k)}">${NEWS_SPAN[k][0]}</a>`).join("")}</span>${custom}${later}</div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-nw-apply]");
+  if (!b) return;
+  const f = $("#nw-from").value, t = $("#nw-to").value;
+  if (!f || !t) return;
+  const [a, z] = f <= t ? [f, t] : [t, f];
+  location.hash = `#/news/stats?span=custom&from=${a}&to=${z}`;
+});
+
+// 16.11: Stats: leaderboards for the period
+function newsStats(d, nm) {
+  const B = d.boards || {};
+  const board = (title, rows, kind, val, note = "") => {
+    const body = rows && rows.length
+      ? `<ol class="nws-list">${rows.map((r, i) => `<li><span class="nws-rank">${i + 1}</span><span class="nws-name">${nm(kind, r.id) || "—"}</span><span class="nws-val">${val(r)}</span></li>`).join("")}</ol>`
+      : `<p class="np-foot">${note || "Nothing in this period."}</p>`;
+    return `<section class="panel compact nws-board"><div class="panel-head"><h2>${title}</h2></div>${body}</section>`;
+  };
+  const runs = (r) => `<span class="muted">${fNum(r.wins)}/${fNum(r.starts)}</span>`;
+  const hNote = d.min_horse ? "" : `<p class="muted small">Horses' strike rates and average ratings show for a month or longer (horses run every few weeks).</p>`;
+  const minH = d.min_horse ? ` <span class="muted small">(${d.min_horse}+ starts)</span>` : "";
+  const minP = ` <span class="muted small">(${d.min_people}+ rides)</span>`;
+  const group = (title, boards, note = "") => `<h3 class="nws-group">${title}</h3>${note}<div class="nws-grid">${boards.filter(Boolean).join("")}</div>`;
+  return `<div class="nws">
+    <p class="muted">${fNum(d.races)} races and ${fNum(d.runs)} runs in this period. Figures count only the races run in it.</p>
+    ${group("Horses", [
+      board("Best race rating", B.horse_best, "horse", (r) => `<b>${fNum(r.best)}</b>`),
+      d.min_horse && board("Best average race rating" + minH, B.horse_avg, "horse", (r) => `<b>${r.avg}</b> ${runs(r)}`),
+      board("Most prize money", B.horse_prize, "horse", (r) => `<b>${fMoneyShort(r.prize)}</b>`),
+      board("Most wins", B.horse_wins, "horse", (r) => `<b>${fNum(r.wins)}</b> <span class="muted">of ${fNum(r.starts)}</span>`),
+      d.min_horse && board("Best strike rate" + minH, B.horse_sr, "horse", (r) => `<b>${r.sr}%</b> ${runs(r)}`)], hNote)}
+    ${group("Jockeys", [
+      board("Most wins", B.jockey_wins, "person", (r) => `<b>${fNum(r.wins)}</b> <span class="muted">of ${fNum(r.starts)}</span>`),
+      board("Most prize money won", B.jockey_prize, "person", (r) => `<b>${fMoneyShort(r.prize)}</b>`),
+      board("Best strike rate" + minP, B.jockey_sr, "person", (r) => `<b>${r.sr}%</b> ${runs(r)}`)])}
+    ${group("Trainers", [
+      board("Most wins", B.trainer_wins, "person", (r) => `<b>${fNum(r.wins)}</b> <span class="muted">of ${fNum(r.starts)}</span>`),
+      board("Most prize money won", B.trainer_prize, "person", (r) => `<b>${fMoneyShort(r.prize)}</b>`),
+      board("Best strike rate" + minP, B.trainer_sr, "person", (r) => `<b>${r.sr}%</b> ${runs(r)}`)])}
+    ${group("Stables and sires", [
+      board("Stables: most prize money", B.stable_prize, "stable", (r) => `<b>${fMoneyShort(r.prize)}</b>`),
+      board("Stables: most wins", B.stable_wins, "stable", (r) => `<b>${fNum(r.wins)}</b> <span class="muted">of ${fNum(r.starts)}</span>`),
+      board("Sires: most wins by their foals", B.sire_wins, "horse", (r) => `<b>${fNum(r.wins)}</b> <span class="muted">of ${fNum(r.starts)}</span>`),
+      board("Sires: most prize money by their foals", B.sire_prize, "horse", (r) => `<b>${fMoneyShort(r.prize)}</b>`)])}
+  </div>`;
 }
 
 // 16.10.1: the front page: a lead story and a grid of stories, each with a picture (the horse's photo when it has one)
@@ -5766,6 +5825,10 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   (H.serious || []).slice(0, 1).forEach((e) => { const cond = ((e.text || "").split(" diagnosed with ")[1] || "injury").replace(/ and requires.*$/, "");
     add(ev(e, { href: `#/horse/${e.a}`, chip: "Vets' report", chipCls: "vets", title: `${(name("horse", e.a) || "A horse").replace(/^\([A-Z]{1,3}\)\s*/, "")} sidelined with ${cond.toLowerCase()}`,
       img: art(e.a, "na-vets", "+", "Vets") })); });
+  (d.records || []).slice(0, 1).forEach((r) => add({ key: "tr" + r.race_id + r.horse_id, href: `#/course/${r.course_id}`, date: r.date, chip: "Track record", chipCls: "staff",
+    title: `${name("horse", r.horse_id) || "A horse"} breaks the ${r.course} ${fNum(r.distance)} m record`, img: art(r.horse_id, "na-staff", (r.prev_best - r.time).toFixed(2) + "s", "Faster"),
+    lede: `${nm("horse", r.horse_id)} ran ${fNum(r.distance)} m on the ${esc(r.track || "")} at ${L.course(r.course_id, r.course)} in ${newsSecs(r.time)}, ${(r.prev_best - r.time).toFixed(2)} seconds inside the old record of ${newsSecs(r.prev_best)}${r.jockey_id ? `, ridden by ${nm("person", r.jockey_id)}` : ""}.` +
+      (d.records_count > 1 ? ` ${fNum(d.records_count - 1)} other track records fell this ${d.span}.` : "") }));
   (d.upcoming || []).slice(0, 1).forEach((r) => add({ key: "u" + r.id, href: `#/race/${r.id}`, date: r.date, chip: "Coming up", chipCls: "preview",
     title: `${r.name} headlines next week`, img: art(null, "na-r-" + (r.type || "g1").toLowerCase(), esc(r.type || ""), r.course),
     lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
@@ -5808,6 +5871,12 @@ function newsLists(d, N, nm) {
     <span class="np-when">${date(r.date)}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${fMoneyShort(r.purse)}</span></li>`;
   const sale = (e) => `<li><span class="np-k">${fMoneyShort(e.price)}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
   const honour = (h) => `<li><span class="np-k">${esc(h.label)}</span>${nm(h.etype, h.eid) || "—"}</li>`;
+  const place = (n) => (n === 1 ? "won" : n ? ordinal(n) : "ran");
+  const topRun = (r) => `<li><span class="np-k">${fNum(r.rating)}</span>${nm("horse", r.horse_id) || "?"} ${place(r.rank)} the ${L.race(r.race_id, r.name)}
+    <span class="np-when">${date(r.date)}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""} · ${esc(r.course || "")}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""}</span></li>`;
+  const secs = newsSecs;
+  const record = (r) => `<li><span class="np-k">${secs(r.time)}</span>${nm("horse", r.horse_id) || "?"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
+    <span class="np-when">${date(r.date)} · was ${secs(r.prev_best)} (${(r.prev_best - r.time).toFixed(2)}s faster)${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""}</span></li>`;
   const up = (r) => `<li><span class="np-k">${esc(r.type)}</span>${L.race(r.id, r.name)} <span class="muted">· ${esc(r.course || "")}</span><span class="np-when">${date(r.date)} · ${fMoneyShort(r.purse)}</span></li>`;
   const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};
   const health = ul(H.deaths) + ul(H.disasters) + ul(H.serious) +
@@ -5815,6 +5884,8 @@ function newsLists(d, N, nm) {
   return `<div class="np np-lists"><div class="np-cols">
       ${sec("Results", ul(R, resultRow) || '<p class="np-foot">No Group or Listed races in this edition.</p>')}
       ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
+      ${sec("Top rated runs", ul(d.top_runs, topRun) + (d.top_runs && d.top_runs.length ? '<p class="np-foot">The game\'s race rating for each run.</p>' : ""))}
+      ${sec("Records broken", ul(d.records, record) + (d.records_count > (d.records || []).length ? `<p class="np-foot">The ${d.records.length} biggest of ${fNum(d.records_count)} track records broken.</p>` : ""))}
       ${sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you")}
       ${numbers}
       ${sec("Honours", ul(d.honours, honour))}
@@ -5823,7 +5894,6 @@ function newsLists(d, N, nm) {
       ${sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`)}
       ${sec("Vets' report", health)}
       ${(d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : ""}
-      ${sec("Gossip", ul(d.gossip), "np-gossip")}
     </div></div>`;
 }
 

@@ -64,6 +64,7 @@ INDEXES = [
     ("race_results", "race_result_trainer_id"),
     ("race_results", "race_result_stable_head_trainer_id"),     # People overview: trainers' races
     ("race_results", "race_result_stable_manager_id"),          # People overview: managers' races
+    ("race_results", "race_result_date"),                        # News: a period's results and stats (16.11)
     ("race_participants", "race_participant_race_id"),
     ("race_participants", "race_participant_horse_id"),
     ("race_participants", "race_participant_person_jockey_id"),
@@ -1860,26 +1861,47 @@ def news_money(text):
     return v * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2)]
 
 
-def api_news(con, q):
+NEWS_SPANS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def news_last(con):
+    """The game date, and the last day with stories in it (a save's date can run a few days past them)."""
     gd = META.get("game_date") or time.time()
-    span = 30 if q.get("span") == "month" else 7
-    to = gd
-    # a save's date can run a few days past its last stories: the latest edition then ends with them
     last = []
     if has_table(con, "story_events"):
         last.append(con.execute("select max(event_timestamp) from story_events where event_type in ('HORSE_SALE','HORSE_INJURY','FIRE_STAFF')").fetchone()[0])
     if has_table(con, "awards"):
         last.append(con.execute("select max(award_date) from awards where award_date<=?", (gd,)).fetchone()[0])
     last = max([x for x in last if x] or [gd])
-    if gd - 21 * 86400 < last < gd:
-        to = last
+    return gd, (last if gd - 21 * 86400 < last < gd else gd)
+
+
+def news_range(con, q, spans=("day", "week", "month")):
+    """The period a News page covers: the latest day, week or month (or year) by default, ending with the last day that has
+    stories; ?to=YYYY-MM-DD for an earlier one; ?from=…&to=… for a period of your own (Stats). Whole days, in game time."""
+    gd, last = news_last(con)
+    eod = lambda t: int(t // 86400) * 86400 + 86399
+    day = lambda v: calendar.timegm(time.strptime(v, "%Y-%m-%d"))
+    span = q.get("span") if q.get("span") in spans else "week"
+    to = eod(last)
     if q.get("to"):
         try:
-            to = min(to, calendar.timegm(time.strptime(q["to"], "%Y-%m-%d")) + 86399)      # (no later than the latest edition)
+            to = min(to, day(q["to"]) + 86399)      # (no later than the latest)
         except ValueError:
             pass
-    frm = to - span * 86400
-    out = {"from": frm, "to": to, "game_date": gd, "span": "month" if span == 30 else "week", "latest": not q.get("to") or to >= last}
+    frm = to - NEWS_SPANS.get(span, 7) * 86400
+    if q.get("from") and "custom" in spans:
+        try:
+            frm = min(day(q["from"]), to - 86399) - 1
+            span = "custom"
+        except ValueError:
+            pass
+    return {"from": frm, "to": to, "game_date": gd, "span": span, "latest": to >= eod(last)}
+
+
+def api_news(con, q):
+    out = news_range(con, q)
+    frm, to, gd = out["from"], out["to"], out["game_date"]
     names = {"person": {}, "horse": {}, "stable": {}}
 
     def want(kind, i):
@@ -1914,6 +1936,28 @@ def api_news(con, q):
                 left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
                 where x.races_race_date_time>? and x.races_race_date_time<=? and x.races_type_of_race in ('G1','G2','G3')
                 order by x.races_prize_money_total desc limit 10""", (gd, gd + 7 * 86400))
+
+    # --- the best runs of the edition by the game's race rating, and the track records broken (16.11)
+    out["top_runs"] = []
+    if has_table(con, "race_results") and "race_result_rating" in columns(con, "race_results"):
+        out["top_runs"] = rows(con, """select r.race_result_horse_id as horse_id, r.race_result_race_id as race_id, r.race_result_rating as rating,
+                r.race_result_rank as rank, r.race_result_date as date, r.race_result_person_jockey_id as jockey_id,
+                x.races_race_name as name, x.races_type_of_race as type, x.races_distance as distance, c.racecourse_name as course
+                from race_results r left join races x on x.races_race_id=r.race_result_race_id
+                left join racecourses c on c.racecourse_racecourse_id=r.race_result_racecourse_id
+                where r.race_result_date>? and r.race_result_date<=? and r.race_result_rating>0
+                order by r.race_result_rating desc, r.race_result_rank limit 12""", (frm, to))
+        for r in out["top_runs"]:
+            want("horse", r["horse_id"]); want("person", r["jockey_id"])
+    out["records"] = []
+    if has_table(con, "hrmv_track_records"):
+        out["records"] = rows(con, """select t.course_id, c.racecourse_name as course, t.track, t.distance, t.date, t.time, t.prev_best,
+                t.horse_id, t.jockey_id, t.stable_id, t.race_id from hrmv_track_records t
+                left join racecourses c on c.racecourse_racecourse_id=t.course_id
+                where t.date>? and t.date<=? and t.prev_best is not null order by (t.prev_best - t.time) desc limit 12""", (frm, to))
+        out["records_count"] = con.execute("select count(*) from hrmv_track_records where date>? and date<=? and prev_best is not null", (frm, to)).fetchone()[0]
+        for r in out["records"]:
+            want("horse", r["horse_id"]); want("person", r["jockey_id"]); want("stable", r["stable_id"])
 
     # --- season awards given in this edition (Horse of the Year and so on)
     honours = []
@@ -2028,6 +2072,96 @@ def api_news(con, q):
                 names[kind][rid] = nm
     out["names"] = {k: {str(i): n for i, n in v.items() if n} for k, v in names.items()}
     out["my_stables"] = sorted(own)
+    return out
+
+
+# --------------------------------------------------------------------------- News → Stats (16.11)
+# leaderboards for a day, week, month, year or a period of your own, from that period's race results
+# starts needed for a strike rate or an average: (horses, people). Horses run every few weeks, so theirs need a month or more.
+STATS_MIN = {"day": (None, 2), "week": (None, 3), "month": (2, 8), "year": (5, 25)}
+
+
+def api_news_stats(con, q):
+    out = news_range(con, q, spans=("day", "week", "month", "year", "custom"))
+    frm, to = out["from"], out["to"]
+    days = max(1, round((to - frm) / 86400))
+    hmin, pmin = STATS_MIN.get(out["span"]) or ((None if days < 28 else max(2, min(5, days // 75 + 1))), max(2, min(25, days // 14 + 2)))
+    out.update({"days": days, "min_horse": hmin, "min_people": pmin})
+    if not has_table(con, "race_results"):
+        out["boards"] = {}
+        return out
+    rc = set(columns(con, "race_results"))
+    col = lambda c: ("r." + c) if c in rc else "null"
+    hc = set(columns(con, "horses")) if has_table(con, "horses") else set()
+    sire = "x.horse_breeding_parent_stallion_id" if "horse_breeding_parent_stallion_id" in hc else "null"
+    cur = con.execute("""select r.race_result_horse_id, %s, %s, %s, r.race_result_rank, %s, %s, %s, r.race_result_race_id
+        from race_results r left join horses x on x.horse_horse_id=r.race_result_horse_id
+        where r.race_result_date>? and r.race_result_date<=?""" % (col("race_result_person_jockey_id"), col("race_result_trainer_id"),
+                                                                     col("race_result_stable_id"), col("race_result_cash_received"),
+                                                                     col("race_result_rating"), sire), (frm, to))
+    # per entity: [starts, wins, places, prize, best rating, rating total, rated runs]
+    T = {"horse": {}, "jockey": {}, "trainer": {}, "stable": {}, "sire": {}}
+    races = set()
+    runs = 0
+    for h, j, t, st, rk, cash, rt, sr, race in cur:
+        runs += 1
+        races.add(race)
+        win = rk == 1
+        place = rk is not None and 1 <= rk <= 3
+        for kind, i in (("horse", h), ("jockey", j), ("trainer", t), ("stable", st), ("sire", sr)):
+            if not i or i <= 0:
+                continue
+            a = T[kind].get(i)
+            if a is None:
+                a = T[kind][i] = [0, 0, 0, 0, None, 0, 0]
+            a[0] += 1
+            if win:
+                a[1] += 1
+            if place:
+                a[2] += 1
+            if cash:
+                a[3] += cash
+            if rt:
+                a[4] = rt if a[4] is None or rt > a[4] else a[4]
+                a[5] += rt
+                a[6] += 1
+    out.update({"runs": runs, "races": len(races)})
+
+    def top(kind, key, n=10, keep=lambda a: True):
+        items = [(i, a) for i, a in T[kind].items() if keep(a)]
+        items.sort(key=lambda x: key(x[1]), reverse=True)
+        return [{"id": i, "starts": a[0], "wins": a[1], "places": a[2], "prize": a[3], "best": a[4],
+                 "avg": round(a[5] / a[6], 1) if a[6] else None, "sr": round(100.0 * a[1] / a[0], 1) if a[0] else 0} for i, a in items[:n]]
+
+    sr = lambda a: (a[1] / a[0], a[1]) if a[0] else (0, 0)
+    out["boards"] = {
+        "horse_best": top("horse", lambda a: (a[4] or 0, a[1]), keep=lambda a: a[4]),
+        "horse_avg": top("horse", lambda a: (a[5] / a[6], a[6]), keep=lambda a: a[6] >= hmin) if hmin else [],
+        "horse_prize": top("horse", lambda a: a[3], keep=lambda a: a[3] > 0),
+        "horse_wins": top("horse", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
+        "horse_sr": top("horse", sr, keep=lambda a: a[0] >= hmin and a[1] > 0) if hmin else [],
+        "jockey_wins": top("jockey", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
+        "jockey_prize": top("jockey", lambda a: a[3], keep=lambda a: a[3] > 0),
+        "jockey_sr": top("jockey", sr, keep=lambda a: a[0] >= pmin and a[1] > 0),
+        "trainer_wins": top("trainer", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
+        "trainer_prize": top("trainer", lambda a: a[3], keep=lambda a: a[3] > 0),
+        "trainer_sr": top("trainer", sr, keep=lambda a: a[0] >= pmin and a[1] > 0),
+        "stable_prize": top("stable", lambda a: a[3], keep=lambda a: a[3] > 0),
+        "stable_wins": top("stable", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
+        "sire_wins": top("sire", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
+        "sire_prize": top("sire", lambda a: a[3], keep=lambda a: a[3] > 0),
+    }
+    want = {"horse": set(), "person": set(), "stable": set()}
+    for k, lst in out["boards"].items():
+        kind = {"horse": "horse", "sire": "horse", "jockey": "person", "trainer": "person", "stable": "stable"}[k.split("_")[0]]
+        want[kind].update(r["id"] for r in lst)
+    tables = {"person": ("persons", "person_person_id", "person_full_name"), "horse": ("horses", "horse_horse_id", "horse_name"),
+              "stable": ("stables", "stable_stable_id", "stable_name")}
+    out["names"] = {}
+    for kind, (t, idc, nc) in tables.items():
+        m = name_map(con, t, idc, nc, list(want[kind])) if has_table(con, t) else {}
+        out["names"][kind] = {str(i): n for i, n in m.items() if n}
+    out["first"] = con.execute("select min(race_result_date) from race_results").fetchone()[0]
     return out
 
 
@@ -8240,6 +8374,7 @@ ROUTES = [
     (re.compile(r"^/api/table/([A-Za-z0-9_]+)$"), lambda con, m, q: api_table(con, m.group(1), q)),
     (re.compile(r"^/api/awards$"), lambda con, m, q: api_awards(con, q)),
     (re.compile(r"^/api/news$"), lambda con, m, q: api_news(con, q)),
+    (re.compile(r"^/api/news_stats$"), lambda con, m, q: api_news_stats(con, q)),
     (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
 ]
 
@@ -9387,7 +9522,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.10.2"
+VERSION = "16.11.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

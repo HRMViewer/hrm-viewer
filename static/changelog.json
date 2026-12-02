@@ -1,5 +1,17 @@
 [
   {
+    "version": "16.11.0",
+    "date": "2026-12-03",
+    "title": "News: a daily paper, top rated runs, records broken and a Stats tab",
+    "changes": [
+      "News comes daily now too: Day · Week · Month at the top, and Previous day goes back a day at a time.",
+      "Results & lists: new Top rated runs (the best runs of the period by the game's race rating) and Records broken (the biggest track records that fell, with the old time and the margin). Gossip has moved off this page; it's still on Headlines.",
+      "Headlines: the biggest track record broken gets its own story.",
+      "New Stats tab: leaderboards for a day, week, month, year or dates of your own (Custom). Horses: best race rating, best average rating, most prize money, most wins, best strike rate. Jockeys and trainers: most wins, most prize money, best strike rate. Stables: prize money and wins. Sires: wins and prize money by their foals. Strike rates need a few starts in the period, shown beside each list.",
+      "Race results get a lookup by date (built once, a few seconds, the first time this version starts), so a period's results are read quickly."
+    ]
+  },
+  {
     "version": "16.10.2",
     "date": "2026-12-02",
     "title": "More of your data read straight from memory",
