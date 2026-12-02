@@ -1873,7 +1873,7 @@ def news_last(con):
     return gd, (last if gd - 21 * 86400 < last < gd else gd)
 
 
-NEWS_DAYS_MAX = 3660
+NEWS_DAYS_MAX = 3660   # (about ten years)
 
 
 def news_range(con, q, spans=("day", "week", "month", "year", "days")):
