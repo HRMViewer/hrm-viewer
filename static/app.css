@@ -1754,50 +1754,52 @@ table.data.cl-compact { font-size: 0.93em; }
 .np-you h2 { color: var(--blue); }
 @media (max-width: 820px) { .np { padding: 14px; } }
 
-/* ---- 16.10.1: News front page (Headlines) */
+/* ---- 16.10.1: News front page (Headlines). 16.10.2: smaller pictures, in the app's own colours (header navy, accent blue,
+   red for your stable, gold/silver/bronze for G1/G2/G3, blue for Listed), so they follow Settings → colours */
 .nw-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.nw-mast h1 { font-family: "Roboto Condensed", var(--font); font-weight: 700; font-size: 30px; margin: 0; letter-spacing: .01em; line-height: 1.1; }
+.nw-mast h1 { font-family: "Roboto Condensed", var(--font); font-weight: 700; font-size: 30px; margin: 0; letter-spacing: .01em; line-height: 1.1; color: var(--heading); }
 .nw-mast .muted { font-size: var(--fs-sm); }
 .nw-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nw-nav .seg a { padding: 4px 12px; text-decoration: none; color: inherit; }
 .nw-nav .seg a.on { background: var(--blue); color: #fff; border-radius: 6px; }
 .nw { --nw-head: "Roboto Condensed", var(--font); max-width: 1320px; }
-.nw-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); background: #2e3033; color: #f3f4f6; border-radius: 4px; overflow: hidden; margin-bottom: 22px; min-height: 280px; }
-html.dark .nw-hero { background: #1f2633; }
-.nw-hero-text { padding: 26px 26px 22px; display: flex; flex-direction: column; gap: 12px; }
-.nw-hero h2 { text-transform: none; letter-spacing: 0; color: inherit; font-family: var(--nw-head); font-weight: 400; font-size: clamp(26px, 3vw, 38px); line-height: 1.15; margin: 0; }
+.nw-hero { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); background: var(--header); color: #f3f4f6; border-radius: var(--radius); overflow: hidden;
+  margin-bottom: 22px; border-top: 4px solid var(--acc, var(--blue)); }
+.nw-hero-text { padding: 20px 24px 18px; display: flex; flex-direction: column; gap: 10px; }
+.nw-hero h2 { text-transform: none; letter-spacing: 0; color: inherit; font-family: var(--nw-head); font-weight: 400; font-size: clamp(24px, 2.6vw, 34px); line-height: 1.15; margin: 0; }
 .nw-hero h2 a, .nw-card h3 a { color: inherit; text-decoration: none; }
 .nw-hero h2 a:hover, .nw-card h3 a:hover { text-decoration: underline; }
-.nw-hero p { margin: 0; font-size: 15px; line-height: 1.5; }
+.nw-hero p { margin: 0; font-size: 14.5px; line-height: 1.5; }
 .nw-hero p a { color: #9cc3ff; }
-.nw-hero-img { position: relative; min-height: 260px; }
-.nw-hero-img .nw-img { position: absolute; inset: 0; height: auto; border-top: 0; }
-.nw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px 22px; }
+.nw-hero-img { position: relative; min-height: 190px; }
+.nw-hero-img .nw-img { position: absolute; inset: 0; height: auto; border: 0; border-radius: 0; }
+.nw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
 @media (max-width: 1150px) { .nw-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 860px) { .nw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nw-hero { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .nw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nw-hero { grid-template-columns: 1fr; } .nw-hero-img { min-height: 140px; } }
 @media (max-width: 560px) { .nw-grid { grid-template-columns: 1fr; } }
-.nw-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.nw-card h3 { font-family: var(--nw-head); font-weight: 700; font-size: 19px; line-height: 1.22; margin: 2px 0 0; text-transform: none; letter-spacing: 0; color: var(--ink); }
-.nw-card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
-.nw-img { height: 150px; border-top: 6px solid var(--blue); background: var(--line); overflow: hidden; border-radius: 2px; }
+.nw-card { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.nw-card h3 { font-family: var(--nw-head); font-weight: 700; font-size: 18px; line-height: 1.22; margin: 2px 0 0; text-transform: none; letter-spacing: 0; color: var(--ink); }
+.nw-card p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+.nw-img { height: 96px; border-top: 4px solid var(--acc, var(--blue)); background: var(--header); overflow: hidden; border-radius: var(--radius) var(--radius) 0 0; }
 .nw-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.nw-art { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #fff; text-align: center; padding: 8px; }
-.nw-big { font-family: var(--nw-head); font-weight: 700; font-size: 44px; line-height: 1; letter-spacing: .02em; text-shadow: 0 2px 10px rgba(0,0,0,.25); }
-.nw-small { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; opacity: .9; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nw-hero .nw-big { font-size: 80px; }
-.na-racing { background: linear-gradient(135deg, #1b7f4b, #0e4f2e); border-top-color: #1b9a55; }
-.na-sales { background: linear-gradient(135deg, #b07a12, #6e4a07); border-top-color: #d39a1e; }
-.na-vets { background: linear-gradient(135deg, #8e2b2b, #521515); border-top-color: #c23b3b; }
-.na-staff { background: linear-gradient(135deg, #2756a6, #15326a); border-top-color: #3b78d8; }
-.na-gossip { background: linear-gradient(135deg, #7a3e9d, #44205a); border-top-color: #9b55c6; }
-.na-honours { background: linear-gradient(135deg, #a8861b, #5f4b0b); border-top-color: #d6ad2a; }
-.na-preview { background: linear-gradient(135deg, #17807f, #0b4a4a); border-top-color: #1fa5a3; }
-.nw-meta { display: flex; flex-wrap: wrap; gap: 0; font-size: 11.5px; }
-.nw-chip { background: #1b9a55; color: #fff; padding: 3px 9px; font-weight: 600; }
-.nw-chip.sales { background: #b8820f; } .nw-chip.vets { background: #b23434; } .nw-chip.staff { background: #2f6bc8; } .nw-chip.gossip { background: #8a47b3; }
-.nw-chip.honours { background: #a8861b; } .nw-chip.preview { background: #168a88; } .nw-chip.you { background: var(--red); }
-.nw-date { background: #4a4d52; color: #fff; padding: 3px 9px; }
-.nw-hero .nw-meta { font-size: 13px; }
+.nw-art { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-align: center; padding: 6px;
+  background: linear-gradient(135deg, var(--header-3), var(--header)); color: #fff; }
+.nw-big { font-family: var(--nw-head); font-weight: 700; font-size: 34px; line-height: 1; letter-spacing: .02em; color: var(--acc, #fff); }
+.nw-small { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: rgba(255,255,255,.75); max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-hero .nw-big { font-size: 58px; }
+/* each section's accent */
+.na-r-g1, .nw-chip.r-g1 { --acc: var(--g1); } .na-r-g2, .nw-chip.r-g2 { --acc: var(--g2); } .na-r-g3, .nw-chip.r-g3 { --acc: var(--g3); }
+.na-r-listed, .nw-chip.r-listed { --acc: var(--listed); }
+.na-sales, .nw-chip.sales, .na-honours, .nw-chip.honours { --acc: var(--g1); }
+.na-staff, .nw-chip.staff { --acc: var(--blue); }
+.na-vets, .nw-chip.vets, .nw-chip.you { --acc: var(--red); }
+.na-gossip, .nw-chip.gossip { --acc: var(--g2); }
+.nw-meta { display: flex; flex-wrap: wrap; gap: 0; font-size: 11px; }
+.nw-chip { background: var(--acc, var(--blue)); color: #fff; padding: 2px 8px; font-weight: 600; border-radius: 3px 0 0 3px; }
+.nw-chip.r-g2, .nw-chip.gossip { color: #10161f; }
+.nw-date { background: var(--header-3); color: #fff; padding: 2px 8px; border-radius: 0 3px 3px 0; }
+.nw-hero .nw-date { background: rgba(255,255,255,.14); }
+.nw-hero .nw-meta { font-size: 12px; }
 .nw-more { margin: 22px 0 0; font-weight: 600; }
 .np-lists { max-width: 1320px; }
 .np-lists .np-box { border-left: 0; padding-left: 0; }

@@ -5735,8 +5735,8 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     const heads = lead ? [`${h} takes the ${r.name}`] : [`${h} wins the ${r.name}`, j ? `${j} steers ${h} to ${r.name} win` : `${h} too good in the ${r.name}`,
       `${h} too good in the ${r.name}`, st ? `${st}'s ${h} claims the ${r.name}` : `${h} claims the ${r.name}`];
     return { key: "r" + r.race_id, href: `#/race/${r.race_id}`, title: pick(heads, r.race_id), date: r.date,
-      chip: mine.has(Number(r.stable_id)) ? "Your stable" : typeName(r.type) + " result", chipCls: mine.has(Number(r.stable_id)) ? "you" : "racing",
-      img: art(r.horse_id, "na-racing", esc(r.type === "listed" ? "LR" : r.type || ""), r.course),
+      chip: mine.has(Number(r.stable_id)) ? "Your stable" : typeName(r.type) + " result", chipCls: mine.has(Number(r.stable_id)) ? "you" : "r-" + (r.type || "listed").toLowerCase(),
+      img: art(r.horse_id, "na-r-" + (r.type || "listed").toLowerCase(), esc(r.type === "listed" ? "LR" : r.type || ""), r.course),
       lede: `${nm("horse", r.horse_id) || "The winner"} won the ${typeName(r.type)} ${esc(r.name || "")}${r.distance ? ` over ${fNum(r.distance)} m` : ""} at ${L.course(r.course_id, r.course)}` +
         `${r.jockey_id ? `, ridden by ${nm("person", r.jockey_id)}` : ""}${r.trainer_id ? ` and trained by ${nm("person", r.trainer_id)}` : ""}${r.stable_id ? ` for ${nm("stable", r.stable_id)}` : ""}.` +
         `${r.purse ? ` The race was worth ${fMoney(r.purse)}.` : ""}` };
@@ -5767,7 +5767,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     add(ev(e, { href: `#/horse/${e.a}`, chip: "Vets' report", chipCls: "vets", title: `${(name("horse", e.a) || "A horse").replace(/^\([A-Z]{1,3}\)\s*/, "")} sidelined with ${cond.toLowerCase()}`,
       img: art(e.a, "na-vets", "+", "Vets") })); });
   (d.upcoming || []).slice(0, 1).forEach((r) => add({ key: "u" + r.id, href: `#/race/${r.id}`, date: r.date, chip: "Coming up", chipCls: "preview",
-    title: `${r.name} headlines next week`, img: art(null, "na-preview", esc(r.type || ""), r.course),
+    title: `${r.name} headlines next week`, img: art(null, "na-r-" + (r.type || "g1").toLowerCase(), esc(r.type || ""), r.course),
     lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
   const gossipHead = (e) => { const A = name(e.at, e.a), B = name(e.bt, e.b);
     return ({ LOVE_LETTER: `Love letter for ${B || "a mystery admirer"}`, MARRIAGE_PROPOSAL: `${A} pops the question`, DIVORCE_REQUEST: `${A} asks for a divorce`,
@@ -5782,11 +5782,11 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   const card = (st) => `<article class="nw-card">${st.img}<h3><a href="${st.href}">${esc(st.title)}</a></h3>${chip(st)}<p>${st.lede}</p></article>`;
   let hero;
   if (lead) {
-    hero = `<article class="nw-hero"><div class="nw-hero-text"><h2><a href="${lead.href}">${esc(lead.title)}</a></h2>${chip(lead)}<p>${lead.lede}</p></div>
+    hero = `<article class="nw-hero na-r-${esc((R[0].type || "listed").toLowerCase())}"><div class="nw-hero-text"><h2><a href="${lead.href}">${esc(lead.title)}</a></h2>${chip(lead)}<p>${lead.lede}</p></div>
       <div class="nw-hero-img">${lead.img}</div></article>`;
   } else {
     hero = `<article class="nw-hero"><div class="nw-hero-text"><h2>A quiet ${d.span} on the turf</h2><p>No Group or Listed races were run in this edition. The stories below are what happened off the track.</p></div>
-      <div class="nw-hero-img">${art(null, "na-racing", "—", "")}</div></article>`;
+      <div class="nw-hero-img">${art(null, "na-r-listed", "—", "")}</div></article>`;
   }
   return `<div class="nw">${hero}${top.length ? `<div class="nw-grid">${top.map(card).join("")}</div>` : ""}
     <p class="nw-more"><a href="${listsHref}">Every result, sale, staff move and race coming up → Results &amp; lists</a></p></div>`;
