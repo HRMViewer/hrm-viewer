@@ -319,7 +319,7 @@ const SECTIONS = [
 ];
 const SIDE = {
   home: null,   // filled in below: every other area's pages
-  news: [["The Racing Gazette", [["#/news", "news", "This week's paper"], ["#/news?span=month", "news", "This month's paper"]]]],
+  news: [["The Racing Gazette", [["#/news", "news", "Headlines"], ["#/news/lists", "news", "Results & lists"], ["#/news?span=month", "news", "This month's paper"]]]],
   racing: [["Results", [["#/meetings", "list", "Meetings"], ["#/races", "flag", "All races"], ["#/races?type=G1", "trophy", "Group 1 results"]]],
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
@@ -5688,69 +5688,135 @@ function newsText(e, N) {
   }
   return esc(t).replace(/\u0001(\d+)\u0002/g, (_, k) => marks[+k]);
 }
-const newsWeekNo = (ts) => { const d = new Date(ts * 1000), y = Date.UTC(d.getUTCFullYear(), 0, 1); return Math.ceil(((ts * 1000 - y) / 864e5 + new Date(y).getUTCDay() + 1) / 7); };
 const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
 async function newsPage(route) {
   const q = route.q || {};
+  const tab = route.parts[1] === "lists" ? "lists" : "headlines";
   const d = await api("news?" + new URLSearchParams(q));
   const N = d.names || {};
-  const nm = (kind, id) => (id && N[kind] && N[kind][String(id)] ? L[kind](id, N[kind][String(id)]) : "");
+  const name = (kind, id) => (id && N[kind] && N[kind][String(id)]) || "";
+  const nm = (kind, id) => (name(kind, id) ? L[kind](id, name(kind, id)) : "");
   const month = d.span === "month";
   const step = (month ? 30 : 7) * 86400;
+  const base = "#/news" + (tab === "lists" ? "/lists" : "");
+  const qs = (o, b = base) => { const u = new URLSearchParams(o).toString(); return b + (u ? "?" + u : ""); };
   const prevQ = { ...q, to: newsDay(d.to - step) };
-  const nextTo = d.to + step;
   const nextQ = { ...q };
-  if (nextTo >= d.game_date || d.latest) delete nextQ.to; else nextQ.to = newsDay(nextTo);
-  const qs = (o) => { const u = new URLSearchParams(o).toString(); return "#/news" + (u ? "?" + u : ""); };
+  if (d.to + step >= d.game_date || d.latest) delete nextQ.to; else nextQ.to = newsDay(d.to + step);
   const spanQ = (sp) => { const o = { ...q }; if (sp === "month") o.span = "month"; else delete o.span; return qs(o); };
-  const R = d.results || [], lead = R[0];
+  const latestQ = Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to"));
+  const editionLabel = `${month ? "Month" : "Week"} ending ${fDate(d.to)}`;
+  const head = `<div class="nw-head">
+      <div class="nw-mast"><h1>The Racing Gazette</h1><span class="muted">${editionLabel} · ${month ? "monthly" : "weekly"} edition</span></div>
+      <div class="nw-nav"><a class="btn sm" href="${qs(prevQ)}">◀ ${month ? "Previous month" : "Previous week"}</a>
+        <span class="seg"><a class="${month ? "" : "on"}" href="${spanQ("week")}">Week</a><a class="${month ? "on" : ""}" href="${spanQ("month")}">Month</a></span>
+        ${d.latest ? '<span class="muted small">Latest edition</span>' : `<a class="btn sm" href="${qs(nextQ)}">${month ? "Next month" : "Next week"} ▶</a> <a class="btn sm" href="${qs(latestQ)}">Latest</a>`}</div>
+    </div>
+    <div class="subtabs"><a href="${qs(q, "#/news")}" class="${tab === "headlines" ? "on" : ""}">Headlines</a><a href="${qs(q, "#/news/lists")}" class="${tab === "lists" ? "on" : ""}">Results &amp; lists</a></div>`;
+  return head + (tab === "lists" ? newsLists(d, N, nm) : newsHeadlines(d, N, name, nm, qs(q, "#/news/lists")));
+}
+
+// 16.10.1: the front page: a lead story and a grid of stories, each with a picture (the horse's photo when it has one)
+function newsHeadlines(d, N, name, nm, listsHref) {
+  const R = d.results || [], H = d.health || {}, S = d.staff || {}, Y = d.yours || {};
+  const pick = (arr, i) => arr[Math.abs(i) % arr.length];
+  const typeName = (t) => (t === "listed" ? "Listed" : t || "");
+  const mine = new Set((d.my_stables || []).map(Number));
+  const stories = [], used = new Set();
+  const add = (st) => { if (st && !used.has(st.key)) { used.add(st.key); stories.push(st); } };
+  // a picture: the horse's profile photo, or a drawn panel for the section
+  const art = (horseId, cls, big, small) => {
+    const pic = horseId && horsePic(horseId);
+    return pic ? `<div class="nw-img ${cls}"><img src="${pic}" alt="" loading="lazy"></div>`
+      : `<div class="nw-img nw-art ${cls}"><span class="nw-big">${big}</span>${small ? `<span class="nw-small">${esc(small)}</span>` : ""}</div>`;
+  };
+  const race = (r, lead) => {
+    const h = name("horse", r.horse_id) || "A winner", j = name("person", r.jockey_id), st = name("stable", r.stable_id);
+    const heads = lead ? [`${h} takes the ${r.name}`] : [`${h} wins the ${r.name}`, j ? `${j} steers ${h} to ${r.name} win` : `${h} too good in the ${r.name}`,
+      `${h} too good in the ${r.name}`, st ? `${st}'s ${h} claims the ${r.name}` : `${h} claims the ${r.name}`];
+    return { key: "r" + r.race_id, href: `#/race/${r.race_id}`, title: pick(heads, r.race_id), date: r.date,
+      chip: mine.has(Number(r.stable_id)) ? "Your stable" : typeName(r.type) + " result", chipCls: mine.has(Number(r.stable_id)) ? "you" : "racing",
+      img: art(r.horse_id, "na-racing", esc(r.type === "listed" ? "LR" : r.type || ""), r.course),
+      lede: `${nm("horse", r.horse_id) || "The winner"} won the ${typeName(r.type)} ${esc(r.name || "")}${r.distance ? ` over ${fNum(r.distance)} m` : ""} at ${L.course(r.course_id, r.course)}` +
+        `${r.jockey_id ? `, ridden by ${nm("person", r.jockey_id)}` : ""}${r.trainer_id ? ` and trained by ${nm("person", r.trainer_id)}` : ""}${r.stable_id ? ` for ${nm("stable", r.stable_id)}` : ""}.` +
+        `${r.purse ? ` The race was worth ${fMoney(r.purse)}.` : ""}` };
+  };
+  const ev = (e, o) => ({ key: e.type + e.date + (e.text || ""), date: e.date, lede: newsText(e, N) + ".", ...o });
+  const horseId = (e) => (e.at === "horse" ? e.a : null) || (e.refs || []).filter(([k]) => k === "horse").map(([, n]) => +((Object.entries(N.horse || {}).find(([, x]) => x === n || x.replace(/^(?:†\s*|\([A-Z]{1,3}\)\s*)+/, "") === n) || [])[0] || 0))[0] || null;
+  // the lead: the richest Group race (or the dearest sale in a quiet week)
+  const lead = R[0] ? race(R[0], true) : null;
+  if (lead) used.add(lead.key);
+  // your stable first, then the big races, the sales ring, honours, staff, the vets, what's coming, gossip
+  (Y.wins || []).slice(0, 2).forEach((r) => add(race(r)));
+  R.filter((r) => r.type === "G1").slice(0, 4).forEach((r) => add(race(r)));
+  (d.sales.top || []).slice(0, 2).forEach((e, i) => { const h = e.horse_name || "A horse";
+    add(ev(e, { href: horseId(e) ? `#/horse/${horseId(e)}` : "#/auctions", title: i ? `${h} changes hands for ${fMoneyShort(e.price)}` : `${h} sells for ${fMoneyShort(e.price)}`,
+      chip: "Sales ring", chipCls: "sales", img: art(horseId(e), "na-sales", fMoneyShort(e.price), "Sale"),
+      lede: newsText(e, N) + (i ? "." : `, the dearest sale of the ${d.span}. ${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.`) })); });
+  (d.honours || []).slice(0, 2).forEach((h) => add({ key: "h" + h.cat + h.eid, href: `#/${h.etype}/${h.eid}`, date: h.date, chip: "Honours", chipCls: "honours",
+    title: `${name(h.etype, h.eid) || "A winner"} named ${h.label}`, img: art(h.etype === "horse" ? h.eid : null, "na-honours", "★", h.label),
+    lede: `${nm(h.etype, h.eid)} is the ${esc(h.label)}.` }));
+  (S.moves || []).filter((e) => /^(Manager|Head trainer|Head Trainer)$/.test(e.role)).slice(0, 2).forEach((e) => {
+    const who = name("person", e.type === "HIRE_STAFF" ? e.a : e.b), st = ((e.refs || [])[0] || [])[1] || "a stable";
+    add(ev(e, { href: `#/person/${e.type === "HIRE_STAFF" ? e.a : e.b}`, chip: "Stable news", chipCls: "staff",
+      title: e.type === "HIRE_STAFF" ? `${st} appoints ${who} as ${e.role.toLowerCase()}` : `${st} parts ways with ${e.role.toLowerCase()} ${who}`,
+      img: art(null, "na-staff", e.type === "HIRE_STAFF" ? "In" : "Out", e.role) })); });
+  (H.deaths || []).slice(0, 1).forEach((e) => add(ev(e, { href: `#/horse/${e.a}`, chip: "Vale", chipCls: "vets", title: `Vale ${(name("horse", e.a) || "").replace(/^†\s*/, "") || "a horse"}`,
+    img: art(e.a, "na-vets", "†", "Vale") })));
+  (H.serious || []).slice(0, 1).forEach((e) => { const cond = ((e.text || "").split(" diagnosed with ")[1] || "injury").replace(/ and requires.*$/, "");
+    add(ev(e, { href: `#/horse/${e.a}`, chip: "Vets' report", chipCls: "vets", title: `${(name("horse", e.a) || "A horse").replace(/^\([A-Z]{1,3}\)\s*/, "")} sidelined with ${cond.toLowerCase()}`,
+      img: art(e.a, "na-vets", "+", "Vets") })); });
+  (d.upcoming || []).slice(0, 1).forEach((r) => add({ key: "u" + r.id, href: `#/race/${r.id}`, date: r.date, chip: "Coming up", chipCls: "preview",
+    title: `${r.name} headlines next week`, img: art(null, "na-preview", esc(r.type || ""), r.course),
+    lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
+  const gossipHead = (e) => { const A = name(e.at, e.a), B = name(e.bt, e.b);
+    return ({ LOVE_LETTER: `Love letter for ${B || "a mystery admirer"}`, MARRIAGE_PROPOSAL: `${A} pops the question`, DIVORCE_REQUEST: `${A} asks for a divorce`,
+      SECRET_BLACKMAIL: `Blackmail claims: ${A} and ${B}`, SECRET_EXPOSED: `Secret out for ${B || A}`, DRUNK_CALL: `Late-night call for ${B || A}`,
+      RUMOR: `Rumour mill: ${A}${B ? " and " + B : ""}`, HOSTILE_ACTION: `${A} and ${B} at odds`, ARGUMENT: B ? `${A} and ${B} clash` : `Trouble for ${A}` })[e.type] || "Overheard"; };
+  (d.gossip || []).slice(0, 2).forEach((e) => add(ev(e, { href: e.at === "person" ? `#/person/${e.a}` : `#/horse/${e.a}`, chip: "Gossip", chipCls: "gossip", title: gossipHead(e),
+    img: art(e.bt === "horse" ? e.b : e.at === "horse" ? e.a : null, "na-gossip", e.type === "LOVE_LETTER" || e.type === "MARRIAGE_PROPOSAL" ? "♥" : "“ ”", "Gossip") })));
+  (d.deals || []).slice(0, 1).forEach((e) => add(ev(e, { href: "#/stables", chip: "Business", chipCls: "sales", title: e.text || "Stable deal", img: art(null, "na-sales", "$", "Business") })));
+  R.slice(1).forEach((r) => { if (stories.length < 12) add(race(r)); });
+  const top = stories.slice(0, 12);
+  const chip = (st) => `<div class="nw-meta"><span class="nw-chip ${st.chipCls}">${esc(st.chip)}</span><span class="nw-date">${fDate(st.date)}</span></div>`;
+  const card = (st) => `<article class="nw-card">${st.img}<h3><a href="${st.href}">${esc(st.title)}</a></h3>${chip(st)}<p>${st.lede}</p></article>`;
+  let hero;
+  if (lead) {
+    hero = `<article class="nw-hero"><div class="nw-hero-text"><h2><a href="${lead.href}">${esc(lead.title)}</a></h2>${chip(lead)}<p>${lead.lede}</p></div>
+      <div class="nw-hero-img">${lead.img}</div></article>`;
+  } else {
+    hero = `<article class="nw-hero"><div class="nw-hero-text"><h2>A quiet ${d.span} on the turf</h2><p>No Group or Listed races were run in this edition. The stories below are what happened off the track.</p></div>
+      <div class="nw-hero-img">${art(null, "na-racing", "—", "")}</div></article>`;
+  }
+  return `<div class="nw">${hero}${top.length ? `<div class="nw-grid">${top.map(card).join("")}</div>` : ""}
+    <p class="nw-more"><a href="${listsHref}">Every result, sale, staff move and race coming up → Results &amp; lists</a></p></div>`;
+}
+
+// the second page: short lists of everything in the edition
+function newsLists(d, N, nm) {
+  const R = d.results || [];
   const date = (ts) => fDate(ts);
   const story = (e, cls = "") => `<li class="${cls}"><span class="np-k">${esc(NEWS_KICK[e.type] || "")}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
   const sec = (title, body, cls = "") => (body ? `<section class="np-sec ${cls}"><h2>${title}</h2>${body}</section>` : "");
   const ul = (items, fn = story) => (items && items.length ? `<ul class="np-list">${items.map((e) => fn(e)).join("")}</ul>` : "");
-  // the lead: the richest Group race of the edition
-  let leadHtml = "";
-  if (lead) {
-    const pic = horsePic(lead.horse_id);
-    leadHtml = `<article class="np-lead">
-      <div class="np-kick">${esc(lead.type === "listed" ? "Listed" : lead.type || "")} · ${esc(lead.course || "")}</div>
-      <h2 class="np-head">${nm("horse", lead.horse_id) || "A winner"} takes the ${L.race(lead.race_id, lead.name)}</h2>
-      ${pic ? `<img class="np-pic" src="${pic}" alt="">` : ""}
-      <p class="np-deck">${date(lead.date)} — ${nm("horse", lead.horse_id)} won the ${esc(lead.name || "")}${lead.distance ? ` over ${fNum(lead.distance)} m` : ""} at ${L.course(lead.course_id, lead.course)},
-        ${lead.jockey_id ? `ridden by ${nm("person", lead.jockey_id)}` : ""}${lead.trainer_id ? ` and trained by ${nm("person", lead.trainer_id)}` : ""}${lead.stable_id ? ` for ${nm("stable", lead.stable_id)}` : ""}.
-        ${lead.purse ? `The race was worth ${fMoney(lead.purse)} in prize money.` : ""}</p>
-    </article>`;
-  } else {
-    const top = (d.sales.top || [])[0];
-    leadHtml = `<article class="np-lead"><div class="np-kick">The week in racing</div>
-      <h2 class="np-head">${top ? `${newsText({ ...top, text: top.horse_name || "" }, N) || "A horse"} sells for ${fMoneyShort(top.price)}` : "A quiet week on the turf"}</h2>
-      <p class="np-deck">${top ? newsText(top, N) + "." : "No Group or Listed races were run in this edition."}</p></article>`;
-  }
   const n = d.numbers || {};
   const figs = [["Races run", fNum(n.races)], ["Prize money", fMoneyShort(n.prize)], ["Group & Listed winners", fNum(n.group_wins)], ["Horses sold", fNum(n.sales)],
     ["Spent on horses", fMoneyShort(n.sales_total)], ["Foals born", fNum(n.born)], ["Injuries & illnesses", fNum(n.injuries)], ["Deaths", fNum(n.deaths)],
     ["Staff hired", fNum(n.hired)], ["Staff let go", fNum(n.fired)]];
-  const numbers = `<aside class="np-box"><h2>By the numbers</h2><dl>${figs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></aside>`;
+  const numbers = `<section class="np-sec np-box"><h2>By the numbers</h2><dl>${figs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>`;
   const resultRow = (r) => `<li><span class="np-k">${esc(r.type === "listed" ? "LR" : r.type || "")}</span>${L.race(r.race_id, r.name)} <span class="muted">· ${esc(r.course || "")}</span> — ${nm("horse", r.horse_id) || "?"}
-    <span class="np-when">${r.jockey_id ? nm("person", r.jockey_id) + " · " : ""}${fMoneyShort(r.purse)}</span></li>`;
+    <span class="np-when">${date(r.date)}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${fMoneyShort(r.purse)}</span></li>`;
   const sale = (e) => `<li><span class="np-k">${fMoneyShort(e.price)}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
   const honour = (h) => `<li><span class="np-k">${esc(h.label)}</span>${nm(h.etype, h.eid) || "—"}</li>`;
   const up = (r) => `<li><span class="np-k">${esc(r.type)}</span>${L.race(r.id, r.name)} <span class="muted">· ${esc(r.course || "")}</span><span class="np-when">${date(r.date)} · ${fMoneyShort(r.purse)}</span></li>`;
   const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};
   const health = ul(H.deaths) + ul(H.disasters) + ul(H.serious) +
     `<p class="np-foot">${fNum(H.injuries)} injuries and ${fNum(H.illnesses)} illnesses reported${H.pregnancy_losses ? `, and ${fNum(H.pregnancy_losses)} mares lost a foal` : ""}.</p>`;
-  const yours = ul(Y.wins, resultRow) + ul(Y.stories);
-  const editionLabel = `${month ? "Month" : "Week"} ending ${fDate(d.to)}`;
-  return `<div class="np">
-    <div class="np-top"><span>Vol. ${new Date(d.to * 1000).getUTCFullYear()} · No. ${newsWeekNo(d.to)}</span><span>${editionLabel}</span><span>${month ? "Monthly" : "Weekly"} edition</span></div>
-    <h1 class="np-title">The Racing Gazette</h1>
-    <div class="np-nav"><a class="btn sm" href="${qs(prevQ)}">◀ ${month ? "Previous month" : "Previous week"}</a>
-      <span class="seg"><a class="${month ? "" : "on"}" href="${spanQ("week")}">Week</a><a class="${month ? "on" : ""}" href="${spanQ("month")}">Month</a></span>
-      ${d.latest ? '<span class="muted small">Latest edition</span>' : `<a class="btn sm" href="${qs(nextQ)}">${month ? "Next month" : "Next week"} ▶</a> <a class="btn sm" href="${qs(Object.fromEntries(Object.entries(q).filter(([k]) => k !== "to")))}">Latest</a>`}</div>
-    <div class="np-front">${leadHtml}${numbers}</div>
-    <div class="np-cols">
-      ${sec("Results", ul(R.slice(lead ? 1 : 0, 16), resultRow) + (R.length > 16 ? `<p class="np-foot"><a href="#/races?type=G1">Every Group result</a></p>` : ""))}
-      ${sec("Your corner", yours, "np-you")}
+  return `<div class="np np-lists"><div class="np-cols">
+      ${sec("Results", ul(R, resultRow) || '<p class="np-foot">No Group or Listed races in this edition.</p>')}
+      ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
+      ${sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you")}
+      ${numbers}
       ${sec("Honours", ul(d.honours, honour))}
       ${sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : ""))}
       ${sec("Business", ul(d.deals))}
@@ -5758,7 +5824,6 @@ async function newsPage(route) {
       ${sec("Vets' report", health)}
       ${(d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : ""}
       ${sec("Gossip", ul(d.gossip), "np-gossip")}
-      ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
     </div></div>`;
 }
 

@@ -1891,7 +1891,7 @@ def api_news(con, q):
                 left join race_days d on d.raceday_race_day_id=x.races_race_day_id
                 left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
                 where a.award_category in ('g1_race','g2_race','g3_race','listed_race') and a.award_date>? and a.award_date<=?
-                order by x.races_prize_money_total desc, a.award_date desc limit 60""", (frm, to)):
+                order by x.races_prize_money_total desc, a.award_date desc limit 200""", (frm, to)):
             results.append(r)
             want("horse", r["horse_id"]); want("person", r["jockey_id"]); want("person", r["trainer_id"]); want("stable", r["stable_id"])
     order = {"G1": 0, "G2": 1, "G3": 2, "listed": 3}
@@ -9381,7 +9381,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.10.0"
+VERSION = "16.10.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

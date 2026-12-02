@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.10.1",
+    "date": "2026-12-02",
+    "title": "News: a headlines front page",
+    "changes": [
+      "News now opens on Headlines: the lead story across the top (headline, section and date, the story, and the horse's photo when it has one), then a grid of stories, four across: your stable's big wins, the other Group 1s, the dearest sales, season honours, new managers and head trainers, deaths and serious injuries, the big race coming up and some gossip. Each has a picture (the horse's profile photo, or a panel in the section's colour), a headline that links to the race, horse or person, and a short story.",
+      "Results & lists, the second tab, has short lists of everything in the edition: Group and Listed results (all of them now), races coming up, your corner, the figures, honours, the sales ring, stable deals, staff comings and goings, the vets' report, births and gossip."
+    ]
+  },
+  {
     "version": "16.10.0",
     "date": "2026-11-30",
     "title": "News: The Racing Gazette",
