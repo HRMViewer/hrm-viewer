@@ -2,8 +2,9 @@
 # builds HRM Viewer.exe and the Windows zips, the Mac app and the Linux download (each tried on a real machine
 # first, see desktop-builds.yml), and attaches them all with the changelog as notes.
 # The viewers out there see it within a few hours and offer to install it.
-# If GitHub can't supply a Mac machine, the mac-linux job ends "abandoned" and nothing is published: re-run the
-# failed jobs, or push again; the version is still unreleased, so the next run builds and publishes it.
+# If GitHub can't supply a Mac machine, the release still goes out with the Windows and Linux downloads (and the
+# update zip, which is what every installed viewer, Mac ones included, updates from); the Mac download is added
+# later by the next run that gets a Mac: a push, a manual run, or the check every few hours below.
 name: Release
 
 on:
@@ -11,6 +12,8 @@ on:
     branches: [main]
     paths: ["app.py", "static/**", "desktop/**", "tools/**", ".github/workflows/*.yml"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 */4 * * *"   # adds a download a release went out without (does nothing when all are there)
 
 permissions:
   contents: write
@@ -54,7 +57,8 @@ jobs:
 
   release:
     needs: [check, mac-linux]
-    if: needs.check.outputs.new != 'no'
+    # goes ahead even when the Mac (or Linux) build didn't happen: those downloads are added by a later run
+    if: always() && needs.check.result == 'success' && needs.check.outputs.new != 'no'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -75,6 +79,7 @@ jobs:
           ls "$RUNNER_TEMP/python"
 
       - name: Get the Mac and Linux downloads
+        continue-on-error: true   # (none, when neither was built)
         uses: actions/download-artifact@v7
         with:
           pattern: "*-package"
@@ -82,7 +87,7 @@ jobs:
           merge-multiple: true
 
       - name: Build the Windows zips and the notes
-        run: python3 tools/ci_build.py "$RUNNER_TEMP/HRM Viewer.exe" dist "$RUNNER_TEMP/python"
+        run: mkdir -p dist && python3 tools/ci_build.py "$RUNNER_TEMP/HRM Viewer.exe" dist "$RUNNER_TEMP/python"
 
       - name: Publish the release
         env:
@@ -91,16 +96,21 @@ jobs:
         run: |
           ls -la dist
           TITLE="HRM Viewer $V — $(python3 -c "import json,os;v=os.environ['V'];print(next(e['title'] for e in json.load(open('static/changelog.json')) if e['version']==v))")"
-          # every download must be there: Windows (update + full), Mac and Linux
-          for f in "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip" "dist/HRM-Viewer-$V-mac.zip" "dist/HRM-Viewer-$V-linux.tar.gz"; do
+          # Windows (update + full) must be there; Mac and Linux go up when they were built (a later run adds any missing)
+          for f in "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip"; do
             [ -f "$f" ] || { echo "missing $f: not publishing"; exit 1; }
           done
+          extra=()
+          for f in "dist/HRM-Viewer-$V-mac.zip" "dist/HRM-Viewer-$V-linux.tar.gz"; do
+            if [ -f "$f" ]; then extra+=("$f"); else echo "::warning::$f wasn't built: it will be added by a later run"; fi
+          done
           if [ "${{ needs.check.outputs.new }}" = "add" ]; then
-            # already out without some downloads: add them (and the notes that list them)
-            gh release upload "v$V" "dist/HRM-Viewer-$V-mac.zip" "dist/HRM-Viewer-$V-linux.tar.gz" --clobber
+            # already out without some downloads: add the ones built this time (and the notes that list them)
+            [ ${#extra[@]} -gt 0 ] || { echo "nothing new to add"; exit 0; }
+            gh release upload "v$V" "${extra[@]}" --clobber
             gh release edit "v$V" --notes-file dist/notes.md
           else
-            gh release create "v$V" "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip" "dist/HRM-Viewer-$V-mac.zip" "dist/HRM-Viewer-$V-linux.tar.gz" \
+            gh release create "v$V" "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip" "${extra[@]}" \
               --target "$GITHUB_SHA" --title "$TITLE" --notes-file dist/notes.md --latest
           fi
 
@@ -115,7 +125,7 @@ jobs:
   # always: how each part went (Mac and Linux builds, publishing), so a failed or partial release can be looked into
   report:
     needs: [check, mac-linux, release]
-    if: always()
+    if: always() && needs.check.outputs.new != 'no'   # (not the checks every few hours that find nothing to do)
     runs-on: ubuntu-latest
     steps:
       - name: Keep a summary of this release run
