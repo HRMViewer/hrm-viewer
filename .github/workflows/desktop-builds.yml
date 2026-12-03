@@ -7,7 +7,11 @@ on:
   workflow_call:
     inputs:
       mac:
-        description: "Build the Mac app too"
+        description: "Build the Mac app"
+        type: boolean
+        default: true
+      linux:
+        description: "Build the Linux download"
         type: boolean
         default: true
   workflow_dispatch:
@@ -17,9 +21,10 @@ on:
 permissions:
   contents: write
 
-# a newer test push replaces a test build still running (release builds are never cancelled)
+# a newer test push replaces a test build still running (release builds are never cancelled; a release runs its
+# Linux and Mac builds side by side, hence the inputs in the name)
 concurrency:
-  group: desktop-builds-${{ github.ref }}
+  group: desktop-builds-${{ github.ref }}-${{ inputs.mac }}-${{ inputs.linux }}
   cancel-in-progress: ${{ github.ref == 'refs/heads/desktop-test' }}
 
 env:
@@ -29,6 +34,8 @@ env:
 
 jobs:
   linux:
+    # left out with linux: false (a release builds Mac and Linux separately, so the Linux one isn't held up by a Mac)
+    if: ${{ format('{0}', inputs.linux) != 'false' }}
     timeout-minutes: 30
     # built on the oldest supported Ubuntu so it runs on as many Linux versions as possible
     runs-on: ubuntu-22.04
@@ -97,7 +104,7 @@ jobs:
           if-no-files-found: error
 
   mac:
-    # left out of a release with mac: false (test pushes and manual runs always build it)
+    # left out with mac: false (test pushes and manual runs always build it)
     # (written this way because GitHub treats an empty input as equal to false: test pushes have no inputs)
     if: ${{ format('{0}', inputs.mac) != 'false' }}
     timeout-minutes: 40

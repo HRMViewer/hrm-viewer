@@ -1,10 +1,11 @@
-# Publishes a release whenever a new version reaches main: when VERSION in app.py has no release yet,
-# builds HRM Viewer.exe and the Windows zips, the Mac app and the Linux download (each tried on a real machine
-# first, see desktop-builds.yml), and attaches them all with the changelog as notes.
-# The viewers out there see it within a few hours and offer to install it.
-# If GitHub can't supply a Mac machine, the release still goes out with the Windows and Linux downloads (and the
-# update zip, which is what every installed viewer, Mac ones included, updates from); the Mac download is added
-# later by the next run that gets a Mac: a push, a manual run, or the check every few hours below.
+# Publishes a release whenever a new version reaches main: when VERSION in app.py has no release yet, it builds
+# HRM Viewer.exe and the Windows zips and the Linux download (tried on a real machine first, see desktop-builds.yml)
+# and publishes those straight away, with the changelog as notes. The Mac app is built at the same time on its own;
+# when it's ready (and has opened on a real Mac) it's added to the release, and the notes updated to list it.
+# So a release never waits for a Mac machine: installed viewers (Mac ones included) update from the update zip,
+# and the Mac download is only for new Mac installs. If GitHub can't supply a Mac at all, a later run adds it:
+# a push, a manual run, or the check every few hours below.
+# The viewers out there see a new release within a few hours and offer to install it.
 name: Release
 
 on:
@@ -31,6 +32,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       new: ${{ steps.v.outputs.new }}
+      mac: ${{ steps.v.outputs.mac }}
+      linux: ${{ steps.v.outputs.linux }}
     steps:
       - uses: actions/checkout@v5
       - name: Is this version already released?
@@ -40,24 +43,40 @@ jobs:
         run: |
           V=$(python3 -c "import re;print(re.search(r'^VERSION = \"([^\"]+)\"', open('app.py').read(), re.M).group(1))")
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          # yes: a new release · add: it's out but a download is missing (it gets built and added) · no: nothing to do
-          if ! gh release view "v$V" >/dev/null 2>&1; then echo "new=yes" >> "$GITHUB_OUTPUT"
+          # new: yes (a new release) · add (it's out but a download is missing: it gets built and added) · no (nothing to do)
+          # mac / linux: whether that download needs building
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            echo "new=yes" >> "$GITHUB_OUTPUT"; echo "mac=true" >> "$GITHUB_OUTPUT"; echo "linux=true" >> "$GITHUB_OUTPUT"
           else
             have=$(gh release view "v$V" --json assets --jq '.assets[].name')
             echo "v$V is out with: $have"
-            if echo "$have" | grep -q -- "-mac.zip$" && echo "$have" | grep -q -- "-linux.tar.gz$"; then echo "new=no" >> "$GITHUB_OUTPUT"; else echo "new=add" >> "$GITHUB_OUTPUT"; fi
+            mac=true; linux=true
+            echo "$have" | grep -q -- "-mac.zip$" && mac=false
+            echo "$have" | grep -q -- "-linux.tar.gz$" && linux=false
+            echo "mac=$mac" >> "$GITHUB_OUTPUT"; echo "linux=$linux" >> "$GITHUB_OUTPUT"
+            if [ $mac = false ] && [ $linux = false ]; then echo "new=no" >> "$GITHUB_OUTPUT"; else echo "new=add" >> "$GITHUB_OUTPUT"; fi
           fi
 
-  mac-linux:
+  # the two builds run side by side, so the Linux one (and the release) never waits for a Mac machine
+  linux:
     needs: check
-    if: needs.check.outputs.new != 'no'
+    if: needs.check.outputs.linux == 'true'
+    uses: ./.github/workflows/desktop-builds.yml
+    with:
+      mac: false
+      linux: true
+
+  mac:
+    needs: check
+    if: needs.check.outputs.mac == 'true'
     uses: ./.github/workflows/desktop-builds.yml
     with:
       mac: true
+      linux: false
 
+  # Windows and Linux: published as soon as they're ready (without the Linux download if that build failed)
   release:
-    needs: [check, mac-linux]
-    # goes ahead even when the Mac (or Linux) build didn't happen: those downloads are added by a later run
+    needs: [check, linux]
     if: always() && needs.check.result == 'success' && needs.check.outputs.new != 'no'
     runs-on: ubuntu-latest
     steps:
@@ -78,41 +97,43 @@ jobs:
           mkdir -p "$RUNNER_TEMP/python" && unzip -q "$RUNNER_TEMP/py.zip" -d "$RUNNER_TEMP/python"
           ls "$RUNNER_TEMP/python"
 
-      - name: Get the Mac and Linux downloads
-        continue-on-error: true   # (none, when neither was built)
+      - name: Get the Linux download
+        if: needs.linux.result == 'success'
         uses: actions/download-artifact@v7
         with:
-          pattern: "*-package"
+          name: linux-package
           path: dist
-          merge-multiple: true
 
       - name: Build the Windows zips and the notes
         run: mkdir -p dist && python3 tools/ci_build.py "$RUNNER_TEMP/HRM Viewer.exe" dist "$RUNNER_TEMP/python"
 
-      - name: Publish the release
+      - name: Publish the release (Windows and Linux)
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ needs.check.outputs.version }}
         run: |
           ls -la dist
+          LX="dist/HRM-Viewer-$V-linux.tar.gz"
+          if [ "${{ needs.check.outputs.new }}" = "add" ]; then
+            # already out: add the Linux download if it was missing and got built this time (the Mac one is added below)
+            if [ "${{ needs.check.outputs.linux }}" = "true" ] && [ -f "$LX" ]; then
+              gh release upload "v$V" "$LX" --clobber
+              have=$(gh release view "v$V" --json assets --jq '.assets[].name')
+              echo "$have" | grep -q -- "-mac.zip$" && touch "dist/HRM-Viewer-$V-mac.zip"   # (so the notes list it)
+              python3 tools/ci_build.py --notes dist && gh release edit "v$V" --notes-file dist/notes.md
+            else
+              echo "nothing to add here"
+            fi
+            exit 0
+          fi
           TITLE="HRM Viewer $V — $(python3 -c "import json,os;v=os.environ['V'];print(next(e['title'] for e in json.load(open('static/changelog.json')) if e['version']==v))")"
-          # Windows (update + full) must be there; Mac and Linux go up when they were built (a later run adds any missing)
           for f in "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip"; do
             [ -f "$f" ] || { echo "missing $f: not publishing"; exit 1; }
           done
           extra=()
-          for f in "dist/HRM-Viewer-$V-mac.zip" "dist/HRM-Viewer-$V-linux.tar.gz"; do
-            if [ -f "$f" ]; then extra+=("$f"); else echo "::warning::$f wasn't built: it will be added by a later run"; fi
-          done
-          if [ "${{ needs.check.outputs.new }}" = "add" ]; then
-            # already out without some downloads: add the ones built this time (and the notes that list them)
-            [ ${#extra[@]} -gt 0 ] || { echo "nothing new to add"; exit 0; }
-            gh release upload "v$V" "${extra[@]}" --clobber
-            gh release edit "v$V" --notes-file dist/notes.md
-          else
-            gh release create "v$V" "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip" "${extra[@]}" \
-              --target "$GITHUB_SHA" --title "$TITLE" --notes-file dist/notes.md --latest
-          fi
+          if [ -f "$LX" ]; then extra+=("$LX"); else echo "::warning::$LX wasn't built: it will be added by a later run"; fi
+          gh release create "v$V" "dist/HRM-Viewer-update-$V.zip" "dist/HRM-Viewer-$V-full.zip" "${extra[@]}" \
+            --target "$GITHUB_SHA" --title "$TITLE" --notes-file dist/notes.md --latest
 
       - name: Keep a log of this release run
         if: always()
@@ -122,9 +143,35 @@ jobs:
           git init -q && git checkout -q -b ci-release-log && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "release log"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-release-log
 
-  # always: how each part went (Mac and Linux builds, publishing), so a failed or partial release can be looked into
+  # the Mac download, added to the release once it has been built and opened on a real Mac
+  add-mac:
+    needs: [check, mac, release]
+    if: always() && needs.mac.result == 'success' && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-package
+          path: dist
+
+      - name: Add the Mac download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          ls -la dist
+          [ -f "dist/HRM-Viewer-$V-mac.zip" ] || { echo "no Mac download built"; exit 1; }
+          gh release upload "v$V" "dist/HRM-Viewer-$V-mac.zip" --clobber
+          # the notes list every download the release has now
+          have=$(gh release view "v$V" --json assets --jq '.assets[].name')
+          echo "$have" | grep -q -- "-linux.tar.gz$" && touch "dist/HRM-Viewer-$V-linux.tar.gz"
+          python3 tools/ci_build.py --notes dist && gh release edit "v$V" --notes-file dist/notes.md
+
+  # always: how each part went (builds, publishing, the Mac download), so a failed or partial release can be looked into
   report:
-    needs: [check, mac-linux, release]
+    needs: [check, linux, mac, release, add-mac]
     if: always() && needs.check.outputs.new != 'no'   # (not the checks every few hours that find nothing to do)
     runs-on: ubuntu-latest
     steps:
