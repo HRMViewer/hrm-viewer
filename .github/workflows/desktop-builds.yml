@@ -214,8 +214,11 @@ jobs:
           if-no-files-found: error
 
   # the same app tried on an Intel Mac (the app holds both; this runs its Intel half and the Intel Python)
+  # GitHub often can't supply an Intel Mac any more: when it can't (or this check fails), the release still goes out,
+  # since the Apple Silicon test above has already opened the same app
   mac-intel:
     needs: mac
+    continue-on-error: true
     timeout-minutes: 25
     runs-on: macos-15-intel
     steps:
