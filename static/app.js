@@ -5835,7 +5835,8 @@ function newsFollow(d, N, nm, F) {
       sub = parts.join("<br>");
       runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || newsNoName(x.horse_id)} ·`));
     } else {
-      sub = sumLine(it.sum, "runners");
+      sub = sumLine(it.sum, "runners") + (it.share ? `<br>Shares: ${fMoney(it.share.before)} → ${fMoney(it.share.after)}
+        <b class="${it.share.change >= 0 ? "np-up" : "np-down"}">${it.share.change > 0 ? "+" : ""}${fNum(it.share.change * 100, 1)}%</b>${d.share_dates && d.share_dates[0] ? ` <span class="muted">(${fDate(d.share_dates[0])} → ${fDate(d.share_dates[1])})</span>` : ""}` : "");
       runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || newsNoName(x.horse_id)}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
     }
     // (a race-win award story only repeats the win listed above)
@@ -5927,6 +5928,22 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     add(ev(e, { href: horseId(e) ? `#/horse/${horseId(e)}` : "#/auctions", title: i ? `${h} changes hands for ${fMoneyShort(e.price)}` : `${h} sells for ${fMoneyShort(e.price)}`,
       chip: "Sales ring", chipCls: "sales", img: art(horseId(e), "na-sales", fMoneyShort(e.price), "Sale"),
       lede: newsText(e, N) + (i ? "." : `, the dearest sale of the ${d.word}. ${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.`) })); });
+  // the share market (16.12): the biggest riser and faller, and the biggest share deal
+  const SH = d.shares || {};
+  const pct = (x) => `${x > 0 ? "+" : ""}${fNum(x * 100, 1)}%`;
+  const shWhen = SH.from_date ? `between ${fDate(SH.from_date)} and ${fDate(SH.to_date)}` : "";
+  (SH.risers || []).slice(0, 1).forEach((m) => add({ key: "shr" + m.stable_id, href: `#/stable/${m.stable_id}/shares`, date: SH.to_date, chip: "Markets", chipCls: "sales",
+    title: `${name("stable", m.stable_id) || "A stable"} shares jump ${fNum(m.change * 100, 0)}%`, img: art(null, "na-sales", pct(m.change), "Shares up"),
+    lede: `${nm("stable", m.stable_id)} shares rose from ${fMoney(m.before)} to ${fMoney(m.after)} ${shWhen}, the best of any big stable, valuing it at ${fMoneyShort(m.cap)}.` +
+      ((SH.risers || [])[1] ? ` ${nm("stable", SH.risers[1].stable_id)} was next, up ${fNum(SH.risers[1].change * 100, 0)}%.` : "") }));
+  (SH.fallers || []).slice(0, 1).forEach((m) => add({ key: "shf" + m.stable_id, href: `#/stable/${m.stable_id}/shares`, date: SH.to_date, chip: "Markets", chipCls: "vets",
+    title: `${name("stable", m.stable_id) || "A stable"} shares slide ${fNum(-m.change * 100, 0)}%`, img: art(null, "na-vets", pct(m.change), "Shares down"),
+    lede: `${nm("stable", m.stable_id)} shares fell from ${fMoney(m.before)} to ${fMoney(m.after)} ${shWhen}, the steepest drop of any big stable. The company is now worth ${fMoneyShort(m.cap)}.` }));
+  (SH.trades || []).filter((t) => t.total > 0).slice(0, 1).forEach((t) => add({ key: "sht" + t.stable_id + t.date + t.total, href: `#/stable/${t.stable_id}/shares`, date: t.date,
+    chip: "Markets", chipCls: "sales", title: `${name("person", t.buyer_id) || "An investor"} buys ${fNum(t.shares)} ${name("stable", t.stable_id) || ""} shares for ${fMoneyShort(t.total)}`,
+    img: art(null, "na-sales", fMoneyShort(t.total), "Shares"),
+    lede: `${nm("person", t.buyer_id) || "An investor"} bought ${fNum(t.shares)} shares in ${nm("stable", t.stable_id)} from ${nm("person", t.seller_id) || "another shareholder"} at ${fMoney(t.price)} each` +
+      `${t.type === "forced_sale" ? ", a forced sale" : ""}, the biggest share deal of the ${d.word}. ${fNum(SH.traded)} deals changed hands for ${fMoneyShort(SH.traded_value)}.` }));
   (d.honours || []).slice(0, 2).forEach((h) => add({ key: "h" + h.cat + h.eid, href: `#/${h.etype}/${h.eid}`, date: h.date, chip: "Honours", chipCls: "honours",
     title: `${name(h.etype, h.eid) || "A winner"} named ${h.label}`, img: art(h.etype === "horse" ? h.eid : null, "na-honours", "★", h.label),
     lede: `${nm(h.etype, h.eid)} is the ${esc(h.label)}.` }));
@@ -6045,7 +6062,7 @@ function newsLists(d, N, nm) {
   const n = d.numbers || {};
   const figs = [["Races run", fNum(n.races)], ["Prize money", fMoneyShort(n.prize)], ["Group & Listed winners", fNum(n.group_wins)], ["Horses sold", fNum(n.sales)],
     ["Spent on horses", fMoneyShort(n.sales_total)], ["Foals born", fNum(n.born)], ["Injuries & illnesses", fNum(n.injuries)], ["Deaths", fNum(n.deaths)],
-    ["Staff hired", fNum(n.hired)], ["Staff let go", fNum(n.fired)]];
+    ["Staff hired", fNum(n.hired)], ["Staff let go", fNum(n.fired)], ["Shares traded", fMoneyShort(n.shares_traded)], ["Raised by stables", fMoneyShort(n.shares_raised)]];
   const numbers = `<section class="np-sec np-box"><h2>By the numbers</h2><dl>${figs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>`;
   const resultRow = (r) => `<li><span class="np-k">${esc(r.type === "listed" ? "LR" : r.type || "")}</span>${L.race(r.race_id, r.name)} <span class="muted">· ${esc(r.course || "")}</span> — ${nm("horse", r.horse_id) || newsNoName(r.horse_id)}
     <span class="np-when">${date(r.date)}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${fMoneyShort(r.purse)}</span></li>`;
@@ -6070,18 +6087,39 @@ function newsLists(d, N, nm) {
     sec("Top rated runs", ul(d.top_runs, topRun) + (d.top_runs && d.top_runs.length ? '<p class="np-foot">The game\'s race rating for each run.</p>' : "")) +
     sec("Records broken", ul(d.records, record) + (d.records_count > (d.records || []).length ? `<p class="np-foot">The ${d.records.length} biggest of ${fNum(d.records_count)} track records broken.</p>` : "")) +
     sec("Honours", ul(d.honours, honour));
-  const yards = sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you") +
+  // the share market (16.12)
+  const SH = d.shares || {};
+  const pct = (x) => `${x > 0 ? "+" : ""}${fNum(x * 100, 1)}%`;
+  const mover = (m) => `<li><span class="np-k ${m.change > 0 ? "np-up" : "np-down"}">${pct(m.change)}</span>${nm("stable", m.stable_id) || "A stable"}
+    <span class="np-when">${fMoney(m.before)} → ${fMoney(m.after)} · worth ${fMoneyShort(m.cap)}</span></li>`;
+  const trade = (t) => `<li><span class="np-k">${fMoneyShort(t.total)}</span>${nm("person", t.buyer_id) || "An investor"} bought ${fNum(t.shares)} ${nm("stable", t.stable_id) || ""} shares
+    from ${nm("person", t.seller_id) || "a shareholder"} <span class="np-when">${fDate(t.date)} · ${fMoney(t.price)} each${t.type !== "purchase" ? " · " + esc(t.kind) : ""}</span></li>`;
+  const raise = (r) => `<li><span class="np-k">${fMoneyShort(r.total)}</span>${nm("stable", r.stable_id) || "A stable"} · ${esc(r.kind)}
+    <span class="np-when">${fNum(r.shares)} new shares to ${fNum(r.buyers)} investor${r.buyers === 1 ? "" : "s"} · ${fDate(r.date)}</span></li>`;
+  const float = (f) => `<li><span class="np-k">Float</span>${nm("stable", f.stable_id) || "A stable"} offers ${fNum(f.shares)} shares at ${fMoney(f.price)}
+    <span class="np-when">${fDate(f.date)} · closes ${fDate(f.deadline)}</span></li>`;
+  const shWhen = SH.from_date ? `Share prices ${fDate(SH.from_date)} → ${fDate(SH.to_date)} (the game values stables on the 1st of each month); the smallest quarter of companies left out.` : "";
+  const market = (SH.risers || []).length || (SH.fallers || []).length || (SH.trades || []).length || (SH.raises || []).length || (SH.floats || []).length
+    ? sec("Share market", (SH.risers && SH.risers.length ? `<h4 class="np-sub">Risers</h4>${ul(SH.risers, mover)}` : "") +
+        (SH.fallers && SH.fallers.length ? `<h4 class="np-sub">Fallers</h4>${ul(SH.fallers, mover)}` : "") + (shWhen ? `<p class="np-foot">${shWhen}</p>` : "") +
+        (SH.trades && SH.trades.length ? `<h4 class="np-sub">Share deals</h4>${ul(SH.trades, trade)}<p class="np-foot">${fNum(SH.traded)} deals worth ${fMoneyShort(SH.traded_value)}.</p>` : "") +
+        (SH.raises && SH.raises.length ? `<h4 class="np-sub">Money raised</h4>${ul(SH.raises, raise)}` : "") +
+        (SH.floats && SH.floats.length ? `<h4 class="np-sub">New floats</h4>${ul(SH.floats, float)}` : ""))
+    : "";
+  const yourShares = (SH.yours || []).length ? `<h4 class="np-sub">Your share price${SH.yours.length > 1 ? "s" : ""}</h4>${ul(SH.yours, mover)}` : "";
+  const yards = sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories) + yourShares, "np-you") +
     sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`) +
     sec("Vets' report", health);
   const money = numbers +
     sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : "")) +
+    market +
     sec("Leading sires", ul(d.sires, sireRow) + (d.sires && d.sires.length ? '<p class="np-foot">By their foals\' prize money in this edition.</p>' : "")) +
     ((d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : "") +
     sec("Business", ul(d.deals));
   return `<div class="gz-lists gz-3col">
       ${col("gz-col-track", "On the track", "Results, races coming up, ratings, records and honours", track)}
       ${col("gz-col-yard", "Stables &amp; people", "Your corner, staff moves and the vets", yards)}
-      ${col("gz-col-money", "Bloodstock &amp; business", "The numbers, sales, sires, foals and deals", money)}
+      ${col("gz-col-money", "Bloodstock &amp; business", "The numbers, sales, the share market, sires, foals and deals", money)}
     </div>`;
 }
 

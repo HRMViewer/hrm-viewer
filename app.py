@@ -94,6 +94,8 @@ INDEXES = [
     ("illness_injury_history", "illness_injury_entity_id"),
     ("entity_traits", "entity_id"),
     ("stable_financial_snapshots", "snapshot_stable_id"),
+    ("stable_financial_snapshots", "snapshot_date"),  # News (16.12): share prices at a date
+    ("share_transactions", "transaction_date"),       # News (16.12): the period's share dealings
     ("stable_investors", "investor_stable_id"),
     ("story_events", "event_primary_actor_id"),
     ("story_events", "event_timestamp"),          # News (16.10): a week's stories
@@ -1955,6 +1957,90 @@ def news_notability(c):
     return (1 if c["own"] else 0, c["g1"] * 100 + c["g2"] * 10 + c["g3"], c["peak"] or 0, c["earnings"] or 0)
 
 
+# --------------------------------------------------------------------------- News → the share market (16.12)
+# Share prices come from the stables' monthly financial snapshots (the game takes one on the 1st of each month), so a
+# price move is measured between two of those: the last one by the end of the edition and the last one by its start (or
+# the one before, when they're the same, as in a daily or weekly paper). Dealings come from the share transactions.
+NEWS_TRADES = ("purchase", "market_purchase", "forced_sale")            # shares changing hands between people
+NEWS_RAISES = ("ipo", "rights_issue", "secondary_offering")             # a stable selling new shares
+NEWS_SHARE_KIND = {"purchase": "Purchase", "market_purchase": "Market purchase", "forced_sale": "Forced sale",
+                   "ipo": "Float", "rights_issue": "Rights issue", "secondary_offering": "New shares"}
+
+
+def news_share_prices(con, frm, to, stable_ids=None):
+    """{stable_id: (price before, price after, market cap after)} between the two snapshots, and their dates."""
+    if not has_table(con, "stable_financial_snapshots") or "snapshot_share_price" not in columns(con, "stable_financial_snapshots"):
+        return {}, None, None
+    # (a snapshot on the 1st is the books as the month before closed: one taken the day after the edition still counts)
+    d1 = con.execute("select max(snapshot_date) from stable_financial_snapshots where snapshot_date<=?", (to + 86400,)).fetchone()[0]
+    if not d1:
+        return {}, None, None
+    d0 = con.execute("select max(snapshot_date) from stable_financial_snapshots where snapshot_date<=? and snapshot_date<?", (frm + 86400, d1)).fetchone()[0]
+    if not d0:
+        d0 = con.execute("select max(snapshot_date) from stable_financial_snapshots where snapshot_date<?", (d1,)).fetchone()[0]
+    if not d0:
+        return {}, None, d1
+    only = ""
+    params = [d0, d1]
+    if stable_ids is not None:
+        if not stable_ids:
+            return {}, d0, d1
+        only = " and a.snapshot_stable_id in (%s)" % ",".join(str(int(i)) for i in stable_ids)
+    got = {}
+    for sid, p0, p1, cap in con.execute("""select a.snapshot_stable_id, b.snapshot_share_price, a.snapshot_share_price, a.snapshot_market_cap
+            from stable_financial_snapshots a join stable_financial_snapshots b on b.snapshot_stable_id=a.snapshot_stable_id and b.snapshot_date=?
+            where a.snapshot_date=? and a.snapshot_share_price>0 and b.snapshot_share_price>0""" + only, params):
+        got[sid] = (p0, p1, cap or 0)
+    return got, d0, d1
+
+
+def news_shares(con, frm, to, own, want):
+    out = {"risers": [], "fallers": [], "yours": [], "trades": [], "raises": [], "floats": [], "from_date": None, "to_date": None,
+           "traded": 0, "traded_value": 0, "raised": 0, "listed": 0}
+    prices, d0, d1 = news_share_prices(con, frm, to)
+    out["from_date"], out["to_date"] = d0, d1
+    if prices:
+        caps = sorted(c for _, _, c in prices.values())
+        floor = caps[len(caps) // 4]          # the smallest quarter of companies move wildly on little: left out of the tables
+        moves = [{"stable_id": sid, "before": p0, "after": p1, "change": p1 / p0 - 1, "cap": cap} for sid, (p0, p1, cap) in prices.items()]
+        big = [m for m in moves if m["cap"] >= floor]
+        out["risers"] = [m for m in sorted(big, key=lambda m: -m["change"]) if m["change"] > 0][:8]
+        out["fallers"] = [m for m in sorted(big, key=lambda m: m["change"]) if m["change"] < 0][:8]
+        out["yours"] = sorted([m for m in moves if m["stable_id"] in own], key=lambda m: -m["cap"])
+        out["listed"] = len(prices)
+        for m in out["risers"] + out["fallers"] + out["yours"]:
+            want("stable", m["stable_id"])
+    if has_table(con, "share_transactions"):
+        marks = lambda xs: ",".join("'%s'" % x for x in xs)
+        n, v = con.execute("select count(*), coalesce(sum(transaction_total_price), 0) from share_transactions where transaction_date>? and transaction_date<=? "
+                           "and transaction_type in (%s)" % marks(NEWS_TRADES), (frm, to)).fetchone()
+        out["traded"], out["traded_value"] = n, v
+        out["trades"] = rows(con, """select transaction_stable_id as stable_id, transaction_seller_person_id as seller_id, transaction_buyer_person_id as buyer_id,
+                transaction_shares as shares, transaction_price_per_share as price, transaction_total_price as total, transaction_date as date, transaction_type as type
+                from share_transactions where transaction_date>? and transaction_date<=? and transaction_type in (%s)
+                order by transaction_total_price desc limit 10""" % marks(NEWS_TRADES), (frm, to))
+        out["raises"] = rows(con, """select transaction_stable_id as stable_id, transaction_type as type, count(distinct transaction_buyer_person_id) as buyers,
+                sum(transaction_shares) as shares, sum(transaction_total_price) as total, max(transaction_date) as date
+                from share_transactions where transaction_date>? and transaction_date<=? and transaction_type in (%s)
+                group by 1, 2 having sum(transaction_total_price) > 0 order by total desc""" % marks(NEWS_RAISES), (frm, to))
+        out["raised"] = sum(r["total"] or 0 for r in out["raises"])
+        out["raises"] = out["raises"][:8]
+        for r in out["trades"]:
+            want("stable", r["stable_id"]); want("person", r["seller_id"]); want("person", r["buyer_id"])
+            r["kind"] = NEWS_SHARE_KIND.get(r["type"], r["type"])
+        for r in out["raises"]:
+            want("stable", r["stable_id"])
+            r["kind"] = NEWS_SHARE_KIND.get(r["type"], r["type"])
+    if has_table(con, "share_offerings"):
+        # floats opened in the edition: a stable offering its shares to the public for the first time
+        out["floats"] = rows(con, """select so_stable_id as stable_id, so_shares_offered as shares, so_price_per_share as price, so_created_date as date,
+                so_deadline_date as deadline, so_status as status from share_offerings where so_type='ipo' and so_created_date>? and so_created_date<=?
+                order by so_shares_offered * so_price_per_share desc limit 8""", (frm, to))
+        for r in out["floats"]:
+            want("stable", r["stable_id"])
+    return out
+
+
 def api_news(con, q):
     out = news_range(con, q)
     frm, to, gd = out["from"], out["to"], out["game_date"]
@@ -2112,12 +2198,15 @@ def api_news(con, q):
     mine.sort(key=lambda e: -e["date"])
     out["yours"] = {"stories": mine[:12], "wins": [r for r in results if r["stable_id"] in own][:10]}
 
+    out["shares"] = news_shares(con, frm, to, own, want)
+
     # the numbers
     races = con.execute("""select count(*), coalesce(sum(races_prize_money_total), 0) from races where races_race_date_time>? and races_race_date_time<=?""",
                         (frm, to)).fetchone() if has_table(con, "races") else (0, 0)
     out["numbers"] = {"races": races[0], "prize": races[1], "group_wins": len(results), "sales": len(sales),
                       "sales_total": out["sales"]["total"], "born": born, "deaths": len(by.get("HORSE_DEATH", [])),
-                      "injuries": len(inj), "hired": out["staff"]["hired"], "fired": out["staff"]["fired"]}
+                      "injuries": len(inj), "hired": out["staff"]["hired"], "fired": out["staff"]["fired"],
+                      "shares_traded": out["shares"]["traded_value"], "shares_raised": out["shares"]["raised"]}
 
     # the names of everyone in the stories shown, plus the horses a sale names only in its words
     shown = (out["sales"]["top"] + out["deals"] + out["staff"]["moves"] + out["health"]["deaths"] + out["health"]["disasters"] +
@@ -2236,12 +2325,17 @@ def api_news_follow(con, q):
                           "records": [x for x in recs if x["jockey_id"] == i]})
             for r in w2[:15]:
                 names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
+    if S:
+        sp, d0, d1 = news_share_prices(con, frm, to, S)       # (16.12) a followed stable's share price over the edition
+        out["share_dates"] = [d0, d1]
     if S and rc:
         runs = rows(con, runsel + "r.race_result_stable_id in (%s) order by r.race_result_date desc" % marks(S), [frm, to] + S)
         for i in S:
             mine = [r for r in runs if r["stable_id"] == i]
             wins = [r for r in mine if r["rank"] == 1]
+            p = sp.get(i)
             items.append({"kind": "stable", "id": i, "sum": summary(mine), "runs": wins[:15], "stories": stories("stable", i),
+                          "share": {"before": p[0], "after": p[1], "change": p[1] / p[0] - 1, "cap": p[2]} if p else None,
                           "awards": [a for a in aw if a["etype"] == "stable" and a["eid"] == i], "records": [x for x in recs if x["stable_id"] == i]})
             for r in wins[:15]:
                 names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
@@ -9714,7 +9808,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.11.3"
+VERSION = "16.12.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

@@ -1897,3 +1897,7 @@ html.dark .gz { --gz-rule: #c9d3e3; }
 .gz-body.gz-short { columns: auto; column-rule: none; max-width: 68ch; }
 .nw-nav .btn.sm { font-size: 12px; }
 .nw-nav > .muted.small { font-size: 12px; }
+.np-sub { font: 700 11px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 0 2px; }
+.np-k.np-up { color: #1f8a4c; } .np-k.np-down { color: var(--red); }
+html.dark .np-k.np-up { color: #4cc27f; }
+b.np-up { color: #1f8a4c; } b.np-down { color: var(--red); } html.dark b.np-up { color: #4cc27f; }

@@ -1,5 +1,17 @@
 [
   {
+    "version": "16.12.0",
+    "date": "2026-12-04",
+    "title": "News: the share market — price risers and fallers, share deals, money raised and new floats",
+    "changes": [
+      "Results & lists has a Share market section in the Bloodstock & business column: the stables whose share price rose and fell most over the edition (the smallest quarter of companies, whose prices jump about on very little, are left out), the biggest share deals between investors (who bought from whom, how many shares and at what price, and whether it was a forced sale), the money stables raised selling new shares (floats and rights issues) and new floats opened.",
+      "Share prices move once a month in the game (it values every stable on the 1st), so a daily or weekly paper shows the latest month's move, and the dates it covers are given under the lists.",
+      "Front page: the biggest share price rise and fall, and the biggest share deal, can make the paper as Markets stories.",
+      "Your corner shows your own stables' share prices over the edition; By the numbers adds the value of shares traded and the money stables raised.",
+      "Following: a stable you follow shows its share price move."
+    ]
+  },
+  {
     "version": "16.11.3",
     "date": "2026-12-03",
     "title": "News: the drop cap stays at the start of the story",
