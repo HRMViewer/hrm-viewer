@@ -5700,6 +5700,8 @@ function newsCareer(c, died) {
   const own = c.own ? (died ? " One of your own." : " One of yours.") : "";
   return own + (bits.length ? ` ${c.own ? "It" : "The horse"} ${and(bits)}.` : "");
 }
+// a horse whose name didn't come back (it can happen with horses the game has since removed): still a link, never "?"
+const newsNoName = (id) => (id ? L.horse(id, "a horse") : "a horse");
 const newsOthers = (n, what, verb, word) => (n > 0 ? ` ${fNum(n)} ${what}${n === 1 ? "" : "s"} ${verb} this ${word}.` : "");
 const newsSecs = (t) => (t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}` : t.toFixed(2));
 const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
@@ -5814,7 +5816,7 @@ function newsFollow(d, N, nm, F) {
     <span class="np-when">${fDate(r.date)}${who === noone && r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${esc(r.course || "")}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""}${r.rating ? " · rated " + fNum(r.rating) : ""}${r.prize ? " · " + fMoneyShort(r.prize) : ""}</span></li>`;
   const story = (e) => `<li><span class="np-k">${esc(NEWS_KICK[e.type] || "")}</span>${newsText(e, N)} <span class="np-when">${fDate(e.date)}</span></li>`;
   const award = (a) => `<li><span class="np-k">Award</span>${esc(a.label || a.text || "")}${a.rank && a.rank > 1 ? ` <span class="muted">(${ordinal(a.rank)})</span>` : ""} <span class="np-when">${fDate(a.date)}</span></li>`;
-  const rec = (r) => `<li><span class="np-k">Record</span>${nm("horse", r.horse_id) || "A horse"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
+  const rec = (r) => `<li><span class="np-k">Record</span>${nm("horse", r.horse_id) || newsNoName(r.horse_id)} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
     <span class="np-when">${fDate(r.date)} · ${newsSecs(r.time)}${r.prev_best ? ` (was ${newsSecs(r.prev_best)})` : ""}</span></li>`;
   const ul = (xs, fn) => (xs && xs.length ? `<ul class="np-list">${xs.map(fn).join("")}</ul>` : "");
   const block = (it) => {
@@ -5828,10 +5830,10 @@ function newsFollow(d, N, nm, F) {
       if (it.rides.starts || !it.trained.starts) parts.push("Riding: " + sumLine(it.rides, "rides"));
       if (it.trained.starts) parts.push("Training: " + sumLine(it.trained, "runners"));
       sub = parts.join("<br>");
-      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "A horse"} ·`));
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || newsNoName(x.horse_id)} ·`));
     } else {
       sub = sumLine(it.sum, "runners");
-      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "A horse"}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || newsNoName(x.horse_id)}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
     }
     // (a race-win award story only repeats the win listed above)
     const news = ul(it.awards, award) + ul(it.records, rec) + ul(it.stories.filter((e) => !(e.type === "AWARD_RECEIVED" && /_race award/.test(e.text || ""))), story);
@@ -6042,16 +6044,16 @@ function newsLists(d, N, nm) {
     ["Spent on horses", fMoneyShort(n.sales_total)], ["Foals born", fNum(n.born)], ["Injuries & illnesses", fNum(n.injuries)], ["Deaths", fNum(n.deaths)],
     ["Staff hired", fNum(n.hired)], ["Staff let go", fNum(n.fired)]];
   const numbers = `<section class="np-sec np-box"><h2>By the numbers</h2><dl>${figs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>`;
-  const resultRow = (r) => `<li><span class="np-k">${esc(r.type === "listed" ? "LR" : r.type || "")}</span>${L.race(r.race_id, r.name)} <span class="muted">· ${esc(r.course || "")}</span> — ${nm("horse", r.horse_id) || "?"}
+  const resultRow = (r) => `<li><span class="np-k">${esc(r.type === "listed" ? "LR" : r.type || "")}</span>${L.race(r.race_id, r.name)} <span class="muted">· ${esc(r.course || "")}</span> — ${nm("horse", r.horse_id) || newsNoName(r.horse_id)}
     <span class="np-when">${date(r.date)}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${fMoneyShort(r.purse)}</span></li>`;
   const sale = (e) => `<li><span class="np-k">${fMoneyShort(e.price)}</span>${newsText(e, N)} <span class="np-when">${date(e.date)}</span></li>`;
   const honour = (h) => `<li><span class="np-k">${esc(h.label)}</span>${nm(h.etype, h.eid) || "—"}</li>`;
-  const sireRow = (r) => `<li><span class="np-k">${fMoneyShort(r.prize)}</span>${nm("horse", r.sire_id) || "?"}<span class="np-when">${fNum(r.wins)} win${r.wins === 1 ? "" : "s"} from ${fNum(r.starts)} starts · ${fNum(r.runners)} runner${r.runners === 1 ? "" : "s"}</span></li>`;
+  const sireRow = (r) => `<li><span class="np-k">${fMoneyShort(r.prize)}</span>${nm("horse", r.sire_id) || newsNoName(r.sire_id)}<span class="np-when">${fNum(r.wins)} win${r.wins === 1 ? "" : "s"} from ${fNum(r.starts)} starts · ${fNum(r.runners)} runner${r.runners === 1 ? "" : "s"}</span></li>`;
   const place = (n) => (n === 1 ? "won" : n ? ordinal(n) : "ran");
-  const topRun = (r) => `<li><span class="np-k">${fNum(r.rating)}</span>${nm("horse", r.horse_id) || "?"} ${place(r.rank)} the ${L.race(r.race_id, r.name)}
+  const topRun = (r) => `<li><span class="np-k">${fNum(r.rating)}</span>${nm("horse", r.horse_id) || newsNoName(r.horse_id)} ${place(r.rank)} the ${L.race(r.race_id, r.name)}
     <span class="np-when">${date(r.date)}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""} · ${esc(r.course || "")}${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""}</span></li>`;
   const secs = newsSecs;
-  const record = (r) => `<li><span class="np-k">${secs(r.time)}</span>${nm("horse", r.horse_id) || "?"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
+  const record = (r) => `<li><span class="np-k">${secs(r.time)}</span>${nm("horse", r.horse_id) || newsNoName(r.horse_id)} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
     <span class="np-when">${date(r.date)} · was ${secs(r.prev_best)} (${(r.prev_best - r.time).toFixed(2)}s faster)${r.jockey_id ? " · " + nm("person", r.jockey_id) : ""}</span></li>`;
   const up = (r) => `<li><span class="np-k">${esc(r.type)}</span>${L.race(r.id, r.name)} <span class="muted">· ${esc(r.course || "")}</span><span class="np-when">${date(r.date)} · ${fMoneyShort(r.purse)}</span></li>`;
   const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};

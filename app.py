@@ -2235,7 +2235,7 @@ def api_news_follow(con, q):
                           "stories": stories("person", i), "awards": [a for a in aw if a["etype"] == "person" and a["eid"] == i],
                           "records": [x for x in recs if x["jockey_id"] == i]})
             for r in w2[:15]:
-                names["horse"].add(r["horse_id"])
+                names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
     if S and rc:
         runs = rows(con, runsel + "r.race_result_stable_id in (%s) order by r.race_result_date desc" % marks(S), [frm, to] + S)
         for i in S:
@@ -9091,12 +9091,15 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def send_body(self, body, code=200):
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass    # (the page moved on before the answer was ready: nothing to send it to)
 
     def send_json(self, obj, code=200):
         self.send_body(json.dumps(obj, default=str).encode("utf-8"), code)

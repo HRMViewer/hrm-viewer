@@ -6,7 +6,7 @@
     "changes": [
       "Front page: the banner at the top now holds several stories, not just the lead race: the big race, then one of each of the edition's other big stories (another big win, the top sale, the sire of the edition, a staff move, the vale and so on). It turns over by itself every few seconds; scroll or swipe it, use ‹ ›, the dots, or the ← → keys, and it stays where you put it. The stories in the banner aren't repeated below it.",
       "Results & lists is in three columns, each with its own colour and heading: On the track (results, races coming up, top rated runs, records broken, honours), Stables & people (your corner, staff moves, the vets' report) and Bloodstock & business (the numbers, sales, leading sires, births, business). Long results lists show the first 12, with the rest a click away.",
-      "Following: a track record set by a person's or stable's horse showed \"?\" instead of the horse's name; it now names the horse and its rider."
+      "Following and Results & lists: a horse's name sometimes showed as \"?\" (on a track record set by a person's or stable's horse, and wherever a horse's name couldn't be found). Following now loads the names of every horse and rider it shows, and a horse whose name the game no longer has shows as \"a horse\", still linked to its page, never \"?\"."
     ]
   },
   {
