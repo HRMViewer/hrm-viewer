@@ -2246,6 +2246,8 @@ def api_news_follow(con, q):
             for r in wins[:15]:
                 names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
     for it in items:
+        for x in it["records"]:      # (a person's or stable's record: the horse that set it, and its rider)
+            names["horse"].add(x["horse_id"]); names["person"].add(x["jockey_id"])
         for e in it["stories"]:
             for k, kt in (("a", "at"), ("b", "bt")):
                 if e[kt] in names and e[k]:
@@ -9709,7 +9711,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.11.1"
+VERSION = "16.11.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

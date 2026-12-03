@@ -5814,7 +5814,7 @@ function newsFollow(d, N, nm, F) {
     <span class="np-when">${fDate(r.date)}${who === noone && r.jockey_id ? " · " + nm("person", r.jockey_id) : ""} · ${esc(r.course || "")}${r.type ? " · " + esc(r.type === "listed" ? "LR" : r.type) : ""}${r.rating ? " · rated " + fNum(r.rating) : ""}${r.prize ? " · " + fMoneyShort(r.prize) : ""}</span></li>`;
   const story = (e) => `<li><span class="np-k">${esc(NEWS_KICK[e.type] || "")}</span>${newsText(e, N)} <span class="np-when">${fDate(e.date)}</span></li>`;
   const award = (a) => `<li><span class="np-k">Award</span>${esc(a.label || a.text || "")}${a.rank && a.rank > 1 ? ` <span class="muted">(${ordinal(a.rank)})</span>` : ""} <span class="np-when">${fDate(a.date)}</span></li>`;
-  const rec = (r) => `<li><span class="np-k">Record</span>${nm("horse", r.horse_id) || "?"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
+  const rec = (r) => `<li><span class="np-k">Record</span>${nm("horse", r.horse_id) || "A horse"} set a new record at ${L.course(r.course_id, r.course)}, ${fNum(r.distance)} m ${esc(r.track || "")}
     <span class="np-when">${fDate(r.date)} · ${newsSecs(r.time)}${r.prev_best ? ` (was ${newsSecs(r.prev_best)})` : ""}</span></li>`;
   const ul = (xs, fn) => (xs && xs.length ? `<ul class="np-list">${xs.map(fn).join("")}</ul>` : "");
   const block = (it) => {
@@ -5828,10 +5828,10 @@ function newsFollow(d, N, nm, F) {
       if (it.rides.starts || !it.trained.starts) parts.push("Riding: " + sumLine(it.rides, "rides"));
       if (it.trained.starts) parts.push("Training: " + sumLine(it.trained, "runners"));
       sub = parts.join("<br>");
-      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "?"} ·`));
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "A horse"} ·`));
     } else {
       sub = sumLine(it.sum, "runners");
-      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "?"}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
+      runs = ul(it.runs, (r) => run(r, (x) => `${nm("horse", x.horse_id) || "A horse"}${x.jockey_id ? ` <span class="muted">(${nm("person", x.jockey_id)})</span>` : ""} ·`));
     }
     // (a race-win award story only repeats the win listed above)
     const news = ul(it.awards, award) + ul(it.records, rec) + ul(it.stories.filter((e) => !(e.type === "AWARD_RECEIVED" && /_race award/.test(e.text || ""))), story);
@@ -5951,7 +5951,14 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     lede: `The ${esc(r.type || "")} ${esc(r.name || "")} at ${L.course(r.course_id, r.course)} on ${fDate(r.date)}${r.purse ? `, worth ${fMoney(r.purse)}` : ""}.` }));
   (d.deals || []).slice(0, 1).forEach((e) => add(ev(e, { href: "#/stables", chip: "Business", chipCls: "sales", title: e.text || "Stable deal", img: art(null, "na-sales", "$", "Business") })));
   R.slice(1).forEach((r) => { if (stories.length < 12) add(race(r)); });
-  const top = stories.slice(0, 12);
+  // the banner: the lead story, then the edition's other big stories, one of each kind (16.11.2); the rest go below
+  const kinds = new Set(lead ? [lead.chip] : []), slides = [];
+  for (const st of stories) {
+    if (slides.length >= 5) break;
+    if (kinds.has(st.chip)) continue;
+    kinds.add(st.chip); slides.push(st);
+  }
+  const top = stories.filter((st) => !slides.includes(st)).slice(0, 12);
   const kicker = (st) => `<div class="gz-kick ${st.chipCls}">${esc(st.chip)}</div>`;
   const dateline = (st) => `<div class="gz-dateline">${st.place ? `<b>${esc(st.place)}</b> · ` : ""}${fDate(st.date)}</div>`;
   const card = (st) => `<article class="gz-story">${st.img}${kicker(st)}<h3><a href="${st.href}">${esc(st.title)}</a></h3>${dateline(st)}<p>${st.lede}</p></article>`;
@@ -5971,9 +5978,57 @@ function newsHeadlines(d, N, name, nm, listsHref) {
     leadHtml = `<article class="gz-lead"><div class="gz-lead-text"><div class="gz-kick">The ${d.word} in racing</div><h2>A quiet ${d.word} on the turf</h2>
       <p class="gz-deck">No Group or Listed races were run in this edition</p><p class="gz-body">The stories below are what happened off the track.</p></div></article>`;
   }
-  return `<div class="gz-front">${leadHtml}${top.length ? `<div class="gz-stories"><div class="gz-stories-in">${top.map(card).join("")}</div></div>` : ""}
+  const slide = (st) => `<article class="gz-lead gz-slide"><div class="gz-lead-text">${kicker(st)}<h2><a href="${st.href}">${esc(st.title)}</a></h2>
+      <div class="gz-byline">${st.place ? `<b>${esc(st.place)}</b> · ` : ""}${fDate(st.date)}</div><p class="gz-body">${st.lede}</p>
+      <p class="gz-slide-more"><a href="${st.href}">Read more →</a></p></div>
+    <figure class="gz-lead-fig">${st.img}<figcaption>${esc(st.chip)}</figcaption></figure></article>`;
+  const all = [leadHtml.replace('class="gz-lead', 'class="gz-lead gz-slide'), ...slides.map(slide)];
+  const banner = all.length < 2 ? leadHtml : `<div class="gz-car" aria-roledescription="carousel">
+      <div class="gz-car-track">${all.join("")}</div>
+      <div class="gz-car-bar"><button class="gz-car-btn" data-car="-1" aria-label="Previous story">‹</button>
+        <span class="gz-car-dots">${all.map((_, i) => `<button data-car-to="${i}" class="${i ? "" : "on"}" aria-label="Story ${i + 1}"></button>`).join("")}</span>
+        <span class="gz-car-n">1 / ${all.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next story">›</button></div></div>`;
+  return `<div class="gz-front">${banner}${top.length ? `<div class="gz-stories"><div class="gz-stories-in">${top.map(card).join("")}</div></div>` : ""}
     <p class="gz-more"><a href="${listsHref}">Every result, record, sale and staff move, and the races coming up, on the Results &amp; lists page →</a></p></div>`;
 }
+
+// 16.11.2: the front page's banner: scroll or swipe it, use ‹ ›, the dots, or ←/→; it turns over by itself until you do
+function gzCarGo(car, i, user) {
+  const tr = car.querySelector(".gz-car-track"), n = tr.children.length;
+  if (!n) return;
+  if (user) car.dataset.stop = "1";
+  i = ((i % n) + n) % n;
+  tr.scrollTo({ left: i * tr.clientWidth, behavior: "smooth" });
+}
+const gzCarAt = (car) => { const tr = car.querySelector(".gz-car-track"); return Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)); };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-car], [data-car-to]");
+  const car = b && b.closest(".gz-car");
+  if (!car) return;
+  gzCarGo(car, b.dataset.carTo != null ? +b.dataset.carTo : gzCarAt(car) + +b.dataset.car, true);
+});
+document.addEventListener("keydown", (e) => {
+  const car = document.querySelector(".gz-car");
+  if (!car || (e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  gzCarGo(car, gzCarAt(car) + (e.key === "ArrowRight" ? 1 : -1), true);
+});
+document.addEventListener("scroll", (e) => {
+  const tr = e.target && e.target.classList && e.target.classList.contains("gz-car-track") ? e.target : null;
+  if (!tr) return;
+  const car = tr.closest(".gz-car"), i = gzCarAt(car);
+  car.querySelectorAll(".gz-car-dots button").forEach((b, k) => b.classList.toggle("on", k === i));
+  const lab = car.querySelector(".gz-car-n");
+  if (lab) lab.textContent = `${i + 1} / ${tr.children.length}`;
+}, true);
+["wheel", "touchstart", "pointerdown"].forEach((t) => document.addEventListener(t, (e) => {
+  const car = e.target.closest && e.target.closest(".gz-car");
+  if (car && (t !== "wheel" || Math.abs(e.deltaX) > Math.abs(e.deltaY))) car.dataset.stop = "1";
+}, { passive: true, capture: true }));
+setInterval(() => {
+  const car = document.querySelector(".gz-car");
+  if (!car || car.dataset.stop || document.hidden || car.matches(":hover") || car.contains(document.activeElement)) return;
+  gzCarGo(car, gzCarAt(car) + 1, false);
+}, 9000);
 
 // the second page: short lists of everything in the edition
 function newsLists(d, N, nm) {
@@ -6002,21 +6057,27 @@ function newsLists(d, N, nm) {
   const Y = d.yours || {}, H = d.health || {}, S = d.staff || {};
   const health = ul(H.deaths) + ul(H.disasters) + ul(H.serious) +
     `<p class="np-foot">${fNum(H.injuries)} injuries and ${fNum(H.illnesses)} illnesses reported${H.pregnancy_losses ? `, and ${fNum(H.pregnancy_losses)} mares lost a foal` : ""}.</p>`;
-  return `<div class="gz-lists"><div class="np-cols">
-      ${sec("Results", ul(R, resultRow) || '<p class="np-foot">No Group or Listed races in this edition.</p>')}
-      ${d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : ""}
-      ${sec("Top rated runs", ul(d.top_runs, topRun) + (d.top_runs && d.top_runs.length ? '<p class="np-foot">The game\'s race rating for each run.</p>' : ""))}
-      ${sec("Records broken", ul(d.records, record) + (d.records_count > (d.records || []).length ? `<p class="np-foot">The ${d.records.length} biggest of ${fNum(d.records_count)} track records broken.</p>` : ""))}
-      ${sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you")}
-      ${numbers}
-      ${sec("Honours", ul(d.honours, honour))}
-      ${sec("Leading sires", ul(d.sires, sireRow) + (d.sires && d.sires.length ? '<p class="np-foot">By their foals\' prize money in this edition.</p>' : ""))}
-      ${sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : ""))}
-      ${sec("Business", ul(d.deals))}
-      ${sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`)}
-      ${sec("Vets' report", health)}
-      ${(d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : ""}
-    </div></div>`;
+  // three columns, each its own beat (16.11.2): the racing, the yards and their people, the money
+  const col = (cls, title, sub, body) => `<div class="gz-col ${cls}"><div class="gz-col-head"><h3>${title}</h3><span>${sub}</span></div>${body || '<p class="np-foot">Nothing to report.</p>'}</div>`;
+  const more = (xs, fn, n, what) => (xs && xs.length > n ? `<details class="np-more"><summary>${fNum(xs.length - n)} more ${what}</summary>${ul(xs.slice(n), fn)}</details>` : "");
+  const track = sec("Results", (ul(R.slice(0, 12), resultRow) + more(R, resultRow, 12, "results")) || '<p class="np-foot">No Group or Listed races in this edition.</p>') +
+    (d.upcoming && d.upcoming.length ? sec("Coming up", ul(d.upcoming, up)) : "") +
+    sec("Top rated runs", ul(d.top_runs, topRun) + (d.top_runs && d.top_runs.length ? '<p class="np-foot">The game\'s race rating for each run.</p>' : "")) +
+    sec("Records broken", ul(d.records, record) + (d.records_count > (d.records || []).length ? `<p class="np-foot">The ${d.records.length} biggest of ${fNum(d.records_count)} track records broken.</p>` : "")) +
+    sec("Honours", ul(d.honours, honour));
+  const yards = sec("Your corner", ul(Y.wins, resultRow) + ul(Y.stories), "np-you") +
+    sec("Comings and goings", ul(S.moves) + `<p class="np-foot">${fNum(S.hired)} hired · ${fNum(S.fired)} let go · ${fNum(S.resigned)} resigned.</p>`) +
+    sec("Vets' report", health);
+  const money = numbers +
+    sec("Sales ring", ul((d.sales || {}).top, sale) + ((d.sales || {}).count > 10 ? `<p class="np-foot">${fNum(d.sales.count)} horses changed hands for ${fMoneyShort(d.sales.total)}.</p>` : "")) +
+    sec("Leading sires", ul(d.sires, sireRow) + (d.sires && d.sires.length ? '<p class="np-foot">By their foals\' prize money in this edition.</p>' : "")) +
+    ((d.births || {}).count || ((d.births || {}).stories || []).length ? sec("Births", ul(d.births.stories) + `<p class="np-foot">${fNum(d.births.count)} foals born.</p>`) : "") +
+    sec("Business", ul(d.deals));
+  return `<div class="gz-lists gz-3col">
+      ${col("gz-col-track", "On the track", "Results, races coming up, ratings, records and honours", track)}
+      ${col("gz-col-yard", "Stables &amp; people", "Your corner, staff moves and the vets", yards)}
+      ${col("gz-col-money", "Bloodstock &amp; business", "The numbers, sales, sires, foals and deals", money)}
+    </div>`;
 }
 
 // ------------------------------------------------------------------ racecourses
