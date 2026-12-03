@@ -1894,3 +1894,6 @@ html.dark .gz { --gz-rule: #c9d3e3; }
 @media (max-width: 1100px) { .gz-3col { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 720px) { .gz-3col { grid-template-columns: 1fr; } }
 .np-more summary { cursor: pointer; font: 600 12.5px var(--font); color: var(--link); padding: 6px 0; }
+.gz-body.gz-short { columns: auto; column-rule: none; max-width: 68ch; }
+.nw-nav .btn.sm { font-size: 12px; }
+.nw-nav > .muted.small { font-size: 12px; }

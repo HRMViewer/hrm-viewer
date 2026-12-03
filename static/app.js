@@ -5700,6 +5700,9 @@ function newsCareer(c, died) {
   const own = c.own ? (died ? " One of your own." : " One of yours.") : "";
   return own + (bits.length ? ` ${c.own ? "It" : "The horse"} ${and(bits)}.` : "");
 }
+// a story's body text with a drop cap: in two columns only when there's enough of it (a short one in two columns
+// leaves the drop cap no room in the first and it lands in the second)
+const gzBody = (html) => `<p class="gz-body${html.replace(/<[^>]*>/g, "").length < 420 ? " gz-short" : ""}">${html}</p>`;
 // a horse whose name didn't come back (it can happen with horses the game has since removed): still a link, never "?"
 const newsNoName = (id) => (id ? L.horse(id, "a horse") : "a horse");
 const newsOthers = (n, what, verb, word) => (n > 0 ? ` ${fNum(n)} ${what}${n === 1 ? "" : "s"} ${verb} this ${word}.` : "");
@@ -5974,14 +5977,14 @@ function newsHeadlines(d, N, name, nm, listsHref) {
       <div class="gz-lead-text">${kicker(lead)}<h2><a href="${lead.href}">${esc(lead.title)}</a></h2>
         <p class="gz-deck">${deck}</p>
         <div class="gz-byline">By our racing correspondent · <b>${esc((r.course || "").toUpperCase())}</b>, ${fDate(r.date)}</div>
-        <p class="gz-body">${lead.lede}${run ? ` The run earned a race rating of ${fNum(run.rating)}${best ? ", the best of the " + d.word : ""}.` : ""}</p></div>
+        ${gzBody(lead.lede + (run ? ` The run earned a race rating of ${fNum(run.rating)}${best ? ", the best of the " + d.word : ""}.` : ""))}</div>
       <figure class="gz-lead-fig">${lead.img}<figcaption>${nm("horse", r.horse_id) || "The winner"}, ${esc(r.name || "")}</figcaption></figure></article>`;
   } else {
     leadHtml = `<article class="gz-lead"><div class="gz-lead-text"><div class="gz-kick">The ${d.word} in racing</div><h2>A quiet ${d.word} on the turf</h2>
-      <p class="gz-deck">No Group or Listed races were run in this edition</p><p class="gz-body">The stories below are what happened off the track.</p></div></article>`;
+      <p class="gz-deck">No Group or Listed races were run in this edition</p>${gzBody("The stories below are what happened off the track.")}</div></article>`;
   }
   const slide = (st) => `<article class="gz-lead gz-slide"><div class="gz-lead-text">${kicker(st)}<h2><a href="${st.href}">${esc(st.title)}</a></h2>
-      <div class="gz-byline">${st.place ? `<b>${esc(st.place)}</b> · ` : ""}${fDate(st.date)}</div><p class="gz-body">${st.lede}</p>
+      <div class="gz-byline">${st.place ? `<b>${esc(st.place)}</b> · ` : ""}${fDate(st.date)}</div>${gzBody(st.lede)}
       <p class="gz-slide-more"><a href="${st.href}">Read more →</a></p></div>
     <figure class="gz-lead-fig">${st.img}<figcaption>${esc(st.chip)}</figcaption></figure></article>`;
   const all = [leadHtml.replace('class="gz-lead', 'class="gz-lead gz-slide'), ...slides.map(slide)];

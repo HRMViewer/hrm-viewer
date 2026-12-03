@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.11.3",
+    "date": "2026-12-03",
+    "title": "News: the drop cap stays at the start of the story",
+    "changes": [
+      "Front page banner: on a short story the big first letter (the drop cap) could land at the top of the second column, on the wrong side of the text. Short stories are now set in one column, so the drop cap always starts the story; longer ones keep the two newspaper columns.",
+      "The ◀ Previous and Latest controls next to Day · Week · Month are the same size as the rest of the period picker."
+    ]
+  },
+  {
     "version": "16.11.2",
     "date": "2026-12-03",
     "title": "News: a banner of the big stories, Results & lists in three columns, and names on Following's records",
