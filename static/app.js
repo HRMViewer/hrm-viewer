@@ -5686,6 +5686,21 @@ function newsText(e, N) {
   }
   return esc(t).replace(/\u0001(\d+)\u0002/g, (_, k) => marks[+k]);
 }
+// 16.11.1: what made a horse in a Vale or Vets' story notable: yours, its Group wins, best rating, career prize money
+function newsCareer(c, died) {
+  if (!c) return "";
+  const groups = [["Group 1", c.g1], ["Group 2", c.g2], ["Group 3", c.g3]].filter(([, n]) => n > 0).map(([g, n]) => (n === 1 ? `a ${g}` : `${fNum(n)} ${g}s`));
+  const and = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs[0] || "");
+  const bits = [];
+  const won = died ? "won" : "has won";
+  if (groups.length) bits.push(`${won} ${and(groups)}`);
+  else if (c.listed > 0) bits.push(`${won} ${c.listed === 1 ? "a Listed race" : fNum(c.listed) + " Listed races"}`);
+  if (c.peak > 0) bits.push(`${died ? "was" : "has been"} rated as high as ${fNum(c.peak)}`);
+  if (c.earnings > 0) bits.push(`${died ? "earned" : "has earned"} ${fMoneyShort(c.earnings)} in prize money`);
+  const own = c.own ? (died ? " One of your own." : " One of yours.") : "";
+  return own + (bits.length ? ` ${c.own ? "It" : "The horse"} ${and(bits)}.` : "");
+}
+const newsOthers = (n, what, verb, word) => (n > 0 ? ` ${fNum(n)} ${what}${n === 1 ? "" : "s"} ${verb} this ${word}.` : "");
 const newsSecs = (t) => (t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}` : t.toFixed(2));
 const newsDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
 async function newsPage(route) {
@@ -5923,10 +5938,10 @@ function newsHeadlines(d, N, name, nm, listsHref) {
       title: e.type === "HIRE_STAFF" ? `${st} appoints ${who} as ${e.role.toLowerCase()}` : `${st} parts ways with ${e.role.toLowerCase()} ${who}`,
       img: art(null, "na-staff", e.type === "HIRE_STAFF" ? "NEW" : "OUT", e.role) })); });
   (H.deaths || []).slice(0, 1).forEach((e) => add(ev(e, { href: `#/horse/${e.a}`, chip: "Vale", chipCls: "vets", title: `Vale ${(name("horse", e.a) || "").replace(/^†\s*/, "") || "a horse"}`,
-    img: art(e.a, "na-vets", "†", "Vale") })));
+    img: art(e.a, "na-vets", "†", "Vale"), lede: newsText(e, N) + "." + newsCareer(e.career, true) + newsOthers(((d.numbers || {}).deaths || H.deaths.length) - 1, "other horse", "died", d.word) })));
   (H.serious || []).slice(0, 1).forEach((e) => { const cond = ((e.text || "").split(" diagnosed with ")[1] || "injury").replace(/ and requires.*$/, "");
     add(ev(e, { href: `#/horse/${e.a}`, chip: "Vets' report", chipCls: "vets", title: `${(name("horse", e.a) || "A horse").replace(/^\([A-Z]{1,3}\)\s*/, "")} sidelined with ${cond.toLowerCase()}`,
-      img: art(e.a, "na-vets", "+", "Vets") })); });
+      img: art(e.a, "na-vets", "+", "Vets"), lede: newsText(e, N) + "." + newsCareer(e.career, false) })); });
   (d.records || []).slice(0, 1).forEach((r) => add({ key: "tr" + r.race_id + r.horse_id, href: `#/course/${r.course_id}`, date: r.date, chip: "Track record", chipCls: "staff",
     title: `${name("horse", r.horse_id) || "A horse"} breaks the ${r.course} ${fNum(r.distance)} m record`, img: art(r.horse_id, "na-staff", (r.prev_best - r.time).toFixed(2) + "s", "Faster"),
     lede: `${nm("horse", r.horse_id)} ran ${fNum(r.distance)} m on the ${esc(r.track || "")} at ${L.course(r.course_id, r.course)} in ${newsSecs(r.time)}, ${(r.prev_best - r.time).toFixed(2)} seconds inside the old record of ${newsSecs(r.prev_best)}${r.jockey_id ? `, ridden by ${nm("person", r.jockey_id)}` : ""}.` +

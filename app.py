@@ -1929,6 +1929,32 @@ def news_range(con, q, spans=("day", "week", "month", "year", "days")):
             "prev": prev, "next": nexts, "latest": to >= latest}
 
 
+def news_horse_profiles(con, ids, own=()):
+    """What makes a horse newsworthy: whether it's yours, its Group wins, its best rating and its career prize money."""
+    out = {}
+    if not has_table(con, "horses"):
+        return out
+    hc = set(columns(con, "horses"))
+    col = lambda c: ("coalesce(%s, 0)" % c) if c in hc else "0"
+    ids = sorted({i for i in ids if i and i > 0})
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for r in rows(con, """select horse_horse_id as id, %s as stable_id, %s as g1, %s as g2, %s as g3, %s as listed, %s as peak, %s as earnings
+                from horses where horse_horse_id in (%s)""" % (col("horse_stable_id"), col("horse_g1_wins"), col("horse_g2_wins"), col("horse_g3_wins"),
+                                                               col("horse_listed_wins"), col("horse_peak_rating"), col("horse_career_earnings"), ",".join("?" * len(part))), part):
+            r["own"] = r.pop("stable_id") in own
+            r["group"] = r["g1"] + r["g2"] + r["g3"]
+            out[r["id"]] = r
+    return out
+
+
+def news_notability(c):
+    """Sort key: your horses first, then Group winners (a Group 1 counts most), then the best rated, then the richest."""
+    if not c:
+        return (0, 0, 0, 0)
+    return (1 if c["own"] else 0, c["g1"] * 100 + c["g2"] * 10 + c["g3"], c["peak"] or 0, c["earnings"] or 0)
+
+
 def api_news(con, q):
     out = news_range(con, q)
     frm, to, gd = out["from"], out["to"], out["game_date"]
@@ -2046,9 +2072,22 @@ def api_news(con, q):
     out["staff"] = {"moves": staff[:14], "hired": len(by.get("HIRE_STAFF", [])), "fired": len(by.get("FIRE_STAFF", [])),
                     "resigned": len(by.get("STAFF_RESIGNATION", []))}
 
+    # deaths and injuries, the most notable horse first (16.11.1): yours, then Group winners, then the best rated, then
+    # career prize money, so a champion's death or injury leads, not just whichever came last
     inj = by.get("HORSE_INJURY", []) + by.get("HORSE_ILLNESS", [])
-    out["health"] = {"deaths": (by.get("HORSE_DEATH") or [])[:12], "disasters": (by.get("DISASTER") or [])[:6],
-                     "serious": [e for e in inj if NEWS_SERIOUS.search((e["text"] or "").split(" diagnosed with ", 1)[-1])][:10],
+    own = set(owned_stable_ids(con)) if pid else set()
+    deaths = by.get("HORSE_DEATH") or []
+    prof = news_horse_profiles(con, [e["a"] for e in deaths + inj if e["at"] == "horse"], own)
+    for e in deaths + inj:
+        e["career"] = prof.get(e["a"]) if e["at"] == "horse" else None
+        e["serious"] = bool(NEWS_SERIOUS.search((e["text"] or "").split(" diagnosed with ", 1)[-1]))
+    notable = lambda e: news_notability(e["career"])
+    deaths = sorted(deaths, key=lambda e: (notable(e), e["date"]), reverse=True)
+    # the vets' news: serious injuries and illnesses, and any at all to your horses or a Group winner
+    serious = [e for e in inj if e["serious"] or (e["career"] and (e["career"]["own"] or e["career"]["group"]))]
+    serious.sort(key=lambda e: (notable(e), e["serious"], e["date"]), reverse=True)
+    out["health"] = {"deaths": deaths[:12], "disasters": (by.get("DISASTER") or [])[:6],
+                     "serious": serious[:10],
                      "injuries": len(by.get("HORSE_INJURY", [])), "illnesses": len(by.get("HORSE_ILLNESS", [])),
                      "pregnancy_losses": len(by.get("PREGNANCY_LOSS", []))}
 
@@ -2071,7 +2110,6 @@ def api_news(con, q):
     # your corner: stories about you, and your stables' big wins
     mine = [e for e in ev if pid and ((e["at"] == "person" and e["a"] == pid) or (e["bt"] == "person" and e["b"] == pid))]
     mine.sort(key=lambda e: -e["date"])
-    own = set(owned_stable_ids(con)) if pid else set()
     out["yours"] = {"stories": mine[:12], "wins": [r for r in results if r["stable_id"] in own][:10]}
 
     # the numbers
@@ -9671,7 +9709,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.11.0"
+VERSION = "16.11.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.11.1",
+    "date": "2026-12-03",
+    "title": "News: the Vale and Vets' report stories lead with the most notable horse",
+    "changes": [
+      "The front page's Vale story is no longer just the latest horse to die in the edition: it's the most notable one. Your own horses come first, then Group winners (a Group 1 counts most), then the best rated, then career prize money, so a champion's death leads ahead of an unraced yearling's. The story says why the horse mattered (its Group wins, best rating and prize money) and how many other horses died.",
+      "The Vets' report story works the same way: your horses' injuries and illnesses first, then Group winners', then the best rated and richest. Any injury to one of your horses or a Group winner makes the vets' news, not only the serious ones, and the story gives the horse's record.",
+      "Results & lists: the Vets' report lists deaths and injuries in the same order, most notable first."
+    ]
+  },
+  {
     "version": "16.11.0",
     "date": "2026-12-03",
     "title": "News: a real newspaper, a daily paper, calendar months and years, Last … days, top rated runs, records broken, a Stats tab and a Following page",
