@@ -1926,3 +1926,9 @@ table.data .tgs { gap: 3px; margin-left: 5px; }
 table.data .tg { font-size: max(7px, calc(var(--tf) - 4.5px)); padding: 0 5px 0 4px; line-height: 1.4; gap: 2px; }
 table.data .tg svg { width: 9px; height: 9px; }
 table.data .tg .tg-was { display: none; }
+/* 16.13.4: Stable horses: each switch with its own label; the Home-bred tag */
+.sh-filters { gap: 14px; }
+.sh-grp { display: inline-flex; align-items: center; gap: 8px; }
+.sh-l { color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.tg.auto.bred { border-color: #9fcbb0; color: #1f6b3f; }
+html.dark .tg.auto.bred { border-color: #3f7a57; color: #8fd3aa; }

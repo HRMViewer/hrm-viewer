@@ -3084,10 +3084,13 @@ def horse_role_where(con, q, where):
     return True
 
 
-def rank_select(sort_expr, natural_asc):
+def rank_select(sort_expr, natural_asc, d="desc"):
     """Each row's rank in the sorted column, over every row the filters keep: the best is 1 whichever way it's sorted,
-    equal figures share a rank, an empty figure gets none (16.7.11 on the Stable table; 16.7.14 on the horse lists)."""
-    return ", case when %s is null then null else rank() over (order by %s) end as _rank " % (sort_expr, order_sql(sort_expr, "asc" if natural_asc else "desc"))
+    equal figures share a rank (16.7.11 on the Stable table; 16.7.14 on the horse lists). 16.13.4: rows with an empty
+    figure (listed last either way) carry on the count after the rest, in the order they're listed, instead of having no
+    number. (Its window has the list's own order, so a page still reads only as far as it needs.)"""
+    return (", case when %s is null then row_number() over (order by %s) else rank() over (order by %s) end as _rank "
+            % (sort_expr, order_sql(sort_expr, d), order_sql(sort_expr, "asc" if natural_asc else "desc")))
 
 
 def ranked_ids(con, id_col, from_sql, joins, w, params, sort, d, natural_asc, size, off):
@@ -3097,7 +3100,7 @@ def ranked_ids(con, id_col, from_sql, joins, w, params, sort, d, natural_asc, si
     used = w + " " + sort
     need = " ".join(j for a, j in joins if re.search(r"\b%s\." % re.escape(a), used))
     sql = "select %s as id %s from %s %s %s order by %s limit %d offset %d" % (
-        id_col, rank_select(sort, natural_asc), from_sql, need, w, order_sql(sort, d), size, off)
+        id_col, rank_select(sort, natural_asc, d), from_sql, need, w, order_sql(sort, d), size, off)
     return [(r[0], r[1]) for r in con.execute(sql, params)]
 
 
@@ -8010,7 +8013,7 @@ def horse_table_query(con, q, parts=False):
     if parts:
         return {"sel": sel + base, "joins": joins, "w": w, "params": params, "sort": sort, "d": d, "natural_asc": natural_asc,
                 "count": "select count(*) " + cbase + w}
-    return sel + rank_select(sort, natural_asc) + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params
+    return sel + rank_select(sort, natural_asc, d) + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params
 
 
 def api_horse_table(con, q):
@@ -8065,10 +8068,11 @@ def stable_table_query(con, q):
         s.stable_founded_date as founded """
     sort, d = sort_args(q, STT_SORTS, "prestige")
     # each stable's rank in the sorted column (16.7.11), over every stable the filters keep: the best is 1 whichever way
-    # it's sorted and on any page, stables with the same figure share a rank (1, 2, 2, 4), and an empty figure gets none.
+    # it's sorted and on any page, stables with the same figure share a rank (1, 2, 2, 4).
     # Best is the highest number, or A first for names, owners and countries.
     best = order_sql(sort, "asc" if sort in (STT_SORTS["name"], STT_SORTS["owner"], STT_SORTS["country"]) else "desc")
-    sel += ", case when %s is null then null else rank() over (order by %s) end as _rank " % (sort, best)
+    # (16.13.4: an empty figure carries on the count after the rest, in list order)
+    sel += ", case when %s is null then row_number() over (order by %s) else rank() over (order by %s) end as _rank " % (sort, order_sql(sort, d), best)
     order = " order by " + order_sql(sort, d)
     return sel + base + w + order, "select count(*) " + base + w, params
 
@@ -10217,7 +10221,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.3"
+VERSION = "16.13.4"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

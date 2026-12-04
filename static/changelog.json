@@ -1,5 +1,17 @@
 [
   {
+    "version": "16.13.4",
+    "date": "2026-12-04",
+    "title": "Horse table: every row gets a number · Stable horses: clearer switches, Home-bred tags, Win %",
+    "changes": [
+      "The # column numbered only the horses with a figure in the column you sort by, so after a search or filter the unraced horses (no earnings) had no number. They now carry on the count after the rest (26, 27… after 25 earners), on every page.",
+      "The same for the Stable table and other lists with a # column. Horses with equal figures still share a number.",
+      "Stable horses: the switches above the table are labelled and plainer: Horses (In this stable · Owned or bred by your stables), Record (Whole career · Only for your stables) and Status (Alive · Deceased · All).",
+      "A Home-bred tag beside a horse's name shows it was bred by one of your stables (point at it for which), in every view; it replaces the Bred by column.",
+      "A Win % column beside Wins, and the table is tighter so more of it fits."
+    ]
+  },
+  {
     "version": "16.13.3",
     "date": "2026-12-04",
     "title": "Stables: a Stable horses tab · Financials: share prices by year",

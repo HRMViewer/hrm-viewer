@@ -2277,6 +2277,7 @@ const TAG_ICONS = {
   badge: '<circle cx="8" cy="6" r="3.5"/><path d="M5.8 8.8 5 14l3-1.5 3 1.5-.8-5.2"/>',
   mail: '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 4.5 5.5 4 5.5-4"/>',
   flag: '<path d="M3.5 14V2.5"/><path d="M3.5 3h8l-1.6 2.5L11.5 8h-8"/>',
+  home: '<path d="M2.5 7.5 8 3l5.5 4.5"/><path d="M4 6.5v7h8v-7"/><path d="M6.8 13.5v-3.5h2.4v3.5"/>',
 };
 const tagIc = (k) => `<svg class="fic" viewBox="0 0 16 16" aria-hidden="true">${TAG_ICONS[k] || TAG_ICONS.tag}</svg>`;
 // a tag's colour is one of the viewer's own (16.9.5: anything else in a notes file shows grey)
@@ -6382,8 +6383,10 @@ async function stableHorsesPage(route) {
   const [d, h] = await Promise.all([api("stable/" + id), api(`stable_horses/${id}?` + new URLSearchParams({ ...(q.scope ? { scope: q.scope } : {}), ...(q.at ? { at: q.at } : {}), ...(q.status ? { status: q.status } : {}) }))]);
   let html = stableHead(d, "horses");
   const yours = h.scope === "yours", atY = h.at === "yours", list = h.rows || [];
-  const bar = `<div class="filters">${h.has_player && (h.is_yours || yours) ? viewSeg("scope", q, [["", "This stable"], ["yours", "Your stables' horses"]], "") : ""}
-    ${h.has_player ? seg("at", q, [["", "Whole career"], ["yours", "Only at your stables"]], "") : ""}${statusSeg("horse", q, "alive")}</div>`;
+  // three plain choices, each with its own label: which horses, which races count, alive or not
+  const grp = (label, html) => `<span class="sh-grp"><span class="sh-l">${label}</span>${html}</span>`;
+  const bar = `<div class="filters sh-filters">${h.has_player && (h.is_yours || yours) ? grp("Horses", viewSeg("scope", q, [["", "In this stable"], ["yours", "Owned or bred by your stables"]], "")) : ""}
+    ${h.has_player ? grp("Record", seg("at", q, [["", "Whole career"], ["yours", "Only for your stables"]], "")) : ""}${grp("Status", statusSeg("horse", q, "alive"))}</div>`;
   const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
   html += tiles([
     ["Horses", fNum(list.length), yours ? `${fNum(list.filter((r) => r.yours_now).length)} with your stables now · ${fNum(list.filter((r) => r.bred_by_id).length)} bred by them` : (h.status === "alive" ? "with this stable now" : "")],
@@ -6394,14 +6397,14 @@ async function stableHorsesPage(route) {
     [atY ? "Prize money" : "Earnings", fMoneyShort(sum("earnings")), atY ? "won for your stables" : "career earnings"],
   ], "tiles-sm");
   const cols = [
-    { h: "Horse", f: (r) => `${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}` },
+    { h: "Horse", f: (r) => `${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}${r.bred_by_id ? `<span class="tgs"><span class="tg auto bred" data-tip="Bred by ${esc(r.bred_by || "your stable")}">${tagIc("home")}Home-bred</span></span>` : ""}` },
     { h: "Age", cls: "num", f: (r) => fNum(age(r.birth, r.died)) }, { h: "Sex", f: (r) => esc(r.gender || "") },
     ...(yours ? [
-      { h: "Stable now", f: (r) => `${L.stable(r.stable_id, r.stable)}${r.yours_now ? "" : ' <span class="muted small">not yours</span>'}` },
-      { h: "Bred by", f: (r) => (r.bred_by_id ? L.stable(r.bred_by_id, r.bred_by) : '<span class="muted">—</span>') },
+      { h: "Stable now", cls: "ell", f: (r) => `${L.stable(r.stable_id, r.stable)}${r.yours_now ? "" : ' <span class="muted small">not yours</span>'}` },
     ] : []),
     { h: "Rating", cls: "num", f: (r) => fNum(r.rating) }, { h: "Form", f: (r) => esc(r.form || "") },
     { h: "Races", cls: "num", f: (r) => fNum(r.starts || 0) }, { h: "Wins", cls: "num", f: (r) => fNum(r.wins || 0) },
+    { h: "Win %", cls: "num", f: (r) => (r.starts ? pct(r.wins || 0, r.starts) : '<span class="muted">—</span>') },
     { h: '<span data-tip="Placings: 2nd and 3rd places">Places</span>', cls: "num", f: (r) => fNum(r.places || 0) },
     { h: "G1", cls: "num", f: (r) => fNum(r.g1 || 0) }, { h: "G2", cls: "num", f: (r) => fNum(r.g2 || 0) }, { h: "G3", cls: "num", f: (r) => fNum(r.g3 || 0) },
     { h: "Listed", cls: "num", f: (r) => fNum(r.listed || 0) },
@@ -6411,9 +6414,9 @@ async function stableHorsesPage(route) {
     { h: atY ? '<span data-tip="Prize money won while running for your stables">Prize money</span>' : "Earnings", cls: "num", f: (r) => fMoney(r.earnings) },
   ];
   const title = yours ? "Your stables' horses" : "Horses";
-  const note = (yours ? "Every horse your stables own now or bred (your stables: the ones you own, and every stable they or you hold more than half of)" : "")
-    + (atY ? `${yours ? " · " : ""}Races, wins and prize money only from races run for your stables` : "") + `${yours || atY ? " · " : ""}Click a heading to sort`;
-  html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>${title} <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note}</span></div>${bar}${table(cols, list, { wide: true, empty: "No horses." })}</section>`;
+  const note = (yours ? "Your stables: the ones you own, and every stable they or you hold more than half of · " : "")
+    + (atY ? "Counting only races run for your stables · " : "") + "Home-bred: bred by one of your stables · click a heading to sort";
+  html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>${title} <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note}</span></div>${bar}${table(cols, list, { wide: true, tcls: "ht-compact", empty: "No horses." })}</section>`;
   return html;
 }
 
@@ -6471,7 +6474,7 @@ async function stableBreedingPage(route) {
     { h: "Born", cls: "num", f: (r) => (isNum(r.birth) ? String(new Date(r.birth * 1000).getUTCFullYear()) : "—") },
     mine === "dam" ? { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) } : { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) },
     mine === "dam" ? { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) } : { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) },
-    { h: "Stable now", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "Stable now", cls: "ell", f: (r) => L.stable(r.stable_id, r.stable) },
     { h: "Starts", cls: "num", f: (r) => fNum(r.starts) },
     { h: "Wins", cls: "num", f: (r) => fNum(r.wins) },
     { h: "G1", cls: "num", f: (r) => n0(r.g1) }, { h: "G2", cls: "num", f: (r) => n0(r.g2) }, { h: "G3", cls: "num", f: (r) => n0(r.g3) },
@@ -7461,7 +7464,7 @@ async function auctionPage(id) {
   ]), res, { rowClass: (r) => (r.sold ? "" : "muted-row") }), "Highest price first")}</div>`;
   if (ent.length) html += `<div style="margin-top:16px">${panel(held ? "Entries" : "Horses entered", table(horseCols(a.date).concat([
     { h: "Value", cls: "num", f: (r) => fMoneyShort(r.value) },
-    { h: "Stable now", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "Stable now", cls: "ell", f: (r) => L.stable(r.stable_id, r.stable) },
     { h: "Starting price", cls: "num", f: (r) => fMoney(r.start) },
     { h: "Reserve", cls: "num", f: (r) => (r.reserve ? fMoney(r.reserve) : "—") },
     { h: "Buyout", cls: "num", f: (r) => (r.buyout ? fMoney(r.buyout) : "—") },
