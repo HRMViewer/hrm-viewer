@@ -2254,7 +2254,6 @@ async function homePage() {
 }
 
 // ------------------------------------------------------------------ horses
-const horseRow = (r) => (r.died ? "" : "");
 // ------------------------------------------------------------------ your own notes and tags on horses (15.7)
 // Kept with each database by the viewer (not in the game), so they survive loading a newer save into it.
 let NOTES = { tags: [], items: {} };
@@ -2336,7 +2335,7 @@ function autoTagsInner(a) {
   return out.join("");
 }
 // colour swatches for a new tag
-let HN_COLOUR = "", NT_COLOUR = "";
+let NT_COLOUR = "";
 const nextColour = () => { const used = NOTES.tags.map((t) => t.color); return (TAG_COLOURS.find(([c]) => !used.includes(c)) || TAG_COLOURS[NOTES.tags.length % TAG_COLOURS.length])[0]; };
 function tagColourPick(kind, cur) {
   const c0 = cur || nextColour();
@@ -2348,7 +2347,7 @@ document.addEventListener("click", (e) => {
   if (!b) return;
   e.preventDefault();
   $$(".nt-c", b.parentNode).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
-  if (b.dataset.tc === "hn") HN_COLOUR = b.dataset.c; else NT_COLOUR = b.dataset.c;
+  NT_COLOUR = b.dataset.c;
 });
 const pickedColour = (root) => { const on = root && $(".tc-pick .nt-c.on", root); return on ? on.dataset.c : nextColour(); };
 // ------------------------------------------------------------------ a horse's tags and notes log (right-hand side of its Fans, sponsors & notes tab)

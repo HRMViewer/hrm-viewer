@@ -1741,7 +1741,6 @@ table.data.cl-compact { font-size: 0.93em; }
 .np-box dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; font-size: var(--fs-sm); }
 .np-box dt { color: var(--muted); }
 .np-box dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.np-cols { columns: 3 300px; column-gap: 30px; column-rule: 1px solid var(--line); }
 .np-sec { break-inside: avoid; margin: 0 0 20px; }
 .np-list { list-style: none; margin: 0; padding: 0; font-family: var(--np-serif); font-size: 14.5px; line-height: 1.45; }
 .np-list li { padding: 6px 0; border-bottom: 1px dotted var(--line); }
@@ -1832,7 +1831,6 @@ html.dark .gz { --gz-rule: #c9d3e3; }
 .na-sales, .na-honours { --acc: var(--g1); } .na-staff { --acc: var(--blue); } .na-vets { --acc: var(--red); }
 .gz-lead-fig .nw-big { font-size: 64px; }
 /* Results & lists: the agate pages */
-.gz-lists .np-cols { columns: 3 300px; column-gap: 30px; column-rule: 1px solid var(--line); }
 .gz-lists .np-sec h2, .gz-board h4 { font-family: var(--gz-head); font-weight: 700; font-size: 19px; margin: 0 0 6px; padding: 0 0 4px; border-bottom: 2px solid var(--gz-rule);
   text-transform: none; letter-spacing: 0; color: var(--ink); }
 .gz-lists .np-list { font: 13.5px/1.45 var(--gz-text); }

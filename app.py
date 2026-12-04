@@ -158,7 +158,9 @@ def write_json(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
-    os.replace(tmp, path)
+    # (16.13.5) Windows can hold the file for a moment (a virus scanner, another reader): a load once failed at the very end
+    # over that, so wait and try again rather than give up
+    replace_retry(tmp, path)
 
 
 def qident(name):
@@ -360,13 +362,14 @@ def warm_up(delay=1.0):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         # the Stables pages come before People overview (16.7.11): that one reads every race result and takes a while,
         # and anything clicked while it runs waits behind it
-        pages = ["home", "meetings", "horses", "races", "races?when=upcoming", "stables", "stable_rankings", "stable_table"]
+        pages = ["home", "meetings", "horse_table", "races", "races?when=upcoming", "stables", "stable_rankings", "stable_table"]
         if META.get("player_stable_id"):
             ps = META["player_stable_id"]
             pages += ["stable/%s" % ps, "stable_more/%s" % ps, "horse_table?stable=%s" % ps, "stable_races/%s" % ps, "stable_courses/%s" % ps, "stable_breeding/%s" % ps,
+                      "stable_horses/%s" % ps, "stable_horses/%s?scope=yours" % ps,
                       # your stable's money pages, alone and for its whole ownership group
                       "stable_finance/%s" % ps, "stable_finance/%s?group=1" % ps, "stable_horse_money/%s" % ps, "stable_horse_money/%s?group=1" % ps]
-        pages += ["news", "people", "people_overview", "awards", "courses", "pedigrees", "pedigrees?kind=dams", "pedigrees?kind=damsires", "horse_table", "tables"]
+        pages += ["news", "people", "people_overview", "awards", "courses", "pedigrees", "pedigrees?kind=dams", "pedigrees?kind=damsires", "tables"]
         if META.get("player_id"):
             pages.append("person/%s" % META["player_id"])
         for pg in pages:
@@ -1951,7 +1954,7 @@ def news_range(con, q, spans=("day", "week", "month", "year", "days")):
     gd, last = news_last(con)
     eod = lambda t: int(t // 86400) * 86400 + 86399
     day = lambda v: calendar.timegm(time.strptime(v, "%Y-%m-%d"))
-    ymd = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t))
+    ymd = lambda t: time.strftime("%Y-%m-%d", gmt(t))
     span = q.get("span") if q.get("span") in spans else "week"
     latest = eod(last)
     to = latest
@@ -1962,7 +1965,7 @@ def news_range(con, q, spans=("day", "week", "month", "year", "days")):
             pass
     n, partial = None, False
     if span in ("month", "year"):
-        y, m = time.gmtime(to)[:2]
+        y, m = gmt(to)[:2]
         start = calendar.timegm((y, m if span == "month" else 1, 1, 0, 0, 0))
         nxt = calendar.timegm((y + (m == 12 if span == "month" else 1), (m % 12 + 1) if span == "month" else 1, 1, 0, 0, 0))
         frm, end = start - 1, nxt - 1
@@ -4013,7 +4016,7 @@ def api_auction_house_finances(con, hid):
         return out
     gd = META.get("game_date") or time.time()
     w0 = course_window_start(gd)
-    py, pm = time.gmtime(w0)[:2]
+    py, pm = gmt(w0)[:2]
     p0 = calendar.timegm((py - 1, pm, 1, 0, 0, 0))
     # month keys for the last 12 months
     keys = []
@@ -4031,7 +4034,7 @@ def api_auction_house_finances(con, hid):
                 where transaction_%s_entity_type='auction_house' and transaction_%s_entity_id=?""" % (side, side), (hid,)):
             if ts is None:
                 continue
-            yr = time.gmtime(ts)[0]
+            yr = gmt(ts)[0]
             yb = years.setdefault(yr, dict(_ah_bucket(), year=yr, summary_in=0.0, summary_out=0.0))
             if typ == "Yearly Summary":
                 summary_years.add(yr)
@@ -4041,7 +4044,7 @@ def api_auction_house_finances(con, hid):
             if ts > gd:
                 continue
             if ts >= w0:
-                mk = "%04d-%02d" % time.gmtime(ts)[:2]
+                mk = "%04d-%02d" % gmt(ts)[:2]
                 if mk in months:
                     _ah_add(months[mk], side, typ, amount)
                 _ah_add(out["last12"], side, typ, amount)
@@ -4051,7 +4054,7 @@ def api_auction_house_finances(con, hid):
         b["profit"] = b["income"] - b["expenses"]
     out["months12"] = [months[k] for k in keys]
     # the 12 months before are only comparable when the game still keeps them in detail
-    out["prev12"]["complete"] = not any(yr in summary_years for yr in range(time.gmtime(p0)[0], time.gmtime(w0 - 1)[0] + 1))
+    out["prev12"]["complete"] = not any(yr in summary_years for yr in range(gmt(p0)[0], gmt(w0 - 1)[0] + 1))
     for yr in sorted(years):
         b = years[yr]
         if yr in summary_years:      # a yearly total stands for the whole year (any detail kept from earlier loads is only part of it)
@@ -4488,7 +4491,7 @@ def season_start(q):
 
 def season_key(ts, ss):
     """The season a date falls in, by the year it starts."""
-    t = time.gmtime(ts)
+    t = gmt(ts)
     return t.tm_year if (t.tm_mon, t.tm_mday) >= ss else t.tm_year - 1
 
 
@@ -4568,7 +4571,7 @@ def api_jockey_season(con, pid, q):
            "stables": group(cur, lambda r: r["stable_id"], lambda k: sn.get(k))[:15]}
     months = {}
     for r in cur:
-        m = int(time.strftime("%m", time.gmtime(r["date"])))
+        m = int(time.strftime("%m", gmt(r["date"])))
         s = months.setdefault(m, {"month": m, "rides": 0, "wins": 0})
         s["rides"] += 1
         s["wins"] += r["rank"] == 1
@@ -5801,6 +5804,13 @@ PO_PAGE = 25         # people per page when showing everyone
 EPOCH = datetime.datetime(1970, 1, 1)
 
 
+def gmt(ts):
+    """time.gmtime that also works on Windows for dates before 1970 (16.13.5: it raises "[Errno 22] Invalid argument" there)."""
+    if ts is None:
+        return time.gmtime()        # (as time.gmtime(None): now)
+    return (EPOCH + datetime.timedelta(seconds=ts)).timetuple()
+
+
 def utc_year(ts):
     """Calendar year (UTC) of a game timestamp. Works for dates before 1970 too: Windows' time.gmtime and
     utcfromtimestamp refuse negative timestamps ("[Errno 22] Invalid argument"), and saves have races back to the 1800s."""
@@ -6840,7 +6850,7 @@ COURSE_EXPENSE_LABEL = {"Prize": "Prize money", "Operating Expenses": "Operating
 
 def course_window_start(gd):
     """The start of "the last 12 months" on racecourse pages: the first day of the month 11 months before the game date."""
-    y, m = time.gmtime(gd)[:2]
+    y, m = gmt(gd)[:2]
     m -= 11
     while m < 1:
         m += 12
@@ -6851,7 +6861,7 @@ def course_window_start(gd):
 def course_months(con, cids, gd, back=0):
     """The 12 calendar months up to the game date (or the 12 before that, back=1), month by month, summed over the
     given racecourses: income and expenses by type (by the month the money was paid), meetings and races."""
-    gy, gm = time.gmtime(gd)[:2]
+    gy, gm = gmt(gd)[:2]
     gm -= 12 * back
     months = []
     for k in range(11, -1, -1):
@@ -6899,7 +6909,7 @@ def course_prev_complete(con, cids, gd):
     """Whether the 12 months before "the last 12 months" are still kept payment by payment for these racecourses
     (not folded into the game's yearly totals), so comparing with them is fair."""
     lo = course_window_start(gd)
-    y0, y1 = time.gmtime(lo)[0] - 1, time.gmtime(lo - 1)[0]
+    y0, y1 = gmt(lo)[0] - 1, gmt(lo - 1)[0]
     ids = ",".join(str(int(c)) for c in cids) or "0"
     a, b = calendar.timegm((y0, 1, 1, 0, 0, 0)), calendar.timegm((y1 + 1, 1, 1, 0, 0, 0))
     n = con.execute("""select count(*) from transactions where transaction_type='Yearly Summary' and transaction_date >= ? and transaction_date < ?
@@ -7031,7 +7041,7 @@ def course_breakdown(con, cids, gd, years=None):
         out = []
         if lo12 <= t <= gd:
             out.append(periods["last12"])
-        y = str(time.gmtime(t)[0])
+        y = str(gmt(t)[0])
         if y in periods and t <= gd:
             out.append(periods[y])
         return out
@@ -7185,7 +7195,7 @@ def api_course_finances(con, cid):
     out["months12"] = course_months(con, [cid], gd)
     prev = months_total(course_months(con, [cid], gd, back=1))
     # the comparison only counts when the game still keeps those months' payments in detail
-    py0, py1 = time.gmtime(course_window_start(gd))[0] - 1, time.gmtime(course_window_start(gd) - 1)[0]
+    py0, py1 = gmt(course_window_start(gd))[0] - 1, gmt(course_window_start(gd) - 1)[0]
     prev["complete"] = all(years.get(y, {}).get("itemised", True) and not years.get(y, {}).get("summary") for y in range(py0, py1 + 1))
     out["prev12"] = prev
     league = course_league(con, gd)
@@ -10221,7 +10231,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.4"
+VERSION = "16.13.5"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

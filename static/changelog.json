@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.13.5",
+    "date": "2026-12-04",
+    "title": "Tidy-up: steadier loading, older dates on Windows, Stable horses ready at launch",
+    "changes": [
+      "Loading a save no longer fails at the very end when Windows holds the database's info file for a moment (a virus scanner or another program reading it): the viewer waits and tries again.",
+      "Dates before 1970 no longer stop a page opening on Windows in the last few places that could still trip on them (racecourse finances, seasons, monthly figures and the news).",
+      "Stable horses (both views) is worked out in the background when the viewer opens, like your other stable pages, so it opens at once; the retired All horses page isn't any more.",
+      "Code tidy-up: leftover code from earlier versions removed, and every page checked for errors."
+    ]
+  },
+  {
     "version": "16.13.4",
     "date": "2026-12-04",
     "title": "Horse table: every row gets a number · Stable horses: clearer switches, Home-bred tags, Win %",
