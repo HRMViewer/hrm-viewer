@@ -13,6 +13,11 @@ on:
     branches: [main]
     paths: ["app.py", "static/**", "desktop/**", "tools/**", ".github/workflows/*.yml"]
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Build the Mac download too (untick to add only the Windows/Linux downloads a release is missing)"
+        type: boolean
+        default: true
   schedule:
     - cron: "17 */4 * * *"   # adds a download a release went out without (does nothing when all are there)
 
@@ -40,6 +45,7 @@ jobs:
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
+          NO_MAC: ${{ github.event_name == 'workflow_dispatch' && inputs.mac == false }}
         run: |
           V=$(python3 -c "import re;print(re.search(r'^VERSION = \"([^\"]+)\"', open('app.py').read(), re.M).group(1))")
           echo "version=$V" >> "$GITHUB_OUTPUT"
@@ -52,6 +58,7 @@ jobs:
             echo "v$V is out with: $have"
             mac=true; linux=true
             echo "$have" | grep -q -- "-mac.zip$" && mac=false
+            [ "$NO_MAC" = "true" ] && mac=false     # a manual run told to leave the Mac download for later
             echo "$have" | grep -q -- "-linux.tar.gz$" && linux=false
             echo "mac=$mac" >> "$GITHUB_OUTPUT"; echo "linux=$linux" >> "$GITHUB_OUTPUT"
             if [ $mac = false ] && [ $linux = false ]; then echo "new=no" >> "$GITHUB_OUTPUT"; else echo "new=add" >> "$GITHUB_OUTPUT"; fi
