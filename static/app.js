@@ -264,6 +264,12 @@ function grade(t) {
   if (t === "listed") return `<span class="badge listed" title="Listed race (black-type, below Group 3)">Listed</span>`;
   return `<span class="badge">${esc(String(t).replace("_2yo", " 2yo").replace("_", " "))}</span>`;
 }
+// 16.13: racing codes. Flat is the usual, so only harness and steeplechase races get a tag next to their name
+const CODE_NAMES = { flat: "Flat", harness: "Harness", steeplechase: "Steeplechase" };
+const codeTag = (c) => (c === "harness" ? ' <span class="badge code-harness" title="Harness race">Harness</span>' : c === "steeplechase" ? ' <span class="badge code-steeple" title="Steeplechase">Steeplechase</span>' : "");
+// the codes a horse has run in (["flat"], ["flat", "steeplechase"]...): "Flat", "Flat & Steeplechase"; unraced is "—"
+const horseCodes = (cs) => ((cs || []).length ? cs.map((c) => CODE_NAMES[c] || c).join(" &amp; ") : '<span class="muted">—</span>');
+const CODE_OPTS = (any) => [["", any], ["flat", "Flat"], ["harness", "Harness"], ["steeplechase", "Steeplechase"]];
 const realId = (id) => id !== null && id !== undefined && id !== 0 && id !== -1 && id !== "";
 const link = (type) => (id, name, fallback = "—") =>
   realId(id) ? `<a href="#/${type}/${id}">${esc(name || `#${id}`)}</a>` : name ? esc(name) : fallback;
@@ -901,7 +907,7 @@ const PAGES = {
     }));
   } }),
   auctions: auctionsPage, auction: (r) => auctionPage(r.parts[1]), "auction-houses": auctionHousesPage, "auction-house": (r) => (r.parts[2] === "finances" ? auctionHouseFinancePage(r.parts[1]) : auctionHousePage(r.parts[1])), assets: assetsPage,
-  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : stablePage(r.parts[1])), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
+  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : r.parts[2] === "breeding" ? stableBreedingPage(r) : stablePage(r.parts[1])), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
     : r.parts[2] === "dynasty" ? personDynastyPage(r) : r.parts[2] === "lifespans" ? personLifespansPage(r) : r.parts[2] === "season" ? jockeySeasonPage(r) : personPage(r.parts[1])),
     { after: (r) => (r.parts[2] === "tree" ? tcInit() : r.parts[2] === "dynasty" ? dtInit() : null) }),
   "custom-tables": Object.assign((r) => customTablesPage(r), { after: (r) => customTablesPage.after(r) }),
@@ -2156,7 +2162,7 @@ async function homePage() {
     html += `<div class="grid cols-2">` + panel("Your recent rides", table(rideCols, d.my_rides, { rowClass: (r) => (r.rank === 1 ? "win" : ""), empty: "No rides yet." }), `<a href="#/person/${me.id}">All rides</a>`);
     html += panel("Your upcoming rides", table([
       { h: "Date", cls: "nowrap", f: (r) => fDateTime(r.race_time) },
-      { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+      { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
       { h: "Horse", f: (r) => L.horse(r.horse_id, r.horse) },
       { h: "Course", f: (r) => L.course(r.course_id, r.course) },
     ], d.my_upcoming, { empty: "No upcoming rides booked." })) + `</div><div style="height:16px"></div>`;
@@ -2174,13 +2180,13 @@ async function homePage() {
   }
   html += panel("Latest Group 1 & 2 results", table([
     { h: "Date", cls: "nowrap", f: (r) => fDate(r.race_time) },
-    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
     { h: "Course", f: (r) => L.course(r.course_id, r.course) },
     { h: "Winner", f: (r) => L.horse(r.winner_id, r.winner_name) },
   ], d.recent_big), `<a href="#/races?type=G1">All G1s</a>`);
   html += panel("Upcoming Group 1s", table([
     { h: "Date", cls: "nowrap", f: (r) => fDate(r.race_time) },
-    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
     { h: "Course", f: (r) => L.course(r.course_id, r.course) },
     { h: "Purse", cls: "num", f: (r) => fMoneyShort(r.purse) },
     { h: "Entries", cls: "num", f: (r) => fNum(r.entries) },
@@ -2512,10 +2518,11 @@ async function horsesPage(route) {
   return listPage({
     title: "Horses", noun: "horses", endpoint: "horses", defaultSort: "earnings", ascDefault: ["name"], rankCol: true,
     filters: (q) => searchBox(q, "Search horses") + statusSeg("horse", q, "alive") +
-      select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) + select("tag", q, tagFilterOpts()),
+      select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) + select("code", q, CODE_OPTS("Any code")) + select("tag", q, tagFilterOpts()),
     cols: [
       { h: "Name", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}${horseTagsHtml(r.id, true, r.auto)}` },
       { h: "Sex", f: (r) => esc(r.gender) },
+      { h: '<span data-tip="The kinds of race it has run: flat, harness, steeplechase">Code</span>', f: (r) => horseCodes(r.codes) },
       { h: "Age", cls: "num", sort: "birth", f: (r) => fNum(age(r.birth, r.died)) },
       { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable_name) },
       { h: "Rating", cls: "num", sort: "rating", f: (r) => fNum(r.rating) },
@@ -2528,6 +2535,16 @@ async function horsesPage(route) {
   }, route);
 }
 
+// 16.13: its starts by code, under its Starts tile, when it has run anything but flat races
+const codeSplit = (c) => (c && (c.harness || c.steeplechase) ? `<br>${["flat", "harness", "steeplechase"].filter((x) => c[x]).map((x) => `${CODE_NAMES[x]} ${fNum(c[x])}`).join(" · ")}` : "");
+// 16.13: what it races (from its starts): "Flat", "Harness", "Steeplechase", or a mix with the starts in each
+function horseCodeLine(c) {
+  if (!c) return "";
+  const k = ["flat", "harness", "steeplechase"].filter((x) => c[x] > 0);
+  if (!k.length) return "";
+  const tip = k.map((x) => `${CODE_NAMES[x]}: ${fNum(c[x])} start${c[x] === 1 ? "" : "s"}`).join(" · ");
+  return ` · <span data-tip="${tip}">${k.length === 1 ? CODE_NAMES[k[0]] + " racer" : k.map((x) => CODE_NAMES[x]).join(" &amp; ")}</span>`;
+}
 // a horse's page heading and its tabs (Overview · Awards)
 function horseHead(d, on) {
   const h = d.horse, id = h.horse_horse_id;
@@ -2537,7 +2554,7 @@ function horseHead(d, on) {
   // the main photo is the horse's profile picture, next to its name
   return `<div class="page-head"><div class="hp-head">${pic ? `<img class="hp-avatar" src="${pic}" alt="${esc(h.horse_name)}" data-gallery="${h.horse_horse_id}" data-gname="${esc(h.horse_name)}" data-tip="Open the gallery">` : ""}<div><div class="crumb"><a href="#/horses">Horses</a></div>
     <h1>${esc(h.horse_name)} ${dead ? '<span class="badge dead">Deceased</span>' : ""}${removedBadge(d)}<span class="hn-head" id="hn-head">${horseTagsHtml(id, false)}</span></h1>
-    <div class="sub">${a !== null ? a + "yo " : ""}${esc(h.horse_color || "")} ${esc((h.horse_gender || "").toLowerCase())} · ${esc(h.horse_breed || "")}
+    <div class="sub">${a !== null ? a + "yo " : ""}${esc(h.horse_color || "")} ${esc((h.horse_gender || "").toLowerCase())} · ${esc(h.horse_breed || "")}${horseCodeLine(d.codes)}
     · Foaled ${fDate(h.horse_birth_date)}${dead ? ` · Died ${fDate(h.horse_deceased_date)} ${esc(h.horse_death_cause || "")}` : ""}
     ${d.stable ? ` · ${L.stable(d.stable.id, d.stable.name)}` : ""}</div>${(d.traits || []).length ? `<div class="hp-traits">${chips(d.traits)}</div>` : ""}${removedNote(d)}</div></div>
     <div style="display:flex;gap:8px"><button class="btn" data-gallery="${h.horse_horse_id}" data-gname="${esc(h.horse_name)}">${ICON_PHOTO}${pic ? "Gallery" : "Add photos"}</button></div></div>
@@ -2713,7 +2730,7 @@ async function jockeySeasonPage(route) {
       <div class="small muted" style="margin-top:6px"><span class="ms-key r"></span> rides <span class="ms-key w"></span> wins</div>`)}</div>`;
   }
   html += `<div class="grid cols-2" style="margin-top:16px">${panel(`Booked rides <span class="muted small">${fNum((s.upcoming || []).length)}</span>`, table([
-      { h: "Date", cls: "nowrap", f: (r) => fDate(r.race_time) }, { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+      { h: "Date", cls: "nowrap", f: (r) => fDate(r.race_time) }, { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
       { h: "Course", f: (r) => L.course(r.course_id, r.course) }, { h: "Horse", f: (r) => L.horse(r.horse_id, r.horse) }, { h: "For", f: (r) => L.stable(r.stable_id, r.stable) },
     ], s.upcoming || [], { empty: "No rides booked." }), "Races they're down to ride in")}
     ${panel(`Ride offers <span class="muted small">${fNum((s.offers || []).length)}</span>`, table([
@@ -3008,7 +3025,7 @@ async function horsePage(id) {
   if (ent.length) {
     html += `<div style="margin-top:16px">${panel("Upcoming races", table([
       { h: "Date", cls: "nowrap", f: (r) => fDateTime(r.race_time) },
-      { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+      { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
       { h: "Course", f: (r) => L.course(r.course_id, r.course) },
       { h: "Distance", cls: "num", f: (r) => fDist(r.distance) },
       { h: "Jockey", f: (r) => L.person(r.jockey_id, r.jockey) },
@@ -3038,7 +3055,7 @@ async function horsePage(id) {
     { h: "Time", cls: "num", f: (r) => `<b>${fTime(r.time)}</b>` },
     { h: "Improved by", cls: "num", f: (r) => (isNum(r.prev_best) ? `${(r.prev_best - r.time).toFixed(2)}s` : '<span class="muted">first</span>') },
     { h: "Set", cls: "nowrap", f: (r) => fDate(r.date) },
-    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+    { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
     { h: "Jockey", f: (r) => L.person(r.jockey_id, r.jockey) },
   ];
   const trHeld = held.length ? table(trCols.concat([{ h: "Standing for", cls: "num", f: (r) => fDays(Math.max(0, Math.floor((GD() - r.date) / 86400))) }]), held)
@@ -3164,7 +3181,7 @@ async function horseHealthPage(id) {
 // a horse's race record: the columns used by Last 5 starts (Overview) and the Races & trials tab
 const raceRecordCols = () => [
   { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) },
-  { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name, '<span class="muted">Historic race</span>')} ${grade(r.race_type)}` },
+  { h: "Race", f: (r) => `${L.race(r.race_id, r.race_name, '<span class="muted">Historic race</span>')} ${grade(r.race_type)}${codeTag(r.code)}` },
   { h: "Course", f: (r) => L.course(r.course_id, r.course) },
   { h: "Distance", cls: "num", f: (r) => fDist(r.distance) },
   { h: "Pos", f: (r) => pos(r.rank, r.runners) },
@@ -3266,7 +3283,7 @@ async function horseRacesPage(id) {
   const anyRevealed = sess.some((s) => isNum(s.speed) || isNum(s.stamina)), anyHarness = sess.some((s) => s.harness);
   let html = horseHead(d, "races");
   html += tiles([
-    ["Starts", fNum(res.length), res.length ? `${fNum(wins)}-${fNum(seconds)}-${fNum(thirds)} · strike rate ${pct(wins, res.length)}` : "No races yet"],
+    ["Starts", fNum(res.length), res.length ? `${fNum(wins)}-${fNum(seconds)}-${fNum(thirds)} · strike rate ${pct(wins, res.length)}${codeSplit(d.codes)}` : "No races yet"],
     ["Prize money", fMoneyShort(res.reduce((a, r) => a + (+r.prize || 0), 0)), "From its race record"],
     ["Last start", res.length ? fDate(res[0].date) : "—", res.length ? `${isNum(res[0].rank) ? ord(res[0].rank) : "—"}${res[0].runners ? ` of ${res[0].runners}` : ""} · ${esc(res[0].race_name || "Historic race")}` : ""],
     ["Trial sessions", fNum(sess.length), sess.length ? `${fNum(tr.length)} timed runs` : "None recorded"],
@@ -3694,12 +3711,13 @@ async function racesPage(route) {
     title: "Races", noun: "races", endpoint: "races", defaultSort: "date", ascDefault: ["name"],
     filters: (q) => searchBox(q, "Search races") +
       seg("when", q, [["past", "Results"], ["upcoming", "Upcoming"], ["all", "All"]], "past") +
-      select("type", q, [["", "Any type"], ["G1", "Group 1"], ["G2", "Group 2"], ["G3", "Group 3"], ["listed", "Listed"], ["stakes", "Stakes"], ["open", "Open"], ["allowance", "Allowance"], ["juvenile", "Juvenile"], ["maiden", "Maiden"], ["maiden_2yo", "Maiden 2yo"]]) +
+      select("type", q, [["", "Any type"], ["G1", "Group 1"], ["G2", "Group 2"], ["G3", "Group 3"], ["listed", "Listed"], ["stakes", "Stakes"], ["open", "Open"], ["allowance", "Allowance"], ["juvenile", "Juvenile"], ["maiden", "Maiden"], ["maiden_2yo", "Maiden 2yo"]]) + select("code", q, CODE_OPTS("Any code")) +
       (q.course ? `<span class="chip">Course #${esc(q.course)} <a href="${hashFor(["races"], { ...q, course: "" })}">✕</a></span>` : ""),
     cols: [
       { h: "Date", sort: "date", cls: "nowrap", f: (r) => fDateTime(r.race_time) },
-      { h: "Race", sort: "name", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+      { h: "Race", sort: "name", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
       { h: "Course", f: (r) => L.course(r.course_id, r.course) },
+      { h: "Code", f: (r) => (r.code ? esc(CODE_NAMES[r.code] || r.code) : "—") },
       { h: "Distance", sort: "distance", cls: "num", f: (r) => fDist(r.distance) },
       { h: "Purse", sort: "purse", cls: "num", f: (r) => fMoney(r.purse) },
       { h: "Winner", f: (r) => L.horse(r.winner_id, r.winner_name, '<span class="muted">—</span>') },
@@ -3838,7 +3856,7 @@ async function racePage(id) {
   const res = d.results || [];
   const winTime = res.length && isNum(res[0].time) ? res[0].time : null;
   let html = `<div class="page-head"><div><div class="crumb"><a href="#/races">Races</a></div>
-    <h1>${esc(r.races_race_name || "Race")} ${grade(r.races_type_of_race)}</h1>
+    <h1>${esc(r.races_race_name || "Race")} ${grade(r.races_type_of_race)}${codeTag(d.code)}</h1>
     <div class="sub">${fDateTime(r.races_race_date_time)} · ${d.course ? L.course(d.course.id, d.course.name) : "—"}${d.course && d.course.country ? ", " + esc(d.course.country) : ""}
     · Race ${fNum(r.races_race_number)} · ${fDist(r.races_distance)} ${esc(r.races_track || "")}</div></div></div>`;
   html += tiles([
@@ -3857,7 +3875,7 @@ async function racePage(id) {
   const prizes = [1, 2, 3, 4, 5].map((i) => [ord(i), fMoney(r["races_prize_money_" + i])]);
   html += `<div class="grid cols-3" style="margin-top:16px">
     ${panel("Conditions", kv([
-      ["Type", grade(r.races_type_of_race) || "—"], ["Sex", esc(r.races_gender_restriction || "Open")], ["Breed", esc(r.races_breed_restriction || "Open")],
+      ["Type", grade(r.races_type_of_race) || "—"], ["Code", esc(CODE_NAMES[d.code] || "Flat")], ["Sex", esc(r.races_gender_restriction || "Open")], ["Breed", esc(r.races_breed_restriction || "Open")],
       ["Min rating", fNum(r.races_min_rating)], ["Maiden only", r.races_maiden_only ? "Yes" : "No"], ["Max runners", fNum(r.races_max_participants)],
       ["Entry fee", fMoney(r.races_entrance_fee)], ["Track", esc(r.races_track || "—")],
     ]))}
@@ -3865,7 +3883,7 @@ async function racePage(id) {
     ${panel("Race card", table([
       { h: "#", f: (x) => fNum(x.number) },
       { h: "Time", cls: "nowrap", f: (x) => { const t = new Date(x.time * 1000); return isNum(x.time) ? `${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")}` : "—"; } },
-      { h: "Race", f: (x) => (String(x.id) === String(id) ? `<b>${esc(x.name)}</b>` : L.race(x.id, x.name)) + " " + grade(x.race_type) },
+      { h: "Race", f: (x) => (String(x.id) === String(id) ? `<b>${esc(x.name)}</b>` : L.race(x.id, x.name)) + " " + grade(x.race_type) + codeTag(x.code) },
     ], d.card))}</div>`;
   const hist = d.history || [];
   const pastW = hist.filter((x) => x.winner_id);
@@ -3943,7 +3961,7 @@ async function meetingPage(id) {
     let body = runnerTable({ race_id: r.race_id, race_time: r.race_time, distance: r.distance }, res.length ? res : r.entries || [], res.length ? "results" : "entries");
     if ((r.sectionals || []).length) body += `<details class="secbox" open><summary>Sectionals <span class="muted small">· fastest sections and every runner's splits</span></summary>
       ${fastestSections(r.sectionals, r.distance)}${sectionalsTable(r.sectionals, r.distance)}<div class="help" style="margin-top:6px">${SEC_NOTE}</div></details>`;
-    html += `<div style="margin-top:16px" id="race-${r.race_id}">` + panel(`R${fNum(r.number)} · ${hm(r.race_time)} · ${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}`,
+    html += `<div style="margin-top:16px" id="race-${r.race_id}">` + panel(`R${fNum(r.number)} · ${hm(r.race_time)} · ${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}`,
       body, `${fDist(r.distance)} ${esc(r.track || "")} · ${fMoney(r.purse)} · <a href="#/race/${r.race_id}">Race page</a>`) + `</div>`;
   }
   return html;
@@ -4025,7 +4043,7 @@ function stableHead(d, on) {
       return mg.length ? ` · Manager ${mg.map((x) => `${L.person(x.id, x.name)}${x.id === (STATUS.meta || {}).player_id ? ' <span class="badge good">You</span>' : ""}`).join(", ")}` : "";
     })()}${d.city ? ` · ${esc(d.city.city)}, ${esc(d.city.country)}` : ""} · Founded ${fDate(s.stable_founded_date)}</div>${removedNote(d)}</div>
     <div style="display:flex;gap:8px"><a class="btn primary" href="#/stable/${id}/races">Every race</a><a class="btn" href="#/horses?stable=${id}&status=all">All horses ever</a></div></div>
-    <div class="subtabs"><a href="#/stable/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/stable/${id}/financials" class="${on === "financials" ? "on" : ""}">Financials</a><a href="#/stable/${id}/horse-money" class="${on === "horse-money" ? "on" : ""}">Horse finances</a><a href="#/stable/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>${(d.racecourses_owned || []).length || on === "racecourses" ? `<a href="#/stable/${id}/racecourses" class="${on === "racecourses" ? "on" : ""}">Racecourses <span class="tab-n">${fNum((d.racecourses_owned || []).length)}</span></a>` : ""}${d.auction_n || on === "auctions" ? `<a href="#/stable/${id}/auctions" class="${on === "auctions" ? "on" : ""}">Auctions</a>` : ""}<a href="#/stable/${id}/shares" class="${on === "shares" ? "on" : ""}">Ownership &amp; shares</a></div>`;
+    <div class="subtabs"><a href="#/stable/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/stable/${id}/financials" class="${on === "financials" ? "on" : ""}">Financials</a><a href="#/stable/${id}/horse-money" class="${on === "horse-money" ? "on" : ""}">Horse finances</a><a href="#/stable/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>${(d.racecourses_owned || []).length || on === "racecourses" ? `<a href="#/stable/${id}/racecourses" class="${on === "racecourses" ? "on" : ""}">Racecourses <span class="tab-n">${fNum((d.racecourses_owned || []).length)}</span></a>` : ""}${d.breeding_n || on === "breeding" ? `<a href="#/stable/${id}/breeding" class="${on === "breeding" ? "on" : ""}">Breeding</a>` : ""}${d.auction_n || on === "auctions" ? `<a href="#/stable/${id}/auctions" class="${on === "auctions" ? "on" : ""}">Auctions</a>` : ""}<a href="#/stable/${id}/shares" class="${on === "shares" ? "on" : ""}">Ownership &amp; shares</a></div>`;
 }
 // the stable's money charts (moved here from the Overview tab in 10.2): same data, now on a log scale
 const STABLE_LOG = { scale: "auto", logC: 1000, yFmt: fMoneyShort, tipFmt: fMoney };
@@ -6166,7 +6184,7 @@ async function courseRacesPage(route) {
       select("type", q, [["", "Any type"], ["G1", "Group 1"], ["G2", "Group 2"], ["G3", "Group 3"], ["listed", "Listed"], ["stakes", "Stakes"], ["open", "Open"], ["allowance", "Allowance"], ["juvenile", "Juvenile"], ["maiden", "Maiden"]]),
     cols: [
       { h: "Date", sort: "date", cls: "nowrap", f: (r) => fDateTime(r.race_time) },
-      { h: "Race", sort: "name", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}` },
+      { h: "Race", sort: "name", f: (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}` },
       { h: "Distance", sort: "distance", cls: "num", f: (r) => fDist(r.distance) },
       { h: "Purse", sort: "purse", cls: "num", f: (r) => fMoney(r.purse) },
       { h: upcoming ? "Entries" : "Runners", cls: "num", f: (r) => (r.runners ? fNum(r.runners) : '<span class="muted">—</span>') },
@@ -6322,6 +6340,73 @@ function incomeStack(rows) {
   const names = Object.keys(INCOME_COLOR).concat(["Other"]);
   return names.map((n) => ({ name: n, color: INCOME_COLOR[n] || "var(--viz-other)",
     values: rows.map((r) => Object.entries(r.income_cats || {}).reduce((a, [c, v]) => a + (incomeGroup(c) === n ? v : 0), 0)) }));
+}
+
+// ------------------------------------------------------------------ 16.13: a stable's Breeding tab
+// (shown when the stable has built a breeding facility: every horse of its that has had a foal, is at stud, in foal or on its
+// breeding list, with its offspring's record, like the
+// game's own breeding list, and the most successful foals of its dams and of its sires)
+async function stableBreedingPage(route) {
+  const id = route.parts[1], q = route.q || {};
+  const [d, b] = await Promise.all([api("stable/" + id), api("stable_breeding/" + id)]);
+  let html = stableHead(d, "breeding");
+  const fac = b.facilities || [], all = b.horses || [];
+  if (!fac.length && !all.length) return html + panel("Breeding", '<div class="empty">This stable hasn\'t built a breeding facility.</div>');
+  const show = q.show || "all";
+  const list = all.filter((r) => (show === "sires" ? r.male : show === "dams" ? !r.male : true));
+  const sires = all.filter((r) => r.male), dams = all.filter((r) => !r.male);
+  const sum = (xs, k) => xs.reduce((a, r) => a + (r[k] || 0), 0);
+  html += tiles([
+    ["Breeding facilities", fNum(fac.reduce((a, f) => a + (f.n || 0), 0)), fac.map((f) => esc(nice(f.type))).join(" · ") || "None built"],
+    ["Stallions", fNum(sires.length), `${fNum(sires.filter((r) => r.at_stud).length)} at stud`],
+    ["Broodmares", fNum(dams.length), `${fNum(dams.filter((r) => r.in_foal).length)} in foal`],
+    ["Foals", fNum(sum(all, "foals")), `${fNum(sum(all, "winners"))} winners`],
+    ["Stud fees earned", fMoneyShort(sum(sires, "fees")), "By its stallions, all time"],
+    ["Offspring G1 wins", fNum(sum(all, "g1")), `${fMoneyShort(sum(all, "earnings"))} earned by offspring`],
+  ]);
+  const ped = (r) => `<a href="#/horse/${r.id}/pedigree" data-tip="Open ${esc(r.name)}'s pedigree and offspring">${esc(r.name)}</a>`;
+  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? '<span class="badge">In foal</span>' : "",
+    !r.at_stud && !r.in_foal && r.listed ? '<span class="badge" title="On the breeding list in the game">Breeding list</span>' : ""].filter(Boolean).join(" ");
+  const money0 = (v) => (v ? fMoneyShort(v) : '<span class="muted">$0</span>');
+  const n0 = (v) => (v ? fNum(v) : '<span class="muted">0</span>');
+  const filters = `<div class="filters">${viewSeg("show", q, [["all", `All <span class="muted small">${fNum(all.length)}</span>`], ["sires", `Stallions <span class="muted small">${fNum(sires.length)}</span>`], ["dams", `Mares <span class="muted small">${fNum(dams.length)}</span>`]], "all")}</div>`;
+  html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>Breeding horses <span class="muted small">${fNum(list.length)}</span></h2>
+    <span class="note">Click a name for its pedigree and every foal · click a heading to sort</span></div>${filters}${table([
+    { h: "Horse", f: (r) => `${ped(r)} ${status(r)}` },
+    { h: "Sex", f: (r) => esc(r.gender || r.sex || "—") },
+    { h: "Age", cls: "num", f: (r) => ageAt(r.birth, GD()) },
+    { h: "Coat colour", f: (r) => esc(r.color || "—") },
+    { h: "Stud fee", cls: "num", f: (r) => (r.stud_fee ? fMoneyShort(r.stud_fee) : '<span class="muted">—</span>') },
+    { h: "Fees earned", cls: "num", f: (r) => (r.male ? money0(r.fees) : '<span class="muted">—</span>') },
+    { h: '<span data-tip="Average Earnings Index: what its runners earned, against the average runner born the same year (same breed). 1.00 is average, 2.00 twice it.">AEI</span>', cls: "num", f: (r) => (isNum(r.aei) ? fNum(r.aei, 2) : '<span class="muted">—</span>') },
+    { h: "Offspring earnings", cls: "num", f: (r) => money0(r.earnings) },
+    { h: "Avg per foal", cls: "num", f: (r) => money0(r.avg) },
+    { h: "Foals", cls: "num", f: (r) => n0(r.foals) },
+    { h: "Runners", cls: "num", f: (r) => n0(r.runners) },
+    { h: "Winners", cls: "num", f: (r) => n0(r.winners) },
+    { h: "G1 wins", cls: "num", f: (r) => n0(r.g1) },
+    { h: "G2 wins", cls: "num", f: (r) => n0(r.g2) },
+    { h: "G3 wins", cls: "num", f: (r) => n0(r.g3) },
+    { h: "Listed wins", cls: "num", f: (r) => n0(r.listed_wins) },
+  ], list, { wide: true, noOwn: true, empty: show === "all" ? "No horses with foals, at stud, in foal or on the breeding list." : "None." })}</section>`;
+  // the most successful foals of the stable's dams, and of its sires
+  const foalCols = (mine) => [
+    { h: "Foal", f: (r) => `${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}` },
+    { h: "Sex", f: (r) => esc(r.gender || r.sex || "—") },
+    { h: "Born", cls: "num", f: (r) => (isNum(r.birth) ? String(new Date(r.birth * 1000).getUTCFullYear()) : "—") },
+    mine === "dam" ? { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) } : { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) },
+    mine === "dam" ? { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) } : { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) },
+    { h: "Stable now", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "Starts", cls: "num", f: (r) => fNum(r.starts) },
+    { h: "Wins", cls: "num", f: (r) => fNum(r.wins) },
+    { h: "G1", cls: "num", f: (r) => n0(r.g1) }, { h: "G2", cls: "num", f: (r) => n0(r.g2) }, { h: "G3", cls: "num", f: (r) => n0(r.g3) },
+    { h: "Listed", cls: "num", f: (r) => n0(r.listed) },
+    { h: "Earnings", cls: "num", f: (r) => fMoneyShort(r.earnings) },
+  ];
+  const who = ownedSet().has(+id) || +id === +((STATUS && STATUS.meta) || {}).player_stable_id ? "Your" : "Its";
+  html += `<div style="margin-top:16px">${panel(`${who} dams' most successful foals`, table(foalCols("dam"), b.dam_foals, { noOwn: true, empty: "None of its mares' foals has won or earned yet." }), "Top 25 by earnings, from the mares in the list above")}</div>`;
+  html += `<div style="margin-top:16px">${panel(`${who} sires' most successful foals`, table(foalCols("sire"), b.sire_foals, { noOwn: true, empty: "None of its stallions' foals has won or earned yet." }), "Top 25 by earnings, from the stallions in the list above")}</div>`;
+  return html;
 }
 
 async function stableCoursesPage(route) {
@@ -6588,7 +6673,7 @@ function trackRecordsPanel(d, c) {
   groups.sort((a, b) => a.distance - b.distance || String(a.track).localeCompare(String(b.track)));
   if (!groups.length) return panel("Track records", '<div class="empty">No races with recorded times here yet.</div>');
   const surface = (t) => { const v = c[TRACK_SURFACE_COL[t]]; return v ? ` <span class="muted small">${esc(v)}</span>` : ""; };
-  const raceCell = (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}`;
+  const raceCell = (r) => `${L.race(r.race_id, r.race_name)} ${grade(r.race_type)}${codeTag(r.code)}`;
   const body = groups.map((g, i) => {
     const cur = g.list[0];
     const hist = g.list.map((r, j) => `<tr class="${j === 0 ? "win" : ""}">
@@ -7082,7 +7167,7 @@ async function horseTablePage(route) {
     filters: (q) => searchBox(q, "Search horses") + searchBox(q, "Search stables", "stableq") + statusSeg("horse", q, "alive") +
       select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) +
       select("minstarts", q, [["", "Any starts"], ["1", "Raced"], ["5", "5+ starts"], ["10", "10+ starts"], ["20", "20+ starts"]]) +
-      select("stakes", q, [["", "Any class"], ["1", "Stakes winners only"]]) + select("tag", q, tagFilterOpts()) +
+      select("code", q, CODE_OPTS("Any code")) + select("stakes", q, [["", "Any class"], ["1", "Stakes winners only"]]) + select("tag", q, tagFilterOpts()) +
       rangeBox("Age", `<input type="number" min="0" data-q="agemin" value="${esc(q.agemin || "")}" placeholder="any" aria-label="Youngest age">`,
         `<input type="number" min="0" data-q="agemax" value="${esc(q.agemax || "")}" placeholder="any" aria-label="Oldest age">`) + chip,
     cols: [
@@ -7094,7 +7179,8 @@ async function horseTablePage(route) {
       { h: "Dam", sort: "dam", f: (r) => L.horse(r.dam_id, r.dam) },
       { h: "Rating", sort: "rating", cls: "num grp-start", f: (r) => fNum(r.rating) },
       { h: "Peak", sort: "peak", cls: "num", f: (r) => fNum(r.peak) },
-      { h: "Starts", sort: "starts", cls: "num grp-start", f: (r) => fNum(r.starts) },
+      { h: '<span data-tip="The kinds of race it has run: flat, harness, steeplechase">Code</span>', cls: "grp-start", f: (r) => horseCodes(r.codes) },
+      { h: "Starts", sort: "starts", cls: "num", f: (r) => fNum(r.starts) },
       { h: "Wins", sort: "wins", cls: "num", f: (r) => fNum(r.wins) },
       { h: "2nd", sort: "seconds", cls: "num", f: (r) => fNum(r.seconds) },
       { h: "3rd", sort: "thirds", cls: "num", f: (r) => fNum(r.thirds) },
@@ -9011,6 +9097,39 @@ function drawDbBanner() {
   if (want && !has) el.insertAdjacentHTML("beforeend", `<div class="banner" id="legacy-banner"><span>Version 7.9 can keep several databases. Your stored data is still in the old layout:
     move it into the new structure so it gets its own name next to any other saves.</span><a class="btn primary" href="#/databases">Move it now</a></div>`);
   else if (!want && has) has.remove();
+  missingBanner(el);
+}
+// 16.13: a save from an older version of the game lacks some of what the viewer shows. It still loads (those figures are blank);
+// this says so once per load, with the list behind "What's missing". Hide keeps it closed until the next load.
+function missingBanner(el) {
+  const m = STATUS && STATUS.meta && STATUS.meta.missing, key = "hrm.missingHidden";
+  const id = String((STATUS && STATUS.meta && STATUS.meta.loaded_at) || "");
+  let hidden = false;
+  try { hidden = localStorage.getItem(key) === id; } catch (e) { /* this page only */ }
+  const want = !!(m && m.count && STATUS.loaded && !hidden && location.hash !== "#/databases");
+  const has = el.querySelector("#missing-banner");
+  if (!want) { if (has) has.remove(); return; }
+  if (has) return;
+  const nt = (m.tables || []).length;
+  el.insertAdjacentHTML("beforeend", `<div class="banner warn" id="missing-banner"><span>⚠ <b>Some data is missing.</b> This save is from an older version of Horse Racing Manager, so ${fNum(m.count)} of the things the viewer shows aren't in it${nt ? ` (${fNum(nt)} whole section${nt === 1 ? "" : "s"})` : ""}. Everything else works; those figures are left blank.</span>
+    <span style="white-space:nowrap"><button class="btn" data-missing-show>What's missing</button> <button class="btn" data-missing-hide title="Hide until a save is loaded again">Hide</button></span></div>`);
+  const b = el.querySelector("#missing-banner");
+  b.querySelector("[data-missing-hide]").addEventListener("click", () => { try { localStorage.setItem(key, id); } catch (e) { /* this page only */ } b.remove(); });
+  b.querySelector("[data-missing-show]").addEventListener("click", () => missingDetails(m));
+}
+function missingDetails(m) {
+  const ov = document.createElement("div");
+  ov.className = "overlay";
+  const tabs = (m.tables || []).map((t) => `<li><b>${esc(t.label)}</b> <span class="muted">— the whole section</span></li>`).join("");
+  const cols = (m.columns || []).map((t) => `<li><b>${esc(t.label)}</b>: ${t.fields.map((f) => `<span title="${esc(f.column)}">${esc(f.label)}</span>`).join(", ")}</li>`).join("");
+  ov.innerHTML = `<div class="modal missing-modal"><div class="ch-mhead"><h2>What's missing from this save</h2><button class="btn" data-missing-close>Close</button></div>
+    <p class="muted">Your save is from an older version of the game, which didn't record these. The viewer loads without them and leaves them blank (a dash, or 0).
+    Loading a save from the current version of the game fills them in.</p><ul class="missing-list">${tabs}${cols}</ul></div>`;
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (ev) => { if (ev.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  ov.addEventListener("click", (ev) => { if (ev.target === ov || ev.target.closest("[data-missing-close]")) close(); });
 }
 window.addEventListener("hashchange", () => { render(); drawDbBanner(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });

@@ -1,5 +1,25 @@
 [
   {
+    "version": "16.13.0",
+    "date": "2026-12-04",
+    "title": "Stables: a Breeding tab · Flat, harness or steeplechase · Saves from older versions of the game load",
+    "changes": [
+      "A stable that has built a breeding facility (the breeding facility, the artificial insemination lab or the genetic testing lab) gets a Breeding tab, like the game's own breeding list: every horse of its that has had a foal (whatever list it's on now), or is at stud, in foal or on its breeding list, with sex, age, coat colour, stud fee, stud fees earned, AEI, offspring earnings, average per foal, foals, runners, winners and their G1, G2, G3 and Listed wins.",
+      "AEI (Average Earnings Index) compares what a horse's runners have earned with the average runner born the same year, of the same breed: 1.00 is average, 2.00 twice it.",
+      "Click a horse's name to open its Pedigree tab, with its family tree and every foal.",
+      "Switch the list between All, Stallions and Mares, and click any heading to sort it.",
+      "Two more tables below it: your dams' most successful foals and your sires' most successful foals (the top 25 by earnings, with the other parent, where they are now, starts, wins and Group and Listed wins).",
+      "The tiles at the top count its breeding facilities, stallions (and how many are at stud), broodmares (and how many are in foal), foals and winners, the stud fees its stallions have earned and its offspring's G1 wins.",
+      "Racing codes: every race is now flat, harness or steeplechase, as the game marks it. Harness and steeplechase races get a tag next to their name everywhere races are listed (results, race cards, a horse's record, meetings), and a race's Conditions say its code.",
+      "Races: a Code column, and a filter for Flat, Harness or Steeplechase races.",
+      "Horses: a horse's code comes from the races it has run. Its page says what it races (Flat racer, Harness racer, Steeplechase racer, or a mix such as Flat & Steeplechase; point at it for the starts in each), and its Starts tile splits its starts by code when it has run anything but flat.",
+      "All horses and the Horse table have a Code column and a filter for horses that have run flat, harness or steeplechase races.",
+      "Saves from before the game added harness and steeplechase racing count every race as flat.",
+      "Saves from older versions of the game: a save that lacks some of the tables or fields the viewer shows now loads anyway. The viewer adds what's missing to its own copy, empty (the game's file is never changed), so every page opens and those figures are blank.",
+      "A warning across the top says some data is missing and how much; What's missing lists it (whole sections, and the fields in each), and Hide closes it until the next load. Data stored by an earlier version of the viewer is checked once when this version first opens."
+    ]
+  },
+  {
     "version": "16.12.0",
     "date": "2026-12-04",
     "title": "News: the share market — price risers and fallers, share deals, money raised and new floats",
