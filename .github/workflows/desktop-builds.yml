@@ -105,6 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: linux-package
+          overwrite: true      # (a retry replaces what an earlier try left)
           path: |
             dist/*.tar.gz
             dist/linux-screenshot.png
@@ -222,6 +223,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: mac-package
+          overwrite: true      # (a retry replaces what an earlier try left)
           path: |
             dist/*-mac.zip
             dist/mac-screenshot.png

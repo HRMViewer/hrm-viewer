@@ -82,6 +82,44 @@ jobs:
       mac: true
       linux: false
 
+  # GitHub sometimes can't hand out a Mac (the job waits in the queue for 15 minutes, then is cancelled without
+  # running) or a build fails on a bad machine: wait 5 minutes and try again, up to 3 tries in all
+  mac_wait_1:
+    needs: [check, mac]
+    if: always() && needs.check.outputs.mac == 'true' && needs.mac.result != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait before trying again
+        run: |
+          echo "Mac try 1 ended with '${{ needs.mac.result }}', so trying again in 5 minutes"
+          sleep 300
+
+  mac_2:
+    needs: [check, mac_wait_1]
+    if: always() && needs.mac_wait_1.result == 'success'
+    uses: ./.github/workflows/desktop-builds.yml
+    with:
+      mac: true
+      linux: false
+
+  mac_wait_2:
+    needs: [check, mac_wait_1, mac_2]
+    if: always() && needs.mac_wait_1.result == 'success' && needs.mac_2.result != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait before trying again
+        run: |
+          echo "Mac try 2 ended with '${{ needs.mac_2.result }}', so trying once more in 5 minutes"
+          sleep 300
+
+  mac_3:
+    needs: [check, mac_wait_2]
+    if: always() && needs.mac_wait_2.result == 'success'
+    uses: ./.github/workflows/desktop-builds.yml
+    with:
+      mac: true
+      linux: false
+
   # Windows and Linux: published as soon as they're ready (without the Linux download if that build failed)
   release:
     needs: [check, linux]
@@ -153,8 +191,8 @@ jobs:
 
   # the Mac download, added to the release once it has been built and opened on a real Mac
   add-mac:
-    needs: [check, mac, release]
-    if: always() && needs.mac.result == 'success' && needs.release.result == 'success'
+    needs: [check, mac, mac_2, mac_3, release]
+    if: always() && needs.release.result == 'success' && (needs.mac.result == 'success' || needs.mac_2.result == 'success' || needs.mac_3.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -179,7 +217,7 @@ jobs:
 
   # always: how each part went (builds, publishing, the Mac download), so a failed or partial release can be looked into
   report:
-    needs: [check, linux, mac, release, add-mac]
+    needs: [check, linux, mac, mac_2, mac_3, release, add-mac]
     if: always() && needs.check.outputs.new != 'no'   # (not the checks every few hours that find nothing to do)
     runs-on: ubuntu-latest
     steps:
