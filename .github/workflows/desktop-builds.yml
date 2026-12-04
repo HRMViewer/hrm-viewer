@@ -50,8 +50,15 @@ jobs:
       - name: WebKitGTK 4.1 and 4.0 (for the window) and test tools
         run: |
           exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libwebkit2gtk-4.0-dev xvfb imagemagick
+          # a package mirror sometimes stalls for good: give each try a time limit and try again (up to 3 times)
+          for a in 1 2 3; do
+            if timeout 240 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update && \
+               timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=120 install -y --no-install-recommends libwebkit2gtk-4.1-dev libwebkit2gtk-4.0-dev xvfb imagemagick; then
+              break
+            fi
+            echo "::warning::installing the packages stalled or failed (try $a of 3)"; sleep 15
+          done
+          dpkg -s libwebkit2gtk-4.1-dev libwebkit2gtk-4.0-dev xvfb imagemagick >/dev/null
 
       - name: Build the launcher and the window app
         working-directory: desktop
