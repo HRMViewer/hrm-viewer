@@ -5022,7 +5022,8 @@ def api_stable(con, sid):
     if has_table(con, "stable_financial_snapshots"):
         out["finance"] = rows(con, """select snapshot_date as date, snapshot_cash as cash, snapshot_net_worth as net_worth,
             snapshot_income_total as income, snapshot_expense_total as expenses, snapshot_net_income as net_income,
-            snapshot_share_price as share_price from stable_financial_snapshots where snapshot_stable_id=? order by snapshot_date""", (sid,))
+            snapshot_share_price as share_price, snapshot_market_cap as market_cap, snapshot_total_shares as total_shares
+            from stable_financial_snapshots where snapshot_stable_id=? order by snapshot_date""", (sid,))
         out["latest_finance"] = one(con, "select * from stable_financial_snapshots where snapshot_stable_id=? order by snapshot_date desc limit 1", (sid,))
     gids, gperson = ownership_group(con, sid)
     if len(gids) > 1:
@@ -10134,7 +10135,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.1"
+VERSION = "16.13.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

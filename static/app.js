@@ -1005,8 +1005,8 @@ function pager(d) {
 function panel(title, body, note = "", cls = "") {
   return `<section class="panel ${cls}"><div class="panel-head"><h2>${title}</h2>${note ? `<span class="note">${note}</span>` : ""}</div>${body}</section>`;
 }
-function tiles(list) {
-  return `<div class="tiles">${list.filter(Boolean).map(([label, value, hint]) =>
+function tiles(list, cls = "") {
+  return `<div class="tiles${cls ? " " + cls : ""}">${list.filter(Boolean).map(([label, value, hint]) =>
     `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`).join("")}</div>`;
 }
 function kv(pairs) {
@@ -4296,7 +4296,8 @@ async function stableFinancePage(route) {
     [`Net ${last.year}`, `<span class="${last.net >= 0 ? "up" : "down"}">${fMoneyShort(last.net)}</span>`, last.months < 12 ? `${last.months} months so far` : "Full year"],
     ["Cash", fMoneyShort(lf.snapshot_cash), lf.snapshot_date ? "at " + fDate(lf.snapshot_date) : ""],
     ["Net worth", fMoneyShort(lf.snapshot_net_worth)],
-  ]);
+    sharePriceTile(d.finance),
+  ], "tiles-sm");
   const amt = finAmt, pill = finPill;
   const yearlyHtml = (yrsQ) => {
     const nY = yrsQ === "all" ? 0 : +yrsQ || 0, fromY = nY ? lastY - nY + 1 : -Infinity;
@@ -4429,7 +4430,37 @@ async function stableFinancePage(route) {
   html += `<div>${panel(`${W.what} detail${allYears.length ? " · " + esc(period) : ""}`, body,
     fromLog ? "From the game's payment log, so it can differ a little from the monthly totals above · ▸ shows each payment" : "From the game's monthly figures, by category")}</div>`;
   html += `<div style="margin-top:16px">${panel("Month by month", finMonthly(fin.months || []), "Each month's income and expenses · ▸ shows the categories")}</div>`;
+  html += sharePriceSection(d);
   return html;
+}
+// 16.13.2: the stable's share price. The game values every stable on the 1st of each month, so it moves once a month.
+// Always this stable's own (a group has no share price of its own).
+const sharePts = (fin) => (fin || []).filter((r) => isNum(r.share_price) && r.share_price > 0);
+function sharePriceTile(fin) {
+  const p = sharePts(fin);
+  if (!p.length) return null;
+  const cur = p[p.length - 1], yr = p.filter((r) => r.date <= cur.date - 360 * 86400).pop(), prev = p[p.length - 2];
+  const base = yr || prev;
+  const ch = base && base.share_price ? (cur.share_price - base.share_price) / base.share_price : null;
+  return ["Share price", fMoneyDp(cur.share_price, 2),
+    isNum(ch) ? `<span class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "▲" : "▼"} ${fNum(Math.abs(ch) * 100, 1)}%</span> ${yr ? "in a year" : "since " + fDate(prev.date)}` : `at ${fDate(cur.date)}`];
+}
+function sharePriceSection(d) {
+  const p = sharePts(d.finance);
+  if (!p.length) return "";
+  const hi = p.reduce((a, r) => (r.share_price > a.share_price ? r : a)), lo = p.reduce((a, r) => (r.share_price < a.share_price ? r : a));
+  const chart = lineChart([{ name: "Share price", points: p.map((r) => [r.date, r.share_price]) }], { yFmt: (v) => fMoneyDp(v, 2), tipFmt: (v) => fMoneyDp(v, 2), height: 240 });
+  const rows = p.map((r, i) => ({ ...r, prev: i ? p[i - 1].share_price : null })).reverse();
+  const tbl = table([
+    { h: "Month", cls: "nowrap", f: (r) => fDate(r.date) },
+    { h: "Share price", cls: "num", f: (r) => fMoneyDp(r.share_price, 2) },
+    { h: "Change", cls: "num", f: (r) => (isNum(r.prev) && r.prev ? `<span class="${r.share_price >= r.prev ? "up" : "down"}">${r.share_price >= r.prev ? "+" : "−"}${fNum((Math.abs(r.share_price - r.prev) / r.prev) * 100, 1)}%</span>` : '<span class="muted">—</span>') },
+    { h: "Market value", cls: "num", f: (r) => (isNum(r.market_cap) && r.market_cap ? fMoneyShort(r.market_cap) : '<span class="muted">—</span>') },
+    { h: "Shares", cls: "num", f: (r) => (isNum(r.total_shares) && r.total_shares ? fNum(r.total_shares) : '<span class="muted">—</span>') },
+  ], rows);
+  return `<div style="margin-top:16px">${panel("Share price over time", chart,
+      `High ${fMoneyDp(hi.share_price, 2)} (${fDate(hi.date)}) · low ${fMoneyDp(lo.share_price, 2)} (${fDate(lo.date)}) · set once a month · hover for values`)}</div>
+    <div style="margin-top:16px">${panel(`Share prices <span class="muted small">${fNum(p.length)} months</span>`, tbl, "Newest first · Change is on the month before · click a heading to sort", "tall")}</div>`;
 }
 // breeding money received, one more level down: each horse (the stable's stallions), its covers, total and average fee
 function fdHorses(hs, t, key, payRows, W, sid) {

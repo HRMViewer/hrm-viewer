@@ -1911,3 +1911,8 @@ html.dark .badge.code-steeple { background: #3a2e1e; color: #e5c08c; }
 html.dark .banner.warn { background: #3a2f12; border-color: #6b5520; color: #f1d98f; }
 .missing-modal { max-width: 720px; max-height: 80vh; overflow: auto; }
 .missing-list { margin: 10px 0 0; padding-left: 18px; line-height: 1.6; }
+/* 16.13.2: a row of smaller tiles (Financials, which has six) so they fit on one line */
+.tiles.tiles-sm { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.tiles-sm .tile { padding: 8px 11px; }
+.tiles-sm .tile .value { font-size: calc(var(--tf) * 1.3); margin-top: 1px; }
+.tiles-sm .tile .hint { font-size: var(--fs-xs); }

@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.13.2",
+    "date": "2026-12-04",
+    "title": "Stables: share price on the Financials tab",
+    "changes": [
+      "Financials has a Share price tile beside Cash and Net worth: the latest price and how much it has moved in a year.",
+      "Financials' tiles are a little smaller, so all six fit on one line.",
+      "At the bottom of Financials: a Share price over time chart (with its high and low), and a table of every month's share price with the change on the month before, the stable's market value and its number of shares.",
+      "The game sets share prices once a month, on the 1st. They're always the stable's own, also when Whole group is picked."
+    ]
+  },
+  {
     "version": "16.13.1",
     "date": "2026-12-04",
     "title": "Breeding: mares in foal are counted right",
