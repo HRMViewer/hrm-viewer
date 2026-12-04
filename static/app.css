@@ -1916,3 +1916,13 @@ html.dark .banner.warn { background: #3a2f12; border-color: #6b5520; color: #f1d
 .tiles-sm .tile { padding: 8px 11px; }
 .tiles-sm .tile .value { font-size: calc(var(--tf) * 1.3); margin-top: 1px; }
 .tiles-sm .tile .hint { font-size: var(--fs-xs); }
+/* 16.13.3: the Horse table, tighter so more of it fits; smaller tags in every table (their tips still say it all) */
+table.data.ht-compact { font-size: calc(var(--tf) - 1.5px); }
+table.data.ht-compact td { padding: .26em .42em; }
+table.data.ht-compact th { padding: .34em .42em; font-size: calc(var(--tf) - 2px); }
+table.data.ht-compact .h-thumb { width: 18px; height: 18px; }
+table.data td.ell { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.data .tgs { gap: 3px; margin-left: 5px; }
+table.data .tg { font-size: max(7px, calc(var(--tf) - 4.5px)); padding: 0 5px 0 4px; line-height: 1.4; gap: 2px; }
+table.data .tg svg { width: 9px; height: 9px; }
+table.data .tg .tg-was { display: none; }

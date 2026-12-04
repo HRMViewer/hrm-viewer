@@ -1,5 +1,20 @@
 [
   {
+    "version": "16.13.3",
+    "date": "2026-12-04",
+    "title": "Stables: a Stable horses tab · Financials: share prices by year",
+    "changes": [
+      "The share price table at the bottom of Financials has one row a year instead of one a month: the price at the start and end of the year, the change over the year, the year's high and low (with their month), and the market value and number of shares at its last price. A year still running says how many months it has so far.",
+      "The chart above it still shows every month.",
+      "A stable's horses have their own tab, Stable horses (next to Overview, which keeps its short Horses table): each horse's age, sex, rating, form, races, wins, placings (2nd and 3rd), G1, G2, G3, Listed and Stakes wins (Stakes: the game's class of race below Listed), value and earnings, with totals in the tiles above. Click a heading to sort; Alive, Deceased or All.",
+      "Only at your stables: counts races, wins, placings, Group, Listed and Stakes wins and prize money only from races run for your stables, so a horse bought in or sold on shows just what it did for you.",
+      "Your stables' horses (on your own stables): every horse your stables own now or bred, with where it is now and which of your stables bred it. Your stables are the ones you own and every stable they or you hold more than half of.",
+      "Horses: All horses is gone; Horses in the top menu opens the Horse table, which has all its filters and sorts (old links to All horses open the Horse table with the same filters).",
+      "Horse table: 25 horses a page unless you pick more; its filters and sorts work on the whole list, not just the page you're on. It's tighter (smaller text and spacing, long stable and parent names cut short with the full name on hover), and Peak, 2nd and 3rd start hidden (tick them in Table ▾ → Columns), so it fits on a full-HD screen.",
+      "Tags next to names in tables are smaller; the fan ranking a horse has now is in its tag's tip."
+    ]
+  },
+  {
     "version": "16.13.2",
     "date": "2026-12-04",
     "title": "Stables: share price on the Financials tab",

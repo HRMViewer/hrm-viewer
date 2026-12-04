@@ -4368,6 +4368,81 @@ def horse_code_lists(con, ids):
     return out
 
 
+def player_group_ids(con):
+    """Your stables for "Stable horses": the ones you own (and their sub-stables), and every stable they or you hold more than half
+    of, all the way down."""
+    ids = set(owned_stable_ids(con))
+    pid = META.get("player_id")
+    o = ownership(con)
+    roots = set(o["by_person"].get(pid) or []) | ids
+    ids |= set(own_descendants(o, sorted(roots))) if roots else set()
+    return ids
+
+
+def api_stable_horses(con, sid, q):
+    """A stable's Stable horses tab (16.13.3): its horses with their record. scope=yours: every horse your stables own now or bred
+    (yours: owned or majority-held). at=yours: the record counts only races run for your stables (prize money then, not career earnings)."""
+    mine = player_group_ids(con)
+    scope = "yours" if q.get("scope") == "yours" and mine else "stable"
+    at_yours = q.get("at") == "yours" and bool(mine)
+    status = q.get("status") or "alive"
+    M = ",".join(str(int(i)) for i in sorted(mine)) or "null"
+    where, params = [], []
+    if scope == "stable":
+        where.append("h.horse_stable_id=?"); params.append(sid)
+    else:
+        bred = "h.horse_horse_id in (select breeding_horse_id from breeding where breeding_stable_id in (%s))" % M if _t(con, "breeding") else "0"
+        where.append("(h.horse_stable_id in (%s) or %s)" % (M, bred))
+    if status in ("alive", "dead"):
+        where.append(HORSE_STATUS_SQL[status])
+    data = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
+        h.horse_deceased_date as died, h.horse_stable_id as stable_id, st.stable_name as stable, h.horse_international_rating as rating,
+        h.horse_form as form, h.horse_value_calculated as value, h.horse_condition as condition, h.horse_career_earnings as earnings,
+        coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
+        %s as g1, %s as g2, %s as g3, %s as listed
+        from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id left join stables st on st.stable_stable_id=h.horse_stable_id
+        where %s order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"),
+                                                               " and ".join(where)), params)
+    ids = [r["id"] for r in data]
+    stakes, rec = {}, {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        mk = ",".join("?" * len(chunk))
+        if at_yours:
+            # the record while running for your stables
+            for r in con.execute("""select r.race_result_horse_id, count(*), sum(r.race_result_rank=1), sum(r.race_result_rank in (2, 3)),
+                    sum(r.race_result_rank=1 and x.races_type_of_race='G1'), sum(r.race_result_rank=1 and x.races_type_of_race='G2'),
+                    sum(r.race_result_rank=1 and x.races_type_of_race='G3'), sum(r.race_result_rank=1 and x.races_type_of_race='listed'),
+                    sum(r.race_result_rank=1 and x.races_type_of_race='stakes'), sum(coalesce(r.race_result_cash_received, 0))
+                    from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+                    where r.race_result_horse_id in (%s) and r.race_result_stable_id in (%s) group by 1""" % (mk, M), chunk):
+                rec[r[0]] = r[1:]
+        else:
+            for hid, n in con.execute("""select r.race_result_horse_id, count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
+                    where r.race_result_horse_id in (%s) and r.race_result_rank=1 and x.races_type_of_race='stakes' group by 1""" % mk, chunk):
+                stakes[hid] = n
+    bred = {}
+    if mine and _t(con, "breeding") and ids:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            for hid, bsid in con.execute("select breeding_horse_id, breeding_stable_id from breeding where breeding_horse_id in (%s) and breeding_stable_id in (%s)"
+                                         % (",".join("?" * len(chunk)), M), chunk):
+                bred[hid] = bsid
+    bn = name_map(con, "stables", "stable_stable_id", "stable_name", list(set(bred.values())))
+    for r in data:
+        if at_yours:
+            t = rec.get(r["id"], (0,) * 9)
+            r.update(starts=t[0] or 0, wins=t[1] or 0, places=t[2] or 0, g1=t[3] or 0, g2=t[4] or 0, g3=t[5] or 0, listed=t[6] or 0, stakes=t[7] or 0,
+                     earnings=t[8] or 0)
+        else:
+            r["stakes"] = stakes.get(r["id"], 0)
+        r["yours_now"] = r["stable_id"] in mine
+        r["bred_by_id"] = bred.get(r["id"])
+        r["bred_by"] = bn.get(bred.get(r["id"]))
+    return {"scope": scope, "at": "yours" if at_yours else "career", "status": status, "mine": sorted(mine), "is_yours": sid in mine,
+            "has_player": bool(mine), "rows": data}
+
+
 def course_sponsors(con, cid):
     if not _t(con, "venue_sponsors"):
         return []
@@ -5011,10 +5086,16 @@ def api_stable(con, sid):
     out["breeding_n"] = sum(f["n"] for f in stable_breeding_facilities(con, sid))     # for its Breeding tab (16.13)
     out["shares_n"] = stable_share_counts(con, sid)
     out["city"] = one(con, "select c.city_name as city, n.country_name as country from cities c left join countries n on n.country_id=c.city_country_id where c.city_id=?", (s.get("stable_city_id"),)) if has_table(con, "cities") and has_table(con, "countries") else None
-    out["horses"] = rows(con, """select horse_horse_id as id, horse_name as name, horse_gender as gender, horse_birth_date as birth,
-        horse_career_earnings as earnings, horse_international_rating as rating, horse_form as form, horse_g1_wins as g1,
-        horse_value_calculated as value, horse_condition as condition
-        from horses where horse_stable_id=? and horse_deceased_date is null and horse_horse_id not in (select pk from hrmv_removed where tbl='horses') order by horse_career_earnings desc""", (sid,))
+    # 16.13.3: G2, G3, Listed and Stakes wins too (Stakes: wins in the game's "Stakes" class of race, below Listed)
+    out["horses"] = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
+        h.horse_career_earnings as earnings, h.horse_international_rating as rating, h.horse_form as form, %s as g1, %s as g2, %s as g3, %s as listed,
+        coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
+        (select count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
+            where r.race_result_horse_id=h.horse_horse_id and r.race_result_rank=1 and x.races_type_of_race='stakes') as stakes,
+        h.horse_value_calculated as value, h.horse_condition as condition
+        from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id
+        where h.horse_stable_id=? and h.horse_deceased_date is null and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')
+        order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed")), (sid,))
     out["staff"] = rows(con, """select f.staff_current_role as role, f.staff_start_date as start, f.staff_salary_yearly as salary,
         f.staff_type_of_contract as contract, p.person_person_id as id, p.person_full_name as name
         from staff f left join persons p on p.person_person_id=f.staff_person_id
@@ -7935,7 +8016,7 @@ def horse_table_query(con, q, parts=False):
 def api_horse_table(con, q):
     p = horse_table_query(con, q, parts=True)
     page = max(1, to_int(q.get("page"), 1))
-    size = getattr(PAGE_LOCAL, "size", None) or 100
+    size = getattr(PAGE_LOCAL, "size", None) or 25        # (16.13.3: 25 a page unless you pick more)
     total = count_rows(con, p["count"], p["params"])
     ranked = ranked_ids(con, "h.horse_horse_id", "horses h", p["joins"], p["w"], p["params"], p["sort"], p["d"], p["natural_asc"], size, (page - 1) * size)
     data = rows_in_order(con, p["sel"], "h.horse_horse_id", ranked)
@@ -8953,6 +9034,7 @@ ROUTES = [
     (re.compile(r"^/api/assets$"), lambda con, m, q: api_assets(con, q)),
     (re.compile(r"^/api/stable_more/(-?\d+)$"), lambda con, m, q: api_stable_more(con, int(m.group(1)))),
     (re.compile(r"^/api/stable_breeding/(-?\d+)$"), lambda con, m, q: api_stable_breeding(con, int(m.group(1)))),
+    (re.compile(r"^/api/stable_horses/(-?\d+)$"), lambda con, m, q: api_stable_horses(con, int(m.group(1)), q)),
     (re.compile(r"^/api/jockey_season/(-?\d+)$"), lambda con, m, q: api_jockey_season(con, int(m.group(1)), q)),
     (re.compile(r"^/api/alerts$"), lambda con, m, q: api_alerts(con)),
     (re.compile(r"^/api/concepts$"), lambda con, m, q: api_concepts(con, q)),
@@ -10135,7 +10217,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.2"
+VERSION = "16.13.3"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

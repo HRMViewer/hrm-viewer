@@ -316,7 +316,7 @@ const SECTIONS = [
   { k: "home", label: "Home", ic: "home", href: "#/", routes: [""] },
   { k: "news", label: "News", ic: "news", href: "#/news", routes: ["news"] },
   { k: "racing", label: "Racing", ic: "flag", href: "#/meetings", routes: ["meetings", "meeting", "races", "race", "courses", "course", "concepts", "concept", "qualifying"] },
-  { k: "horses", label: "Horses", ic: "horse", href: "#/horses", routes: ["horses", "horse", "horse-table", "pedigrees", "pedigree", "notes"] },
+  { k: "horses", label: "Horses", ic: "horse", href: "#/horse-table", routes: ["horses", "horse", "horse-table", "pedigrees", "pedigree", "notes"] },
   { k: "stables", label: "Stables", ic: "barn", href: "#/stables", routes: ["stables", "stable", "stable-table", "stable-rankings"] },
   { k: "auctions", label: "Auctions", ic: "gavel", href: "#/auctions", routes: ["auctions", "auction", "auction-houses", "auction-house"] },
   { k: "people", label: "People", ic: "user", href: "#/people-overview", routes: ["people-overview", "people", "person", "jockeys", "assets"] },
@@ -330,7 +330,7 @@ const SIDE = {
     ["Coming up", [["#/meetings?when=upcoming", "clock", "Upcoming meetings"], ["#/races?when=upcoming", "flag", "Upcoming races"], ["#/races?when=upcoming&type=G1", "star", "Upcoming Group 1s"]]],
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
     ["Places", [["#/courses", "pin", "Racecourses"]]]],
-  horses: [["Horses", [["#/horses", "horse", "All horses"], ["#/horse-table", "table", "Horse table"], ["#/notes", "tag", "Notes & tags"]]],
+  horses: [["Horses", [["#/horse-table", "table", "Horse table"], ["#/notes", "tag", "Notes & tags"]]],
     ["Breeding", [["#/pedigrees", "tree", "Top sires"], ["#/pedigrees?kind=dams", "tree", "Top dams"], ["#/pedigrees?kind=damsires", "tree", "Broodmare sires"]]]],
   stables: [["Stables", [["#/stables", "barn", "All stables"], ["#/stable-table", "grid", "Stable table"], ["#/stable-rankings", "trophy", "Rankings"]]]],
   auctions: [["Auctions", [["#/auctions", "gavel", "Upcoming sales"], ["#/auctions?when=past", "clock", "Past sales"], ["#/auction-houses", "barn", "Auction houses"]]]],
@@ -907,7 +907,7 @@ const PAGES = {
     }));
   } }),
   auctions: auctionsPage, auction: (r) => auctionPage(r.parts[1]), "auction-houses": auctionHousesPage, "auction-house": (r) => (r.parts[2] === "finances" ? auctionHouseFinancePage(r.parts[1]) : auctionHousePage(r.parts[1])), assets: assetsPage,
-  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : r.parts[2] === "breeding" ? stableBreedingPage(r) : stablePage(r.parts[1])), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
+  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : r.parts[2] === "breeding" ? stableBreedingPage(r) : r.parts[2] === "horses" ? stableHorsesPage(r) : stablePage(r.parts[1])), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
     : r.parts[2] === "dynasty" ? personDynastyPage(r) : r.parts[2] === "lifespans" ? personLifespansPage(r) : r.parts[2] === "season" ? jockeySeasonPage(r) : personPage(r.parts[1])),
     { after: (r) => (r.parts[2] === "tree" ? tcInit() : r.parts[2] === "dynasty" ? dtInit() : null) }),
   "custom-tables": Object.assign((r) => customTablesPage(r), { after: (r) => customTablesPage.after(r) }),
@@ -2197,7 +2197,7 @@ async function homePage() {
     { h: "Sex", f: (r) => esc(r.gender) },
     { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable_name) },
     { h: "Earnings", cls: "num", f: (r) => fMoneyShort(r.earnings) },
-  ], d.top_horses, { def: "alive", cls: "span-2", link: `<a href="#/horses">All horses</a>` });
+  ], d.top_horses, { def: "alive", cls: "span-2", link: `<a href="#/horse-table">Horse table</a>` });
   html += `</div>`;
   // leader boards for the whole save
   const ld = d.leaders || {};
@@ -2514,25 +2514,10 @@ tagsPage.after = () => {
   if (ni) { ni.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); }); }
 };
 
+// 16.13.3: All horses is gone: the Horse table does everything it did (same filters and sorts), so its address opens that
 async function horsesPage(route) {
-  return listPage({
-    title: "Horses", noun: "horses", endpoint: "horses", defaultSort: "earnings", ascDefault: ["name"], rankCol: true,
-    filters: (q) => searchBox(q, "Search horses") + statusSeg("horse", q, "alive") +
-      select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) + select("code", q, CODE_OPTS("Any code")) + select("tag", q, tagFilterOpts()),
-    cols: [
-      { h: "Name", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}${horseTagsHtml(r.id, true, r.auto)}` },
-      { h: "Sex", f: (r) => esc(r.gender) },
-      { h: '<span data-tip="The kinds of race it has run: flat, harness, steeplechase">Code</span>', f: (r) => horseCodes(r.codes) },
-      { h: "Age", cls: "num", sort: "birth", f: (r) => fNum(age(r.birth, r.died)) },
-      { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable_name) },
-      { h: "Rating", cls: "num", sort: "rating", f: (r) => fNum(r.rating) },
-      { h: "G1 wins", cls: "num", sort: "g1", f: (r) => fNum(r.g1) },
-      { h: "Form", f: (r) => esc(r.form || "") },
-      { h: "Value", cls: "num", sort: "value", f: (r) => fMoneyShort(r.value) },
-      { h: "Earnings", cls: "num", sort: "earnings", f: (r) => fMoney(r.earnings) },
-    ],
-    rowClass: horseRow,
-  }, route);
+  location.replace(hashFor(["horse-table"], route.q || {}));
+  return "";
 }
 
 // 16.13: its starts by code, under its Starts tile, when it has run anything but flat races
@@ -3613,7 +3598,7 @@ function bindRunnerToggles(root) {
 // the same row of tabs at the top of every list page in a section
 const SECTION_TABS = {
   racing: [["meetings", "#/meetings", "Meetings"], ["races", "#/races", "Races"], ["concepts", "#/concepts", "Concepts"], ["qualifying", "#/qualifying", "Qualifying"], ["courses", "#/courses", "Racecourses"]],
-  horses: [["horses", "#/horses", "All horses"], ["horse-table", "#/horse-table", "Horse table"], ["pedigrees", "#/pedigrees", "Pedigrees"], ["notes", "#/notes", "Notes &amp; tags"]],
+  horses: [["horse-table", "#/horse-table", "Horse table"], ["pedigrees", "#/pedigrees", "Pedigrees"], ["notes", "#/notes", "Notes &amp; tags"]],
   stables: [["stables", "#/stables", "All stables"], ["stable-table", "#/stable-table", "Stable table"], ["stable-rankings", "#/stable-rankings", "Rankings"]],
   auctions: [["auctions", "#/auctions", "Sales"], ["auction-houses", "#/auction-houses", "Auction houses"]],
 };
@@ -4042,8 +4027,8 @@ function stableHead(d, on) {
       const mg = (d.staff || []).filter((x) => x.role === "Manager");
       return mg.length ? ` · Manager ${mg.map((x) => `${L.person(x.id, x.name)}${x.id === (STATUS.meta || {}).player_id ? ' <span class="badge good">You</span>' : ""}`).join(", ")}` : "";
     })()}${d.city ? ` · ${esc(d.city.city)}, ${esc(d.city.country)}` : ""} · Founded ${fDate(s.stable_founded_date)}</div>${removedNote(d)}</div>
-    <div style="display:flex;gap:8px"><a class="btn primary" href="#/stable/${id}/races">Every race</a><a class="btn" href="#/horses?stable=${id}&status=all">All horses ever</a></div></div>
-    <div class="subtabs"><a href="#/stable/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/stable/${id}/financials" class="${on === "financials" ? "on" : ""}">Financials</a><a href="#/stable/${id}/horse-money" class="${on === "horse-money" ? "on" : ""}">Horse finances</a><a href="#/stable/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>${(d.racecourses_owned || []).length || on === "racecourses" ? `<a href="#/stable/${id}/racecourses" class="${on === "racecourses" ? "on" : ""}">Racecourses <span class="tab-n">${fNum((d.racecourses_owned || []).length)}</span></a>` : ""}${d.breeding_n || on === "breeding" ? `<a href="#/stable/${id}/breeding" class="${on === "breeding" ? "on" : ""}">Breeding</a>` : ""}${d.auction_n || on === "auctions" ? `<a href="#/stable/${id}/auctions" class="${on === "auctions" ? "on" : ""}">Auctions</a>` : ""}<a href="#/stable/${id}/shares" class="${on === "shares" ? "on" : ""}">Ownership &amp; shares</a></div>`;
+    <div style="display:flex;gap:8px"><a class="btn primary" href="#/stable/${id}/races">Every race</a><a class="btn" href="#/horse-table?stable=${id}&status=all">All horses ever</a></div></div>
+    <div class="subtabs"><a href="#/stable/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/stable/${id}/horses" class="${on === "horses" ? "on" : ""}">Stable horses <span class="tab-n">${fNum((d.horses || []).length)}</span></a><a href="#/stable/${id}/financials" class="${on === "financials" ? "on" : ""}">Financials</a><a href="#/stable/${id}/horse-money" class="${on === "horse-money" ? "on" : ""}">Horse finances</a><a href="#/stable/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>${(d.racecourses_owned || []).length || on === "racecourses" ? `<a href="#/stable/${id}/racecourses" class="${on === "racecourses" ? "on" : ""}">Racecourses <span class="tab-n">${fNum((d.racecourses_owned || []).length)}</span></a>` : ""}${d.breeding_n || on === "breeding" ? `<a href="#/stable/${id}/breeding" class="${on === "breeding" ? "on" : ""}">Breeding</a>` : ""}${d.auction_n || on === "auctions" ? `<a href="#/stable/${id}/auctions" class="${on === "auctions" ? "on" : ""}">Auctions</a>` : ""}<a href="#/stable/${id}/shares" class="${on === "shares" ? "on" : ""}">Ownership &amp; shares</a></div>`;
 }
 // the stable's money charts (moved here from the Overview tab in 10.2): same data, now on a log scale
 const STABLE_LOG = { scale: "auto", logC: 1000, yFmt: fMoneyShort, tipFmt: fMoney };
@@ -4066,12 +4051,12 @@ async function stablePage(id) {
     ["Group & Listed wins", `${fNum(rec.g1 || 0)} · ${fNum(rec.g2 || 0)} · ${fNum(rec.g3 || 0)} · ${fNum(rec.listed || 0)}`, "G1 · G2 · G3 · Listed"],
     ["Total stakes won", fMoneyShort(rec.prize || 0), rec.prize ? fMoney(rec.prize) : ""],
   ]);
-  html += `<div style="margin-top:16px">${panel("Horses", table([
+  html += `<div style="margin-top:16px">${panel(`Horses <span class="muted small">${fNum(d.horses.length)}</span>`, table([
     { h: "Horse", f: (r) => L.horse(r.id, r.name) }, { h: "Age", cls: "num", f: (r) => fNum(age(r.birth)) }, { h: "Sex", f: (r) => esc(r.gender) },
     { h: "Rating", cls: "num", f: (r) => fNum(r.rating) }, { h: "Form", f: (r) => esc(r.form || "") }, { h: "G1", cls: "num", f: (r) => fNum(r.g1) },
     { h: "Condition", cls: "num", f: (r) => fNum(r.condition) + "%" }, { h: "Value", cls: "num", f: (r) => fMoneyShort(r.value) },
     { h: "Earnings", cls: "num", f: (r) => fMoney(r.earnings) },
-  ], d.horses, { empty: "No horses." }))}</div>`;
+  ], d.horses, { empty: "No horses." }), `<a href="#/stable/${s.stable_stable_id}/horses">Full records on Stable horses →</a>`)}</div>`;
   html += `<div style="margin-top:16px">
     ${panel("Recent results", table([
       { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Horse", f: (r) => L.horse(r.horse_id, r.horse) },
@@ -4450,17 +4435,33 @@ function sharePriceSection(d) {
   if (!p.length) return "";
   const hi = p.reduce((a, r) => (r.share_price > a.share_price ? r : a)), lo = p.reduce((a, r) => (r.share_price < a.share_price ? r : a));
   const chart = lineChart([{ name: "Share price", points: p.map((r) => [r.date, r.share_price]) }], { yFmt: (v) => fMoneyDp(v, 2), tipFmt: (v) => fMoneyDp(v, 2), height: 240 });
-  const rows = p.map((r, i) => ({ ...r, prev: i ? p[i - 1].share_price : null })).reverse();
+  // one row a year: its first and last price, the change over the year, its high and low, and the market value and
+  // number of shares at its last price
+  const byYear = new Map();
+  p.forEach((r) => { const y = new Date(r.date * 1000).getUTCFullYear(); if (!byYear.has(y)) byYear.set(y, []); byYear.get(y).push(r); });
+  const years = [...byYear.entries()].map(([y, ms], i, all) => {
+    const first = ms[0], last = ms[ms.length - 1];
+    const prevEnd = i ? all[i - 1][1][all[i - 1][1].length - 1].share_price : null;
+    const base = prevEnd || first.share_price;      // the change runs from the end of the year before when there is one
+    const hiY = ms.reduce((a, r) => (r.share_price > a.share_price ? r : a)), loY = ms.reduce((a, r) => (r.share_price < a.share_price ? r : a));
+    return { year: y, months: ms.length, start: base, end: last.share_price, change: base ? (last.share_price - base) / base : null,
+      hi: hiY, lo: loY, market_cap: last.market_cap, total_shares: last.total_shares, partial: ms.length < 12 };
+  }).reverse();
+  const MON3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pctCell = (v) => (isNum(v) ? `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : "−"}${fNum(Math.abs(v) * 100, 1)}%</span>` : '<span class="muted">—</span>');
   const tbl = table([
-    { h: "Month", cls: "nowrap", f: (r) => fDate(r.date) },
-    { h: "Share price", cls: "num", f: (r) => fMoneyDp(r.share_price, 2) },
-    { h: "Change", cls: "num", f: (r) => (isNum(r.prev) && r.prev ? `<span class="${r.share_price >= r.prev ? "up" : "down"}">${r.share_price >= r.prev ? "+" : "−"}${fNum((Math.abs(r.share_price - r.prev) / r.prev) * 100, 1)}%</span>` : '<span class="muted">—</span>') },
+    { h: "Year", cls: "nowrap", f: (r) => `<b>${r.year}</b>${r.partial ? ` <span class="muted small">${fNum(r.months)} month${r.months === 1 ? "" : "s"}</span>` : ""}` },
+    { h: "Start", cls: "num", f: (r) => fMoneyDp(r.start, 2) },
+    { h: "End", cls: "num", f: (r) => fMoneyDp(r.end, 2) },
+    { h: "Change", cls: "num", f: (r) => pctCell(r.change) },
+    { h: "High", cls: "num", f: (r) => `${fMoneyDp(r.hi.share_price, 2)} <span class="muted small">${MON3[new Date(r.hi.date * 1000).getUTCMonth()]}</span>` },
+    { h: "Low", cls: "num", f: (r) => `${fMoneyDp(r.lo.share_price, 2)} <span class="muted small">${MON3[new Date(r.lo.date * 1000).getUTCMonth()]}</span>` },
     { h: "Market value", cls: "num", f: (r) => (isNum(r.market_cap) && r.market_cap ? fMoneyShort(r.market_cap) : '<span class="muted">—</span>') },
     { h: "Shares", cls: "num", f: (r) => (isNum(r.total_shares) && r.total_shares ? fNum(r.total_shares) : '<span class="muted">—</span>') },
-  ], rows);
+  ], years);
   return `<div style="margin-top:16px">${panel("Share price over time", chart,
       `High ${fMoneyDp(hi.share_price, 2)} (${fDate(hi.date)}) · low ${fMoneyDp(lo.share_price, 2)} (${fDate(lo.date)}) · set once a month · hover for values`)}</div>
-    <div style="margin-top:16px">${panel(`Share prices <span class="muted small">${fNum(p.length)} months</span>`, tbl, "Newest first · Change is on the month before · click a heading to sort", "tall")}</div>`;
+    <div style="margin-top:16px">${panel(`Share price by year <span class="muted small">${fNum(years.length)} year${years.length === 1 ? "" : "s"}</span>`, tbl, "Newest first · Start is the price at the end of the year before · market value and shares are at the year's last price")}</div>`;
 }
 // breeding money received, one more level down: each horse (the stable's stallions), its covers, total and average fee
 function fdHorses(hs, t, key, payRows, W, sid) {
@@ -6373,6 +6374,49 @@ function incomeStack(rows) {
     values: rows.map((r) => Object.entries(r.income_cats || {}).reduce((a, [c, v]) => a + (incomeGroup(c) === n ? v : 0), 0)) }));
 }
 
+// ------------------------------------------------------------------ 16.13.3: a stable's Stable horses tab
+// This stable's horses, or every horse your stables own or bred (yours: the ones you own and those held by more than half);
+// the record either over the whole career or only from races run for your stables.
+async function stableHorsesPage(route) {
+  const id = route.parts[1], q = route.q || {};
+  const [d, h] = await Promise.all([api("stable/" + id), api(`stable_horses/${id}?` + new URLSearchParams({ ...(q.scope ? { scope: q.scope } : {}), ...(q.at ? { at: q.at } : {}), ...(q.status ? { status: q.status } : {}) }))]);
+  let html = stableHead(d, "horses");
+  const yours = h.scope === "yours", atY = h.at === "yours", list = h.rows || [];
+  const bar = `<div class="filters">${h.has_player && (h.is_yours || yours) ? viewSeg("scope", q, [["", "This stable"], ["yours", "Your stables' horses"]], "") : ""}
+    ${h.has_player ? seg("at", q, [["", "Whole career"], ["yours", "Only at your stables"]], "") : ""}${statusSeg("horse", q, "alive")}</div>`;
+  const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
+  html += tiles([
+    ["Horses", fNum(list.length), yours ? `${fNum(list.filter((r) => r.yours_now).length)} with your stables now · ${fNum(list.filter((r) => r.bred_by_id).length)} bred by them` : (h.status === "alive" ? "with this stable now" : "")],
+    ["Races", fNum(sum("starts")), atY ? "for your stables" : "whole careers"],
+    ["Wins", fNum(sum("wins")), `${pct(sum("wins"), sum("starts"))} strike rate`],
+    ["Places", fNum(sum("places")), "2nd and 3rd"],
+    ["Group & Listed wins", `${fNum(sum("g1"))} · ${fNum(sum("g2"))} · ${fNum(sum("g3"))} · ${fNum(sum("listed"))}`, `G1 · G2 · G3 · Listed · ${fNum(sum("stakes"))} Stakes`],
+    [atY ? "Prize money" : "Earnings", fMoneyShort(sum("earnings")), atY ? "won for your stables" : "career earnings"],
+  ], "tiles-sm");
+  const cols = [
+    { h: "Horse", f: (r) => `${L.horse(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}` },
+    { h: "Age", cls: "num", f: (r) => fNum(age(r.birth, r.died)) }, { h: "Sex", f: (r) => esc(r.gender || "") },
+    ...(yours ? [
+      { h: "Stable now", f: (r) => `${L.stable(r.stable_id, r.stable)}${r.yours_now ? "" : ' <span class="muted small">not yours</span>'}` },
+      { h: "Bred by", f: (r) => (r.bred_by_id ? L.stable(r.bred_by_id, r.bred_by) : '<span class="muted">—</span>') },
+    ] : []),
+    { h: "Rating", cls: "num", f: (r) => fNum(r.rating) }, { h: "Form", f: (r) => esc(r.form || "") },
+    { h: "Races", cls: "num", f: (r) => fNum(r.starts || 0) }, { h: "Wins", cls: "num", f: (r) => fNum(r.wins || 0) },
+    { h: '<span data-tip="Placings: 2nd and 3rd places">Places</span>', cls: "num", f: (r) => fNum(r.places || 0) },
+    { h: "G1", cls: "num", f: (r) => fNum(r.g1 || 0) }, { h: "G2", cls: "num", f: (r) => fNum(r.g2 || 0) }, { h: "G3", cls: "num", f: (r) => fNum(r.g3 || 0) },
+    { h: "Listed", cls: "num", f: (r) => fNum(r.listed || 0) },
+    { h: '<span data-tip="Wins in Stakes races (the class below Listed)">Stakes</span>', cls: "num", f: (r) => fNum(r.stakes || 0) },
+    ...(yours ? [] : [{ h: "Condition", cls: "num", f: (r) => (isNum(r.condition) ? fNum(r.condition) + "%" : "—") }]),
+    { h: "Value", cls: "num", f: (r) => fMoneyShort(r.value) },
+    { h: atY ? '<span data-tip="Prize money won while running for your stables">Prize money</span>' : "Earnings", cls: "num", f: (r) => fMoney(r.earnings) },
+  ];
+  const title = yours ? "Your stables' horses" : "Horses";
+  const note = (yours ? "Every horse your stables own now or bred (your stables: the ones you own, and every stable they or you hold more than half of)" : "")
+    + (atY ? `${yours ? " · " : ""}Races, wins and prize money only from races run for your stables` : "") + `${yours || atY ? " · " : ""}Click a heading to sort`;
+  html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>${title} <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note}</span></div>${bar}${table(cols, list, { wide: true, empty: "No horses." })}</section>`;
+  return html;
+}
+
 // ------------------------------------------------------------------ 16.13: a stable's Breeding tab
 // (shown when the stable has built a breeding facility: every horse of its that has had a foal, is at stud, in foal or on its
 // breeding list, with its offspring's record, like the
@@ -7192,8 +7236,9 @@ async function horseTablePage(route) {
   return listPage({
     title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings",
     // 16.9.6: these start hidden; tick them in Table ▾ → Columns to show them
-    hideCols: ["Last run", "Distance", "Condition", "Breeding ability", "Fans", "Fan level", "Sponsor", "Colour"],
+    hideCols: ["Peak", "2nd", "3rd", "Last run", "Distance", "Condition", "Breeding ability", "Fans", "Fan level", "Sponsor", "Colour"],
     ascDefault: ["name", "gender", "stable", "sire", "dam", "earn_pct"], exportName: "horse_table", wide: true, rankCol: true,
+    tableOpts: { tcls: "ranked ht-compact" },      // 16.13.3: tighter, so more of it fits
     intro: "Click any column heading to sort. Export CSV downloads every matching horse, not just this page.",
     filters: (q) => searchBox(q, "Search horses") + searchBox(q, "Search stables", "stableq") + statusSeg("horse", q, "alive") +
       select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) +
@@ -7205,9 +7250,9 @@ async function horseTablePage(route) {
       { h: "Horse", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${horseTagsHtml(r.id, true, r.auto)}` },
       { h: "Sex", sort: "gender", f: (r) => esc(r.gender) },
       { h: "Age", sort: "birth", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
-      { h: "Stable", sort: "stable", f: (r) => L.stable(r.stable_id, r.stable) },
-      { h: "Sire", sort: "sire", f: (r) => L.horse(r.sire_id, r.sire) },
-      { h: "Dam", sort: "dam", f: (r) => L.horse(r.dam_id, r.dam) },
+      { h: "Stable", sort: "stable", cls: "ell", f: (r) => L.stable(r.stable_id, r.stable) },
+      { h: "Sire", sort: "sire", cls: "ell", f: (r) => L.horse(r.sire_id, r.sire) },
+      { h: "Dam", sort: "dam", cls: "ell", f: (r) => L.horse(r.dam_id, r.dam) },
       { h: "Rating", sort: "rating", cls: "num grp-start", f: (r) => fNum(r.rating) },
       { h: "Peak", sort: "peak", cls: "num", f: (r) => fNum(r.peak) },
       { h: '<span data-tip="The kinds of race it has run: flat, harness, steeplechase">Code</span>', cls: "grp-start", f: (r) => horseCodes(r.codes) },
@@ -7230,7 +7275,7 @@ async function horseTablePage(route) {
       { h: "Fans", sort: "fans", cls: "num grp-start", f: (r) => fShortN(r.fans) },
       { h: `<span data-tip="Best world fan ranking it has reached: Fan website (top 100), Supporters' club (top 50), Fan club trips (top 20), Superfans (top 10), No. 1">Fan level</span>`, f: (r) => { const st = fanStep(r.fan_band); if (!st) return '<span class="muted">—</span>'; const a = r.auto || {}, was = fanWas(st[0], a.rank, r.died); return esc(st[1]) + (was ? ` <span class="muted small" data-tip="It reached the top ${st[0]} but isn't there any more">(${was})</span>` : ""); } },
       { h: "Sponsor", sort: "sponsor_pay", f: (r) => (r.sponsor ? `${esc(r.sponsor)} <span class="muted small">${fMoneyShort(r.sponsor_pay)}/mo</span>` : '<span class="muted">—</span>') },
-      { h: `<span data-tip="Where its career earnings rank among all horses, as the game works it out">Earnings rank</span>`, sort: "earn_pct", cls: "num", f: (r) => (isNum(r.earn_pct) ? pctTop(r.earn_pct) : '<span class="muted">—</span>') },
+      { h: `<span data-tip="Where its career earnings rank among all horses, as the game works it out">Earn rank</span>`, sort: "earn_pct", cls: "num", f: (r) => (isNum(r.earn_pct) ? pctTop(r.earn_pct) : '<span class="muted">—</span>') },
       { h: `<span data-tip="How its family's earnings compare with other horses'">Pedigree</span>`, sort: "ped_pct", cls: "num", f: (r) => (isNum(r.ped_pct) ? pctBetter(r.ped_pct) : '<span class="muted">—</span>') },
       { h: "Colour", f: (r) => esc(r.color || "") },
     ],
