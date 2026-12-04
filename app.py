@@ -3064,7 +3064,8 @@ def horse_role_where(con, q, where):
     foal_any = """(exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id%s)
         or exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id%s))"""
     recent = " and o.horse_birth_date > %r" % (gd - 2 * YEAR)
-    breeding_auto = "(%s or %s or %s or %s)" % (col("horse_stud_date"), col("horse_lease_date"), col("horse_is_pregnant"), foal_any % (recent, recent))
+    breeding_auto = "(%s or %s or %s or %s)" % (col("horse_stud_date"), col("horse_lease_date"),
+                                                 pregnant_sql("h") if "horse_is_pregnant" in hc else "0", foal_any % (recent, recent))
     alive = "h.horse_deceased_date is null and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')"
     ran_recently = "coalesce(s.last_run, 0) >= %r" % (gd - YEAR)
     unraced = "coalesce(s.starts, 0) = 0 and h.horse_birth_date > %r" % (gd - 5 * YEAR)
@@ -3079,7 +3080,7 @@ def horse_role_where(con, q, where):
     if parent == "sires":
         where.append("(h.horse_sex='Male' and (%s or exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id)))" % col("horse_stud_date"))
     elif parent == "dams":
-        where.append("(h.horse_sex='Female' and (%s or exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id)))" % col("horse_is_pregnant"))
+        where.append("(h.horse_sex='Female' and (%s or exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id)))" % (pregnant_sql("h") if "horse_is_pregnant" in hc else "0"))
     return True
 
 
@@ -3528,6 +3529,15 @@ def api_stables(con, q):
 
 
 # ------------------------------------------------------------------ 16.5: training, shoes, plans, rankings, syndicates, facilities, sponsors, languages
+def pregnant_sql(alias="h"):
+    """In foal: the game keeps the date the foal is due in horse_is_pregnant (empty, or 0 in some saves, when she isn't)."""
+    return "(coalesce(%s.horse_is_pregnant, 0) not in (0, '0', '', 'false', 'False'))" % alias
+
+
+def is_pregnant(v):
+    return v not in (None, 0, 0.0, "0", "", "false", "False", False)
+
+
 def _t(con, t):
     return has_table(con, t)
 
@@ -4220,7 +4230,7 @@ def api_stable_breeding(con, sid):
         listed = pins[0] > 0 and pins[0] >= pins[1] and pins[0] >= pins[2]
         other_list = (pins[1] > 0 or pins[2] > 0) and not listed
         at_stud = h["stud_date"] is not None
-        in_foal = h["pregnant"] in (1, "1", "true", True)
+        in_foal = is_pregnant(h["pregnant"])
         # any horse that has had a foal is in, whatever list it's on now; otherwise at stud, in foal, leased out or on the breeding list
         if not (fl or listed or (not other_list and (at_stud or in_foal or h["lease_date"] is not None))):
             continue
@@ -4236,6 +4246,7 @@ def api_stable_breeding(con, sid):
         out["horses"].append({
             "id": h["id"], "name": h["name"], "gender": h["gender"], "sex": h["sex"], "male": male, "birth": h["birth"], "color": h["color"],
             "stud_fee": h["stud_fee"] if at_stud else None, "at_stud": at_stud, "in_foal": in_foal,
+            "due": h["pregnant"] if in_foal and isinstance(h["pregnant"], (int, float)) and h["pregnant"] > 1e8 else None,
             "listed": listed, "fees": fees.get(h["id"], 0) if male else None, "aei": (run_earn / expect) if expect > 0 else None,
             "earnings": earn, "avg": (earn / len(fl)) if fl else 0, "foals": len(fl), "runners": len(runners),
             "winners": sum(1 for f in fl if f["wins"] > 0), "g1": sum(f["g1"] or 0 for f in fl), "g2": sum(f["g2"] or 0 for f in fl),
@@ -7278,7 +7289,7 @@ CT_SOURCES = {
             ("stud_fee", "Stud fee", "h.horse_stud_fee", "money", "Money"),
             ("for_sale", "For sale", "(h.horse_for_sale_date is not null)", "bool", "Money"),
             ("at_stud", "At stud", "(h.horse_stud_date is not null)", "bool", "Breeding"),
-            ("in_foal", "In foal", "(h.horse_is_pregnant in (1,'1','true'))", "bool", "Breeding"),
+            ("in_foal", "In foal", pregnant_sql("h"), "bool", "Breeding"),
             ("foals", "Foals", "(select count(*) from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id or o.horse_breeding_parent_mare_id=h.horse_horse_id)", "int", "Breeding"),
         ],
         "default": ["name", "age", "sex", "stable", "starts", "wins", "prize", "g1", "rating"],
@@ -8105,7 +8116,7 @@ def sr_figures(con, tab, year):
         # the save only keeps age-group counts for the player's stable, so count them from the horses (alive, by age at the game date)
         gd = META.get("game_date") or time.time()
         hc = columns(con, "horses")
-        preg = "sum(h.horse_is_pregnant is not null)" if "horse_is_pregnant" in hc else "null"
+        preg = "sum(%s)" % pregnant_sql("h") if "horse_is_pregnant" in hc else "null"
         stud = "sum(h.horse_stud_date is not null)" if "horse_stud_date" in hc else "null"
         for r in rows(con, """select h.horse_stable_id as id, count(*) as horses,
                 sum(h.horse_birth_date > ?) as foals, sum(h.horse_birth_date <= ? and h.horse_birth_date > ?) as yearlings,
@@ -10123,7 +10134,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.0"
+VERSION = "16.13.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

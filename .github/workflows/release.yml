@@ -52,7 +52,8 @@ jobs:
           # new: yes (a new release) · add (it's out but a download is missing: it gets built and added) · no (nothing to do)
           # mac / linux: whether that download needs building
           if ! gh release view "v$V" >/dev/null 2>&1; then
-            echo "new=yes" >> "$GITHUB_OUTPUT"; echo "mac=true" >> "$GITHUB_OUTPUT"; echo "linux=true" >> "$GITHUB_OUTPUT"
+            echo "new=yes" >> "$GITHUB_OUTPUT"; echo "linux=true" >> "$GITHUB_OUTPUT"
+            if [ "$NO_MAC" = "true" ]; then echo "mac=false" >> "$GITHUB_OUTPUT"; else echo "mac=true" >> "$GITHUB_OUTPUT"; fi
           else
             have=$(gh release view "v$V" --json assets --jq '.assets[].name')
             echo "v$V is out with: $have"

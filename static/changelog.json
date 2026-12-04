@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.13.1",
+    "date": "2026-12-04",
+    "title": "Breeding: mares in foal are counted right",
+    "changes": [
+      "The game keeps the date a mare's foal is due where the viewer looked for a yes/no, so mares in foal showed as not in foal. The Breeding tab's Broodmares tile and In foal tags now count them, and pointing at In foal shows when the foal is due.",
+      "The same fix for In foal everywhere else: a horse's Overview (now with the due date), the Breeding role and Sires & dams filters on the horse lists, the In foal column in Tables, and Rankings → Horses."
+    ]
+  },
+  {
     "version": "16.13.0",
     "date": "2026-12-04",
     "title": "Stables: a Breeding tab · Flat, harness or steeplechase · Saves from older versions of the game load",

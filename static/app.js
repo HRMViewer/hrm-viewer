@@ -3004,7 +3004,7 @@ async function horsePage(id) {
   const physical = kv([
     ["Breed", esc(h.horse_breed)], ["Colour", esc(h.horse_color)], ["Height", fHeight(h.horse_height)], ["Weight", fWeight(h.horse_weight)],
     ["Grade", fNum(h.horse_grade)],
-    ["Stud fee", h.horse_stud_fee ? fMoney(h.horse_stud_fee) : "—"], ["Pregnant", h.horse_is_pregnant ? "Yes" : "No"],
+    ["Stud fee", h.horse_stud_fee ? fMoney(h.horse_stud_fee) : "—"], ["In foal", h.horse_is_pregnant && h.horse_is_pregnant !== "0" && h.horse_is_pregnant !== "false" ? (isNum(h.horse_is_pregnant) && h.horse_is_pregnant > 1e8 ? `Yes, due ${fDate(h.horse_is_pregnant)}` : "Yes") : "No"],
   ]);
 
   // 16.7.16: every stable that has owned the horse, what it paid and whether that was at auction
@@ -6365,7 +6365,7 @@ async function stableBreedingPage(route) {
     ["Offspring G1 wins", fNum(sum(all, "g1")), `${fMoneyShort(sum(all, "earnings"))} earned by offspring`],
   ]);
   const ped = (r) => `<a href="#/horse/${r.id}/pedigree" data-tip="Open ${esc(r.name)}'s pedigree and offspring">${esc(r.name)}</a>`;
-  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? '<span class="badge">In foal</span>' : "",
+  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? `<span class="badge"${r.due ? ` title="Foal due ${fDate(r.due)}"` : ""}>In foal</span>` : "",
     !r.at_stud && !r.in_foal && r.listed ? '<span class="badge" title="On the breeding list in the game">Breeding list</span>' : ""].filter(Boolean).join(" ");
   const money0 = (v) => (v ? fMoneyShort(v) : '<span class="muted">$0</span>');
   const n0 = (v) => (v ? fNum(v) : '<span class="muted">0</span>');
