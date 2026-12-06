@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.13.0",
+    "date": "2026-12-07",
+    "title": "News: Stallions — the paper's stallion advertisements",
+    "changes": [
+      "New Stallions page in The Racing Gazette: an advertisement for each leading sire, newspaper style. Each one gives the stallion's colour and age; his racing career (starts, wins, career earnings, rating, Group wins, and his seconds and thirds with how many came in Group 1s); his stud career (years at stud, foals and foals on the way, foaling rate, what his foals have won on the track, what he has earned in stud fees, winners from runners, Group 1 winners and their G1 wins, stakes and Group winners); a list of his Group and stakes-winning sons and daughters with their wins; his stud fee; and how he came to his stable (bought from whom, at what age, his record then and the price) or that he was bred there. His profile photo is used when he has one.",
+      "Sort the stallions by their foals' earnings, their stakes winners, their Group 1 winners or their own race record, and show those standing at stud now (alive with a fee) or every sire. 20 to a page.",
+      "The Stallions page is in the paper's index and the side menu."
+    ]
+  },
+  {
     "version": "16.12.0",
     "date": "2026-12-04",
     "title": "News: the share market — price risers and fallers, share deals, money raised and new floats",
