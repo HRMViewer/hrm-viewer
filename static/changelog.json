@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.16.0",
+    "date": "2026-12-07",
+    "title": "Stables: a slider of the stable's horses on its Overview",
+    "changes": [
+      "A stable's Overview shows its horses as a slider, three at a time (scroll or swipe, use ‹ ›, the dots or ← →): each horse's photo (or its form), age, sex and colour, rating and peak, form and fitness; its races, wins, places, win % and earnings; its G1, G2, G3, Listed and Stakes wins each in their own box; its biggest wins with the race and date; and its value. The best Group records come first.",
+      "Show: Slider or Table — the table has the same figures, sortable. Record: Whole career, or Only for this stable, which counts just the races the horse ran for this stable, not for its earlier owners (prize money then, not career earnings)."
+    ]
+  },
+  {
     "version": "16.15.3",
     "date": "2026-12-07",
     "title": "Stallions: \"other Group & listed winners\"",
