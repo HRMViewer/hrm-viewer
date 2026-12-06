@@ -2361,7 +2361,8 @@ def api_news_follow(con, q):
 # The paper's stallion advertisements: the leading sires, each with its racing record, its stud record (foals, foals on the
 # way, foaling rate, what its foals have won, its stud fees), its stakes-winning sons and daughters and its fee.
 NEWS_SIRE_SORTS = {"foals": "earnings", "stakes": "stakes_winners", "g1": "g1_winners", "race": "own_earnings"}
-NEWS_SIRE_PAGE = 20
+NEWS_SIRE_TOP = 25       # the big advertisements, turning over at the top of the page (16.13)
+NEWS_SIRE_PAGE = 30      # the smaller ones underneath, a page at a time
 
 
 def news_sire_ad(con, h, g, now):
@@ -2415,13 +2416,16 @@ def api_news_sires(con, q):
     stud = q.get("all") != "1"
     page = max(1, to_int(q.get("page"), 1))
     now = out["to"]
+    # page 1: the top 25 (the banner) and the next 30; later pages: 30 more each
+    first = 0 if page == 1 else NEWS_SIRE_TOP + (page - 1) * NEWS_SIRE_PAGE
+    count = NEWS_SIRE_TOP + NEWS_SIRE_PAGE if page == 1 else NEWS_SIRE_PAGE
     if sort == "race":
         # by their own race record: every stallion standing (or every sire), whether or not his foals have run yet
         w = "h.horse_sex='Male' and h.horse_deceased_date is null and coalesce(h.horse_stud_fee,0)>0" if stud else \
             "h.horse_horse_id in (select distinct horse_breeding_parent_stallion_id from horses where horse_breeding_parent_stallion_id>0)"
         total = con.execute("select count(*) from horses h where " + w).fetchone()[0]
         ids = [r[0] for r in con.execute("select h.horse_horse_id from horses h where %s order by coalesce(h.horse_career_earnings,0) desc limit %d offset %d"
-                                         % (w, NEWS_SIRE_PAGE, (page - 1) * NEWS_SIRE_PAGE))]
+                                         % (w, count, first))]
         stats = {}
         if ids:
             _, sql, _, params = pedigree_query(con, {"kind": "sires", "ids": ids})
@@ -2433,7 +2437,7 @@ def api_news_sires(con, q):
             pq["stud"] = "1"
         _, sql, count_sql, params = pedigree_query(con, pq)
         sql = sql.replace("select g.*,", "select count(*) over () as _total, g.*,", 1)
-        got = rows(con, sql + " limit %d offset %d" % (NEWS_SIRE_PAGE, (page - 1) * NEWS_SIRE_PAGE), params)
+        got = rows(con, sql + " limit %d offset %d" % (count, first), params)
         total = got[0]["_total"] if got else 0
         ranked = [(r["id"], r) for r in got]
     ads = []
@@ -2444,7 +2448,11 @@ def api_news_sires(con, q):
     sids = {a["stable_id"] for a in ads} | {a["bought"][k] for a in ads if a.get("bought") for k in ("by_id", "from_id")}
     sids = [x for x in sids if x and x > 0]
     out["names"] = {"stable": {str(k): v for k, v in (name_map(con, "stables", "stable_stable_id", "stable_name", sids) if sids else {}).items() if v}}
-    out.update({"ads": ads, "sort": sort, "all": not stud, "page": page, "total": total, "page_size": NEWS_SIRE_PAGE, "start": (page - 1) * NEWS_SIRE_PAGE})
+    top = ads[:NEWS_SIRE_TOP] if page == 1 else []
+    more = ads[NEWS_SIRE_TOP:] if page == 1 else ads
+    pages = 1 + max(0, -(-(total - NEWS_SIRE_TOP) // NEWS_SIRE_PAGE))
+    out.update({"top": top, "more": more, "sort": sort, "all": not stud, "page": page, "pages": pages, "total": total,
+                "more_start": NEWS_SIRE_TOP + (page - 1) * NEWS_SIRE_PAGE})
     return out
 
 

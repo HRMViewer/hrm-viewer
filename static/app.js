@@ -5807,17 +5807,21 @@ function newsSireNav(d) {
     <span class="seg"><a class="${d.all ? "" : "on"}" href="${href({ all: "", page: "" })}">Standing at stud</a><a class="${d.all ? "on" : ""}" href="${href({ all: "1", page: "" })}">All sires</a></span></div>`;
 }
 function newsSires(d, nm) {
-  const ads = d.ads || [];
+  const top = d.top || [], more = d.more || [];
   const years = (from, to) => (from ? Math.floor((to - from) / (365.25 * 86400)) : null);
   const AGE = ["foal", "yearling", "two-year-old", "three-year-old", "four-year-old", "five-year-old", "six-year-old"];
   const plural = (n, w) => `${fNum(n)} ${w}${n === 1 ? "" : "s"}`;
+  const stableName = (id) => ((d.names || {}).stable || {})[String(id)] || "";
   const groups = (k) => [["G1", k.g1], ["G2", k.g2], ["G3", k.g3], ["LR", k.listed]].filter(([, n]) => n > 0).map(([g, n]) => (n > 1 ? `${g} ×${n}` : g)).join(", ");
-  const ad = (a, i) => {
+  const pic = (a) => {
+    const p = horsePic(a.id);
+    return p ? `<img src="${p}" alt="" loading="lazy">`
+      : `<div class="sr-art"><span class="sr-art-k">At stud</span><span class="sr-art-fee">${a.fee ? fMoneyShort(a.fee) : "Private"}</span><span class="sr-art-s">${esc(stableName(a.stable_id))}</span></div>`;
+  };
+  // the full advertisement: one to a page in the banner at the top
+  const ad = (a, rank) => {
     const age = years(a.birth, d.to), r = a.race, st = a.stud;
     const atStud = years(st.first_crop || a.stud_date, d.to);
-    const pic = horsePic(a.id);
-    const img = pic ? `<img src="${pic}" alt="" loading="lazy">`
-      : `<div class="sr-art"><span class="sr-art-k">At stud</span><span class="sr-art-fee">${a.fee ? fMoneyShort(a.fee) : "Private"}</span><span class="sr-art-s">${esc(((d.names || {}).stable || {})[String(a.stable_id)] || "")}</span></div>`;
     const grp = [["G1", r.g1], ["G2", r.g2], ["G3", r.g3], ["Listed", r.listed]].filter(([, n]) => n > 0).map(([g, n]) => `${n} ${g} win${n === 1 ? "" : "s"}`);
     const kids = (a.stakes || []).map((k) => `<li>${L.horse(k.id, k.name)} <span class="sr-g">${groups(k)}</span></li>`).join("");
     const b = a.bought;
@@ -5825,11 +5829,11 @@ function newsSires(d, nm) {
       ` as a ${AGE[Math.max(0, Math.min(6, years(a.birth, b.date) || 0))]}` + (b.record && b.record[0] ? ` (${b.record.join("-")} at the time)` : " (unraced at the time)") +
       (b.price ? ` for ${fMoneyShort(b.price)}` : "") + (b.how === "auction" ? " at auction" : "") + "."
       : (a.stable_id ? `Bred and standing at ${nm("stable", a.stable_id)}.` : "");
-    return `<article class="sr-ad">
-      <div class="sr-rank">${d.start + i + 1}</div>
+    return `<article class="sr-ad sr-big">
+      <div class="sr-rank">No. ${rank}</div>
       <header class="sr-head"><h2>${L.horse(a.id, a.name)}</h2><div class="sr-sub">${esc(a.color || "")} · Stallion${age != null ? ` · ${age} years old` : ""}</div></header>
       <div class="sr-body">
-        <figure class="sr-fig">${img}</figure>
+        <figure class="sr-fig">${pic(a)}</figure>
         <div class="sr-facts">
           <h3>Racing career</h3>
           <p>${plural(r.starts, "start")} · ${plural(r.wins, "win")}<br>${fMoneyShort(r.earnings)} in career earnings${a.rating ? ` · rated ${fNum(a.rating)}` : ""}<br>
@@ -5843,18 +5847,46 @@ function newsSires(d, nm) {
             ${fNum(st.winners)} winners from ${plural(st.runners, "runner")}<br>
             <b>G1 winners: ${fNum(st.g1_winners)}</b>${st.g1_wins ? ` (${fNum(st.g1_wins)} G1 wins)` : ""} · <b>Stakes winners: ${fNum(st.stakes_winners)}</b>${st.group_winners ? ` (${fNum(st.group_winners)} Group)` : ""}</p>
         </div>
+        <div class="sr-kids">${kids ? `<h3>Group &amp; stakes winners</h3><ul>${kids}</ul>${a.stakes_more ? `<p class="np-foot">…and ${plural(a.stakes_more, "more stakes winner")}.</p>` : ""}`
+          : '<h3>Group &amp; stakes winners</h3><p class="np-foot">None yet.</p>'}</div>
       </div>
-      ${kids ? `<div class="sr-kids"><h3>Group &amp; stakes winners</h3><ul>${kids}</ul>${a.stakes_more ? `<p class="np-foot">…and ${plural(a.stakes_more, "more stakes winner")}.</p>` : ""}</div>` : ""}
       <footer class="sr-foot"><span class="sr-fee">Fee: ${a.fee ? fMoney(a.fee) : "private treaty"}</span><span class="sr-prov">${bought}</span></footer>
     </article>`;
   };
-  const last = Math.min(d.total, d.start + ads.length);
-  const pager = (d.page > 1 || last < d.total) ? `<div class="sr-pager">${d.page > 1 ? `<a class="btn sm" href="#/news/sires?${new URLSearchParams(Object.fromEntries(Object.entries({ sort: d.sort !== "foals" ? d.sort : "", all: d.all ? "1" : "", page: d.page - 1 }).filter(([, v]) => v)))}">◀ Previous page</a>` : ""}
-      <span class="muted small">Sires ${fNum(d.start + 1)}–${fNum(last)} of ${fNum(d.total)}</span>
-      ${last < d.total ? `<a class="btn sm" href="#/news/sires?${new URLSearchParams(Object.fromEntries(Object.entries({ sort: d.sort !== "foals" ? d.sort : "", all: d.all ? "1" : "", page: d.page + 1 }).filter(([, v]) => v)))}">Next page ▶</a>` : ""}</div>` : "";
-  if (!ads.length) return `<div class="gz-follow-empty"><h2>No stallions to advertise</h2><p>No ${d.all ? "sire has" : "stallion standing at stud has"} foals on record yet.</p></div>`;
-  return `<p class="gz-standfirst"><b>Stallions</b> · the leading sires ${d.all ? "of all time" : "standing at stud"}, by ${esc((NEWS_SIRE_SORT.find(([k]) => k === d.sort) || [])[1] || "").toLowerCase()}. Figures as at ${esc(fDate(d.to))}.</p>
-    <div class="sr-ads">${ads.map(ad).join("")}</div>${pager}`;
+  // the smaller advertisements underneath
+  const small = (a, rank) => {
+    const age = years(a.birth, d.to), r = a.race, st = a.stud;
+    const best = (a.stakes || []).slice(0, 3).map((k) => `${L.horse(k.id, k.name)} <span class="sr-g">${groups(k)}</span>`).join(" · ");
+    const photo = horsePic(a.id);
+    return `<article class="sr-ad sr-small">
+      ${photo ? `<div class="sr-rank">${rank}</div>` : ""}
+      <figure class="sr-fig">${photo ? `<img src="${photo}" alt="" loading="lazy">` : `<div class="sr-art"><span class="sr-art-k">No.</span><span class="sr-art-fee">${rank}</span></div>`}</figure>
+      <div class="sr-small-text">
+        <h3>${L.horse(a.id, a.name)}</h3>
+        <div class="sr-sub">${esc(a.color || "")}${age != null ? ` · ${age} yo` : ""}${a.stable_id ? ` · ${nm("stable", a.stable_id)}` : ""}</div>
+        <p>${plural(st.foals, "foal")}${st.pending ? ` (+${fNum(st.pending)})` : ""} · ${fMoneyShort(st.earnings)} won · <b>${fNum(st.stakes_winners)} SW</b> · <b>${fNum(st.g1_winners)} G1W</b><br>
+          <span class="muted">Raced: ${r.starts}-${r.wins}-${r.seconds}-${r.thirds} · ${fMoneyShort(r.earnings)}${r.g1 ? ` · ${r.g1} G1` : ""}</span></p>
+        ${best ? `<p class="sr-best">${best}${a.stakes_more || (a.stakes || []).length > 3 ? " …" : ""}</p>` : ""}
+      </div>
+      <div class="sr-small-fee">${a.fee ? fMoneyShort(a.fee) : "Private"}<span>fee</span></div>
+    </article>`;
+  };
+  const q = (o) => "#/news/sires?" + new URLSearchParams(Object.fromEntries(Object.entries({ sort: d.sort !== "foals" ? d.sort : "", all: d.all ? "1" : "", ...o }).filter(([, v]) => v)));
+  const last = Math.min(d.total, d.more_start + more.length);
+  const pager = d.pages > 1 ? `<div class="sr-pager">${d.page > 1 ? `<a class="btn sm" href="${q({ page: d.page - 1 })}">◀ Previous</a>` : ""}
+      <span class="muted small">Page ${fNum(d.page)} of ${fNum(d.pages)}</span>
+      ${d.page < d.pages ? `<a class="btn sm" href="${q({ page: d.page + 1 })}">Next ▶</a>` : ""}</div>` : "";
+  if (!top.length && !more.length) return `<div class="gz-follow-empty"><h2>No stallions to advertise</h2><p>${d.page > 1 ? `There aren't that many. <a href="${q({ page: "" })}">Back to the first page</a>.` : `No ${d.all ? "sire has" : "stallion standing at stud has"} foals on record yet.`}</p></div>`;
+  const how = esc(((NEWS_SIRE_SORT.find(([k]) => k === d.sort) || [])[1] || "").toLowerCase());
+  const banner = top.length ? `<div class="gz-car sr-car" aria-roledescription="carousel">
+      <div class="gz-car-track">${top.map((a, i) => `<div class="gz-slide">${ad(a, i + 1)}</div>`).join("")}</div>
+      <div class="gz-car-bar"><button class="gz-car-btn" data-car="-1" aria-label="Previous stallion">‹</button>
+        <span class="gz-car-dots">${top.map((a, i) => `<button data-car-to="${i}" class="${i ? "" : "on"}" aria-label="${esc(a.name)}"></button>`).join("")}</span>
+        <span class="gz-car-n">1 / ${top.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next stallion">›</button></div></div>` : "";
+  return `<p class="gz-standfirst"><b>Stallions</b> · the leading sires ${d.all ? "of all time" : "standing at stud"}, by ${how}. Figures as at ${esc(fDate(d.to))}.</p>
+    ${banner}
+    ${more.length ? `<h2 class="sr-more-h">${d.page === 1 ? "More stallions" : "Stallions"} <span>${fNum(d.more_start + 1)}–${fNum(last)} of ${fNum(d.total)}</span></h2>
+      <div class="sr-smalls">${more.map((a, i) => small(a, d.more_start + i + 1)).join("")}</div>` : ""}${pager}`;
 }
 
 // 16.11: Following: the edition's news about the horses, people and stables you've starred (★)
