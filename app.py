@@ -9522,17 +9522,26 @@ def horse_gallery(hid):
     main = meta.get("main") if meta.get("main") in files else (files[0] if files else None)
     banner = meta.get("banner") if meta.get("banner") in files else None     # none chosen: hover cards have no picture
     return {"horse_id": hid, "main": main, "banner": banner, "banner_view": meta.get("banner_view") or {},
+            "main_view": (meta.get("main_view") or {}) if main == meta.get("main") else {},
             "images": [{"file": f, "url": "/img/horses/%d/%s" % (hid, f), "added": int(f.split(".")[0]) / 1000,
                         "size": os.path.getsize(os.path.join(d, f)), "main": f == main, "banner": f == banner} for f in files]}
 
 
 def gallery_index():
-    """Every horse's profile photo and banner: {horse id: {"main": url, "banner": url}} (11.5–11.7 kept just the profile url)."""
+    """Every horse's profile photo and banner, and how each is framed: {horse id: {"main": url, "banner": url, "banner_view", "main_view"}}
+    (11.5–11.7 kept just the profile url)."""
     idx = read_json(os.path.join(img_root(), "index.json"), {}) if img_root() else {}
     return {k: ({"main": v, "banner": None} if isinstance(v, str) else v) for k, v in idx.items()}
 
 
 BANNER_VIEW_DEFAULT = {"fit": "cover", "x": 50, "y": 50, "zoom": 1, "height": "medium", "crisp": False, "bg": "#1b2130"}
+
+
+def clean_main_view(v):
+    """How the profile photo is framed wherever it shows (horse page, lists, the paper): the banner's settings without the height."""
+    out = clean_banner_view(v)
+    out.pop("height", None)
+    return out
 
 
 def clean_banner_view(v):
@@ -9545,17 +9554,21 @@ def clean_banner_view(v):
             "crisp": bool(v.get("crisp")), "bg": bg}
 
 
-def gallery_save(hid, main, banner=None, view=None):
-    """Remember the horse's profile photo and banner (and how the banner is shown), and keep the list of every horse's."""
+def gallery_save(hid, main, banner=None, view=None, main_view=None):
+    """Remember the horse's profile photo and banner (and how each is shown), and keep the list of every horse's.
+    view / main_view left as None keep what was saved; a new profile photo starts with the standard view."""
     d = os.path.join(img_root(), str(hid))
+    old = read_json(os.path.join(d, "gallery.json"), {}) if os.path.isdir(d) else {}
     if view is None:
-        view = read_json(os.path.join(d, "gallery.json"), {}).get("banner_view") if os.path.isdir(d) else None
+        view = old.get("banner_view")
+    if main_view is None:
+        main_view = old.get("main_view") if main == old.get("main") else {}
     if os.path.isdir(d):
-        write_json(os.path.join(d, "gallery.json"), {"main": main, "banner": banner, "banner_view": view or {}})
+        write_json(os.path.join(d, "gallery.json"), {"main": main, "banner": banner, "banner_view": view or {}, "main_view": main_view or {}})
     idx = gallery_index()
     url = lambda f: "/img/horses/%d/%s" % (hid, f) if f else None
     if main or banner:
-        idx[str(hid)] = {"main": url(main), "banner": url(banner), "banner_view": view or {}}
+        idx[str(hid)] = {"main": url(main), "banner": url(banner), "banner_view": view or {}, "main_view": main_view or {}}
     else:
         idx.pop(str(hid), None)
     os.makedirs(img_root(), exist_ok=True)
@@ -9594,6 +9607,15 @@ def gallery_banner_view(hid, view):
         if not g["banner"]:
             raise ValueError("Choose a banner first.")
         gallery_save(hid, g["main"], g["banner"], clean_banner_view(view))
+    return horse_gallery(hid)
+
+
+def gallery_main_view(hid, view):
+    with IMG_LOCK:
+        g = horse_gallery(hid)
+        if not g["main"]:
+            raise ValueError("Choose a profile photo first.")
+        gallery_save(hid, g["main"], g["banner"], None, clean_main_view(view))
     return horse_gallery(hid)
 
 
@@ -10115,7 +10137,7 @@ class Handler(BaseHTTPRequestHandler):
             out, code = notes_post(path, data if isinstance(data, dict) else {})
             NOTES_REV[0] += 1
             return self.send_json(out, code)
-        m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|banner|bannerview|delete))?$", path)
+        m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|mainview|banner|bannerview|delete))?$", path)
         if m:
             hid, act = int(m.group(1)), m.group(2)
             length = to_int(self.headers.get("Content-Length"), 0)
@@ -10131,6 +10153,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = json_obj(self.rfile.read(length) or b"{}")
                 if act == "bannerview":
                     return self.send_json(gallery_banner_view(hid, data.get("view")))
+                if act == "mainview":
+                    return self.send_json(gallery_main_view(hid, data.get("view")))
                 fn = {"main": gallery_main, "banner": gallery_banner, "delete": gallery_delete}[act]
                 return self.send_json(fn(hid, data.get("file")))
             except ValueError as e:
@@ -10336,7 +10360,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.14.1"
+VERSION = "16.15.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

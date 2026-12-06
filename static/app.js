@@ -1555,7 +1555,21 @@ function bannerHtml(url, v = {}, cls = "hc-ban") {
   return `<div class="${cls}" style="height:${BANNER_H[v.height] || 120}px;background:${fit === "contain" ? esc(v.bg || "#1b2130") : "var(--panel)"}">` +
     `<img src="${url}" alt="" draggable="false" style="object-fit:${fit};object-position:${x}% ${y}%;transform:scale(${z});transform-origin:${x}% ${y}%;${v.crisp ? "image-rendering:pixelated;" : ""}"></div>`;
 }
-const horseThumb = (id) => (horsePic(id) ? `<img class="h-thumb" src="${horsePic(id)}" alt="" loading="lazy">` : "");
+// 16.15: the profile photo is framed the way it was set up in the gallery (which part shows, zoom, fill or whole picture,
+// sharp pixels, background), wherever it shows: the horse page, the small round pictures in lists, the paper
+const PROFILE_VIEW = { fit: "cover", x: 50, y: 50, zoom: 1, crisp: false, bg: "#1b2130" };
+const horsePicView = (id) => (horsePicRec(id) || {}).main_view || {};
+function picStyle(v = {}) {
+  const fit = v.fit === "contain" ? "contain" : "cover", x = isNum(v.x) ? v.x : 50, y = isNum(v.y) ? v.y : 50, z = isNum(v.zoom) ? v.zoom : 1;
+  return `object-fit:${fit};object-position:${x}% ${y}%;transform:scale(${z});transform-origin:${x}% ${y}%;${v.crisp ? "image-rendering:pixelated;" : ""}`;
+}
+// the picture in a frame of its own (class cls gives the frame its size and shape); attrs go on the frame
+function picBox(url, v = {}, cls = "", attrs = "", alt = "") {
+  return `<span class="pv ${cls}" ${attrs}${v.fit === "contain" ? ` style="background:${esc(v.bg || PROFILE_VIEW.bg)}"` : ""}>` +
+    `<img src="${url}" alt="${alt}" draggable="false" loading="lazy" style="${picStyle(v)}"></span>`;
+}
+const horsePicBox = (id, cls = "", attrs = "", alt = "") => (horsePic(id) ? picBox(horsePic(id), horsePicView(id), cls, attrs, alt) : "");
+const horseThumb = (id) => horsePicBox(id, "h-thumb");
 async function galleryOpen(hid, name) {
   $("#gal-ov") && $("#gal-ov").remove();
   const ov = document.createElement("div");
@@ -1587,8 +1601,9 @@ async function galleryDraw(ov, g) {
             : `<button class="btn sm" data-gal-banner="${im.file}" data-tip="Show this wide across the top of the horse's hover card">▭ Banner</button>`}
 </figcaption>
         <button class="gal-del" data-gal-del="${im.file}" data-tip="Delete this photo (click twice)" aria-label="Delete this photo">✕</button></figure>`).join("")}</div>
+      ${g.main ? profileEditor(g) : ""}
       ${g.banner ? bannerEditor(g) : ""}
-      <p class="muted small"><b>Profile</b> shows next to the horse's name on its page and small in the horse lists. <b>Banner</b> shows across the top of its hover card (without one, the hover card has no picture). Add as many photos as you like; they're kept with this database, on this computer.</p>`
+      <p class="muted small"><b>Profile</b> shows next to the horse's name on its page, small in the horse lists and in the paper. <b>Banner</b> shows across the top of its hover card (without one, the hover card has no picture). Use <b>Profile view</b> and <b>Banner view</b> to choose how each is framed. Add as many photos as you like; they're kept with this database, on this computer.</p>`
     : '<div class="empty">No photos yet.</div>'}`;
   // the row of photos slides sideways; the arrows show when there are more than fit
   const strip = $(".gal-strip", body);
@@ -1626,46 +1641,67 @@ async function galleryDraw(ov, g) {
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files].filter((f) => /^image\//.test(f.type))); };
 }
-// how the banner looks on the hover card: drag the preview to choose the part that shows, zoom, fill or whole picture, height, sharp pixels
-function bannerEditor(g) {
-  const v = { fit: "cover", x: 50, y: 50, zoom: 1, height: "medium", crisp: false, bg: "#1b2130", ...(g.banner_view || {}) };
-  const im = g.images.find((i) => i.file === g.banner);
+// how the profile photo and the banner look: drag the preview to choose the part that shows, zoom, fill or whole picture,
+// height (banner only), sharp pixels, background. The profile view (16.15) is used wherever the profile photo shows.
+const BV_DEFAULT = { banner: { ...PROFILE_VIEW, height: "medium" }, main: { ...PROFILE_VIEW } };
+function bvPreview(kind, url, v) {
+  if (kind === "banner") return `${bannerHtml(url, v, "hc-ban bv-ban bv-drag")}<div class="bv-card-l"></div><div class="bv-card-s"></div>`;
+  return `<div class="pvp"><figure>${picBox(url, v, "pvp-page bv-drag")}<figcaption>Horse page</figcaption></figure>
+    <div class="pvp-side"><figure>${picBox(url, v, "pvp-ad")}<figcaption>The paper</figcaption></figure>
+      <figure><div class="pvp-list">${picBox(url, v, "h-thumb")}<span class="bv-card-l"></span></div><figcaption>Lists</figcaption></figure></div></div>`;
+}
+function viewEditor(g, kind) {
+  const file = kind === "main" ? g.main : g.banner;
+  const v = { ...BV_DEFAULT[kind], ...((kind === "main" ? g.main_view : g.banner_view) || {}) };
+  const im = g.images.find((i) => i.file === file);
   const seg2 = (k, opts) => `<div class="seg">${opts.map(([val, t]) => `<button data-bv="${k}" data-v="${val}" class="${String(v[k]) === String(val) ? "on" : ""}">${t}</button>`).join("")}</div>`;
-  return `<div class="bv" data-bv-state='${esc(JSON.stringify(v))}'>
-    <div class="bv-h"><b>Banner view</b> <span class="muted small">how the banner looks on the hover card · drag the picture to choose which part shows</span></div>
+  const title = kind === "main" ? "Profile view" : "Banner view";
+  const hint = kind === "main" ? "how the profile photo looks on the horse's page, in lists and in the paper · drag the big picture to choose which part shows"
+    : "how the banner looks on the hover card · drag the picture to choose which part shows";
+  return `<div class="bv bv-${kind}" data-bv-kind="${kind}" data-bv-state='${esc(JSON.stringify(v))}'>
+    <div class="bv-h"><b>${title}</b> <span class="muted small">${hint}</span></div>
     <div class="bv-body">
-      <div class="bv-prev" data-bv-url="${im.url}">${bannerHtml(im.url, v, "hc-ban bv-ban")}<div class="bv-card-l"></div><div class="bv-card-s"></div></div>
+      <div class="bv-prev" data-bv-url="${im.url}">${bvPreview(kind, im.url, v)}</div>
       <div class="bv-ctl">
-        <div class="bv-row"><span>Show</span>${seg2("fit", [["cover", "Fill the banner"], ["contain", "Whole picture"]])}</div>
+        <div class="bv-row"><span>Show</span>${seg2("fit", [["cover", kind === "main" ? "Fill the frame" : "Fill the banner"], ["contain", "Whole picture"]])}</div>
         <div class="bv-row"><span>Zoom</span><input type="range" min="1" max="4" step="0.05" value="${v.zoom}" data-bv-zoom><b class="bv-zv">${Math.round(v.zoom * 100)}%</b></div>
-        <div class="bv-row"><span>Height</span>${seg2("height", [["short", "Short"], ["medium", "Medium"], ["tall", "Tall"]])}</div>
+        ${kind === "banner" ? `<div class="bv-row"><span>Height</span>${seg2("height", [["short", "Short"], ["medium", "Medium"], ["tall", "Tall"]])}</div>` : ""}
         <div class="bv-row"><span>Pixel art</span>${seg2("crisp", [["false", "Smooth"], ["true", "Sharp pixels"]])}</div>
         <div class="bv-row bv-bg" ${v.fit === "contain" ? "" : "hidden"}><span>Background</span><input type="color" value="${v.bg}" data-bv-bg></div>
         <div class="bv-row"><span></span><button class="btn sm" data-bv-reset>Reset view</button><span class="bv-saved muted small"></span></div>
       </div>
     </div></div>`;
 }
+const bannerEditor = (g) => viewEditor(g, "banner");
+const profileEditor = (g) => viewEditor(g, "main");
 function bvState(box) { try { return JSON.parse(box.dataset.bvState); } catch (e) { return {}; } }
 function bvApply(box, v, save = true) {
   box.dataset.bvState = JSON.stringify(v);
   const prev = $(".bv-prev", box);
-  prev.querySelector(".bv-ban").outerHTML = bannerHtml(prev.dataset.bvUrl, v, "hc-ban bv-ban");
+  prev.innerHTML = bvPreview(box.dataset.bvKind, prev.dataset.bvUrl, v);
   $$("[data-bv]", box).forEach((b) => b.classList.toggle("on", String(v[b.dataset.bv]) === b.dataset.v));
   $(".bv-zv", box).textContent = Math.round(v.zoom * 100) + "%";
+  $("[data-bv-zoom]", box).value = v.zoom;
+  $("[data-bv-bg]", box).value = v.bg;
   $(".bv-bg", box).hidden = v.fit !== "contain";
   if (save) bvSave(box, v);
 }
-let BV_TIMER = null;
 function bvSave(box, v) {
-  clearTimeout(BV_TIMER);
+  clearTimeout(box._bvTimer);
   $(".bv-saved", box).textContent = "";
-  BV_TIMER = setTimeout(async () => {
-    const ov = box.closest("#gal-ov");
-    const r = await fetch(`/api/horse_images/${ov.dataset.hid}/bannerview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view: v }) });
+  box._bvTimer = setTimeout(async () => {
+    const ov = box.closest("#gal-ov"), kind = box.dataset.bvKind;
+    const r = await fetch(`/api/horse_images/${ov.dataset.hid}/${kind === "main" ? "mainview" : "bannerview"}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view: v }) });
     if (!r.ok) { $(".bv-saved", box).textContent = "Couldn't save"; return; }
     $(".bv-saved", box).textContent = "✓ Saved";
     await loadHorsePics(true);
     CARD_CACHE.clear();
+    if (kind === "main") {      // the profile photo shows on the page behind: redraw it where it is
+      APP.dataset.keep = "1";
+      const y = window.scrollY;
+      await render();
+      window.scrollTo(0, y);
+    }
   }, 350);
 }
 document.addEventListener("click", (e) => {
@@ -1673,7 +1709,7 @@ document.addEventListener("click", (e) => {
   if (!box) return;
   const b = e.target.closest("[data-bv]"), reset = e.target.closest("[data-bv-reset]");
   if (b) { const v = bvState(box); v[b.dataset.bv] = b.dataset.bv === "crisp" ? b.dataset.v === "true" : b.dataset.v; bvApply(box, v); }
-  if (reset) bvApply(box, { fit: "cover", x: 50, y: 50, zoom: 1, height: "medium", crisp: false, bg: "#1b2130" });
+  if (reset) bvApply(box, { ...BV_DEFAULT[box.dataset.bvKind] });
 });
 document.addEventListener("input", (e) => {
   const box = e.target.closest(".bv");
@@ -1689,7 +1725,8 @@ document.addEventListener("pointerdown", (e) => {
   const prev = e.target.closest(".bv-prev");
   if (!prev) return;
   e.preventDefault();
-  const box = prev.closest(".bv"), start = bvState(box), w = prev.clientWidth, h = prev.querySelector(".bv-ban").clientHeight;
+  const box = prev.closest(".bv"), start = bvState(box), frame = prev.querySelector(".bv-drag");
+  const w = frame.clientWidth || prev.clientWidth, h = frame.clientHeight || prev.clientHeight;
   const sx = e.clientX, sy = e.clientY;
   prev.classList.add("dragging");
   const move = (ev) => {
@@ -2537,7 +2574,7 @@ function horseHead(d, on) {
   const dead = isNum(h.horse_deceased_date);
   const pic = horsePic(h.horse_horse_id);
   // the main photo is the horse's profile picture, next to its name
-  return `<div class="page-head"><div class="hp-head">${pic ? `<img class="hp-avatar" src="${pic}" alt="${esc(h.horse_name)}" data-gallery="${h.horse_horse_id}" data-gname="${esc(h.horse_name)}" data-tip="Open the gallery">` : ""}<div><div class="crumb"><a href="#/horses">Horses</a></div>
+  return `<div class="page-head"><div class="hp-head">${pic ? horsePicBox(h.horse_horse_id, "hp-avatar", `data-gallery="${h.horse_horse_id}" data-gname="${esc(h.horse_name)}" data-tip="Open the gallery"`, esc(h.horse_name)) : ""}<div><div class="crumb"><a href="#/horses">Horses</a></div>
     <h1>${esc(h.horse_name)} ${dead ? '<span class="badge dead">Deceased</span>' : ""}${removedBadge(d)}<span class="hn-head" id="hn-head">${horseTagsHtml(id, false)}</span></h1>
     <div class="sub">${a !== null ? a + "yo " : ""}${esc(h.horse_color || "")} ${esc((h.horse_gender || "").toLowerCase())} · ${esc(h.horse_breed || "")}${horseCodeLine(d.codes)}
     · Foaled ${fDate(h.horse_birth_date)}${dead ? ` · Died ${fDate(h.horse_deceased_date)} ${esc(h.horse_death_cause || "")}` : ""}
@@ -5865,7 +5902,7 @@ function newsSires(d, nm) {
   const groups = (k) => [["G1", k.g1], ["G2", k.g2], ["G3", k.g3], ["LR", k.listed]].filter(([, n]) => n > 0).map(([g, n]) => (n > 1 ? `${g} ×${n}` : g)).join(", ");
   const pic = (a) => {
     const p = horsePic(a.id);
-    return p ? `<img src="${p}" alt="" loading="lazy">`
+    return p ? horsePicBox(a.id, "sr-pic")
       : `<div class="sr-art"><span class="sr-art-k">At stud</span><span class="sr-art-fee">${a.fee ? fMoneyShort(a.fee) : "Private"}</span><span class="sr-art-s">${esc(stableName(a.stable_id))}</span></div>`;
   };
   // the full advertisement: one to a page in the banner at the top
@@ -5911,7 +5948,7 @@ function newsSires(d, nm) {
     const photo = horsePic(a.id);
     return `<article class="sr-ad sr-small">
       ${photo ? `<div class="sr-rank">${rank}</div>` : ""}
-      <figure class="sr-fig">${photo ? `<img src="${photo}" alt="" loading="lazy">` : `<div class="sr-art"><span class="sr-art-k">No.</span><span class="sr-art-fee">${rank}</span></div>`}</figure>
+      <figure class="sr-fig">${photo ? horsePicBox(a.id, "sr-pic") : `<div class="sr-art"><span class="sr-art-k">No.</span><span class="sr-art-fee">${rank}</span></div>`}</figure>
       <div class="sr-small-text">
         <h3>${L.horse(a.id, a.name)}</h3>
         <div class="sr-sub">${esc(a.color || "")}${age != null ? ` · ${age} yo` : ""}${a.stable_id ? ` · ${nm("stable", a.stable_id)}` : ""}</div>
@@ -6047,7 +6084,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   // a picture: the horse's profile photo, or a drawn panel for the section
   const art = (horseId, cls, big, small) => {
     const pic = horseId && horsePic(horseId);
-    return pic ? `<div class="nw-img ${cls}"><img src="${pic}" alt="" loading="lazy"></div>`
+    return pic ? `<div class="nw-img ${cls}">${horsePicBox(horseId, "nw-pic")}</div>`
       : `<div class="nw-img nw-art ${cls}"><span class="nw-big">${big}</span>${small ? `<span class="nw-small">${esc(small)}</span>` : ""}</div>`;
   };
   const race = (r, lead) => {

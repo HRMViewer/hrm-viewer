@@ -815,6 +815,9 @@ html.hdr-light .topbar { border-bottom: 1px solid var(--line); }
 @media (max-width: 700px) { .hp-avatar { width: 80px; height: 80px; border-radius: 12px; } }
 .btn .ic-ph { vertical-align: -3px; margin-right: 5px; }
 .h-thumb { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin: -4px 8px -4px 0; border: 1px solid var(--line); background: var(--panel); }
+/* 16.15: a framed picture (the profile photo framed as set in the gallery's Profile view) */
+.pv { display: inline-block; overflow: hidden; position: relative; vertical-align: middle; }
+.pv > img { display: block; width: 100%; height: 100%; user-select: none; }
 .hcard .hc-ban { margin: -10px -12px 8px; width: calc(100% + 24px); overflow: hidden; border-radius: 8px 8px 0 0; }
 .hc-ban { overflow: hidden; position: relative; }
 .hc-ban img { display: block; width: 100%; height: 100%; user-select: none; }
@@ -865,6 +868,16 @@ html.hdr-light .topbar { border-bottom: 1px solid var(--line); }
 .bv-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
 .bv-saved { margin-left: 4px; }
 .bv-row[hidden] { display: none; }
+.bv-main .bv-prev { width: auto; padding: 12px 16px; }
+.pvp { display: flex; gap: 18px; align-items: flex-start; }
+.pvp figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.pvp figcaption { font-size: var(--fs-sm); color: var(--muted); }
+.pvp-page { width: 112px; height: 112px; border-radius: 16px; border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line); background: var(--panel); }
+.pvp-side { display: flex; flex-direction: column; gap: 10px; }
+.pvp-ad { display: block; width: 120px; aspect-ratio: 4 / 3; border: 1px solid var(--line); background: var(--panel); }
+.pvp-list { display: flex; align-items: center; width: 120px; }
+.pvp-list .h-thumb { margin: 0 8px 0 0; }
+.pvp-list .bv-card-l { flex: 1; margin: 0; height: 8px; }
 /* 12.2: updates from GitHub */
 .gh-box { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; text-align: right; }
 .gh-links { color: var(--muted); }
@@ -1756,6 +1769,7 @@ table.data.cl-compact { font-size: 0.93em; }
    red for your stable, gold/silver/bronze for G1/G2/G3, blue for Listed), so they follow Settings → colours */
   margin-bottom: 22px; border-top: 4px solid var(--acc, var(--blue)); }
 .nw-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nw-img .nw-pic { display: block; width: 100%; height: 100%; }
 .nw-art { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-align: center; padding: 6px;
   background: linear-gradient(135deg, var(--header-3), var(--header)); color: #fff; }
 .nw-big { font-family: "Playfair Display", Georgia, serif; font-weight: 700; font-size: 34px; line-height: 1; letter-spacing: .02em; color: var(--acc, #fff); }
@@ -1943,7 +1957,7 @@ html.dark .tg.auto.bred { border-color: #3f7a57; color: #8fd3aa; }
 .sr-sub { font: italic 14px var(--gz-text); color: var(--muted); margin-top: 2px; }
 .sr-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .sr-fig { margin: 0; }
-.sr-fig img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; border: 1px solid var(--line); }
+.sr-fig .sr-pic { width: 100%; aspect-ratio: 4 / 3; display: block; border: 1px solid var(--line); }
 .sr-art { aspect-ratio: 4 / 3; background: var(--header); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 8px; box-sizing: border-box; }
 .sr-art-k { font: 700 11px var(--font); letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
 .sr-art-fee { font: 800 38px var(--gz-head); color: var(--g1); line-height: 1; }

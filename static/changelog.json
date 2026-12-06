@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.15.0",
+    "date": "2026-12-07",
+    "title": "Photos: a Profile view, like the Banner view",
+    "changes": [
+      "Gallery: the profile photo now has its own Profile view, with the same controls as the Banner view: drag the picture to choose which part shows, zoom, fill the frame or show the whole picture (with a background colour behind it), and sharp pixels for pixel art. Previews show it as it looks on the horse's page, in the paper and in lists.",
+      "The profile photo is framed that way everywhere it shows: next to the horse's name on its page, the small round pictures in the horse lists, the paper's stories and the stallion advertisements.",
+      "Choosing a different profile photo starts it with the standard view, as a new banner does."
+    ]
+  },
+  {
     "version": "16.14.1",
     "date": "2026-12-07",
     "title": "Stallions: Group & stakes winners counted without the Group 1 winners",
