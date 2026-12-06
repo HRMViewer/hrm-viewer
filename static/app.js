@@ -5887,7 +5887,7 @@ document.addEventListener("keydown", (e) => {
 // 16.13: Stallions: the paper's stallion advertisements, the leading sires each with their racing and stud record, their
 // stakes-winning sons and daughters and their fee. Sorted by their foals' prize money, stakes winners, Group 1 winners or
 // their own race record; standing at stud now (alive, with a fee) or every sire.
-const NEWS_SIRE_SORT = [["foals", "Foals' earnings"], ["stakes", "Stakes winners"], ["g1", "Group 1 winners"], ["race", "Own race record"]];
+const NEWS_SIRE_SORT = [["foals", "Foals' earnings"], ["g1", "Group 1 winners"], ["race", "Own race record"]];   // (16.15.2: no "Stakes winners")
 function newsSireNav(d) {
   const href = (o) => { const u = new URLSearchParams(Object.fromEntries(Object.entries({ sort: d.sort, all: d.all ? "1" : "", ...o }).filter(([, v]) => v && v !== "foals"))).toString(); return "#/news/sires" + (u ? "?" + u : ""); };
   return `<div class="nw-nav"><span class="seg">${NEWS_SIRE_SORT.map(([k, l]) => `<a class="${d.sort === k ? "on" : ""}" href="${href({ sort: k, page: "" })}">${l}</a>`).join("")}</span>
@@ -5933,10 +5933,10 @@ function newsSires(d, nm) {
             ${st.fees ? `${fMoneyShort(st.fees)} in stud fees<br>` : ""}
             ${fNum(st.winners)} winners from ${plural(st.runners, "runner")}<br>
             <b>G1 winners: ${fNum(st.g1_winners)}</b>${st.g1_wins ? ` (${fNum(st.g1_wins)} G1 wins)` : ""}<br>
-            <b>Group &amp; stakes winners (exc. G1): ${fNum(st.gsw_ex_g1 || 0)}</b></p>
+            <b>Group &amp; listed winners (exc. G1): ${fNum(st.gsw_ex_g1 || 0)}</b></p>
         </div>
-        <div class="sr-kids">${kids ? `<h3>Group &amp; stakes winners</h3><ul>${kids}</ul>${a.stakes_more ? `<p class="np-foot">…and ${plural(a.stakes_more, "more stakes winner")}.</p>` : ""}`
-          : '<h3>Group &amp; stakes winners</h3><p class="np-foot">None yet.</p>'}</div>
+        <div class="sr-kids">${kids ? `<h3>Group &amp; listed winners</h3><ul>${kids}</ul>${a.stakes_more ? `<p class="np-foot">…and ${fNum(a.stakes_more)} more Group &amp; listed winner${a.stakes_more === 1 ? "" : "s"}.</p>` : ""}`
+          : '<h3>Group &amp; listed winners</h3><p class="np-foot">None yet.</p>'}</div>
       </div>
       <footer class="sr-foot"><span class="sr-fee">Fee: ${a.fee ? fMoney(a.fee) : "private treaty"}</span><span class="sr-prov">${bought}</span></footer>
     </article>`;
@@ -5952,7 +5952,7 @@ function newsSires(d, nm) {
       <div class="sr-small-text">
         <h3>${L.horse(a.id, a.name)}</h3>
         <div class="sr-sub">${esc(a.color || "")}${age != null ? ` · ${age} yo` : ""}${a.stable_id ? ` · ${nm("stable", a.stable_id)}` : ""}</div>
-        <p>${plural(st.foals, "foal")}${st.pending ? ` (+${fNum(st.pending)})` : ""} · ${fMoneyShort(st.earnings)} won · <b>${fNum(st.g1_winners)} G1W</b> · <b title="Group &amp; stakes winners, not counting Group 1 winners">${fNum(st.gsw_ex_g1 || 0)} GSW exc. G1</b><br>
+        <p>${plural(st.foals, "foal")}${st.pending ? ` (+${fNum(st.pending)})` : ""} · ${fMoneyShort(st.earnings)} won · <b>${fNum(st.g1_winners)} G1W</b> · <b title="Group &amp; listed winners, not counting Group 1 winners">${fNum(st.gsw_ex_g1 || 0)} Group &amp; listed (exc. G1)</b><br>
           <span class="muted">Raced: ${r.starts}-${r.wins}-${r.seconds}-${r.thirds} · ${fMoneyShort(r.earnings)}${r.g1 ? ` · ${r.g1} G1` : ""}</span></p>
         ${best ? `<p class="sr-best">${best}${a.stakes_more || (a.stakes || []).length > 3 ? " …" : ""}</p>` : ""}
       </div>

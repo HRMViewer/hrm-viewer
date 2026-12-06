@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.15.2",
+    "date": "2026-12-07",
+    "title": "Stallions: Group & listed winners in place of stakes winners",
+    "changes": [
+      "Stallion advertisements say Group & listed winners rather than stakes winners: the stud summary gives G1 winners and Group & listed winners (exc. G1), the list of his winning foals is headed Group & listed winners, and the smaller advertisements show G1W and Group & listed (exc. G1).",
+      "The Stakes winners sort is gone from the Stallions page; sort by foals' earnings, Group 1 winners or his own race record."
+    ]
+  },
+  {
     "version": "16.15.1",
     "date": "2026-12-07",
     "title": "Quick Guide: the Profile view",

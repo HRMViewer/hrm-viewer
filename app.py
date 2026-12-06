@@ -2482,7 +2482,7 @@ def news_sire_ad(con, h, g, now):
 
 def api_news_sires(con, q):
     out = news_range(con, {})                     # (the masthead's date: the stallion book is as of the latest day)
-    sort = q.get("sort") if q.get("sort") in NEWS_SIRE_SORTS else "foals"
+    sort = q.get("sort") if q.get("sort") in NEWS_SIRE_SORTS and q.get("sort") != "stakes" else "foals"   # (16.15.2: no stakes sort)
     stud = q.get("all") != "1"
     page = max(1, to_int(q.get("page"), 1))
     now = out["to"]
@@ -10360,7 +10360,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.15.1"
+VERSION = "16.15.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
