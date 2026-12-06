@@ -2465,6 +2465,7 @@ def news_sire_ad(con, h, g, now):
     kids.sort(key=lambda k: (-(k["g1"] or 0), -(k["g2"] or 0), -(k["g3"] or 0), -(k["listed"] or 0), -(k["earnings"] or 0)))
     ad["stud"]["g1_wins"] = sum(k["g1"] or 0 for k in kids)
     ad["stud"]["group_winners"] = sum(1 for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) > 0)
+    ad["stud"]["gsw_ex_g1"] = sum(1 for k in kids if not (k["g1"] or 0))     # Group and stakes winners that haven't won a Group 1
     ad["stakes"] = kids[:14]
     ad["stakes_more"] = max(0, len(kids) - 14)
     # how he came to his stable: the last change of hands, with his record at the time
@@ -10335,7 +10336,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.14.0"
+VERSION = "16.14.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

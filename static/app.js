@@ -5895,7 +5895,8 @@ function newsSires(d, nm) {
             ${fMoneyShort(st.earnings)} won by his foals on the track<br>
             ${st.fees ? `${fMoneyShort(st.fees)} in stud fees<br>` : ""}
             ${fNum(st.winners)} winners from ${plural(st.runners, "runner")}<br>
-            <b>G1 winners: ${fNum(st.g1_winners)}</b>${st.g1_wins ? ` (${fNum(st.g1_wins)} G1 wins)` : ""} · <b>Stakes winners: ${fNum(st.stakes_winners)}</b>${st.group_winners ? ` (${fNum(st.group_winners)} Group)` : ""}</p>
+            <b>G1 winners: ${fNum(st.g1_winners)}</b>${st.g1_wins ? ` (${fNum(st.g1_wins)} G1 wins)` : ""}<br>
+            <b>Group &amp; stakes winners (exc. G1): ${fNum(st.gsw_ex_g1 || 0)}</b></p>
         </div>
         <div class="sr-kids">${kids ? `<h3>Group &amp; stakes winners</h3><ul>${kids}</ul>${a.stakes_more ? `<p class="np-foot">…and ${plural(a.stakes_more, "more stakes winner")}.</p>` : ""}`
           : '<h3>Group &amp; stakes winners</h3><p class="np-foot">None yet.</p>'}</div>
@@ -5914,7 +5915,7 @@ function newsSires(d, nm) {
       <div class="sr-small-text">
         <h3>${L.horse(a.id, a.name)}</h3>
         <div class="sr-sub">${esc(a.color || "")}${age != null ? ` · ${age} yo` : ""}${a.stable_id ? ` · ${nm("stable", a.stable_id)}` : ""}</div>
-        <p>${plural(st.foals, "foal")}${st.pending ? ` (+${fNum(st.pending)})` : ""} · ${fMoneyShort(st.earnings)} won · <b>${fNum(st.stakes_winners)} SW</b> · <b>${fNum(st.g1_winners)} G1W</b><br>
+        <p>${plural(st.foals, "foal")}${st.pending ? ` (+${fNum(st.pending)})` : ""} · ${fMoneyShort(st.earnings)} won · <b>${fNum(st.g1_winners)} G1W</b> · <b title="Group &amp; stakes winners, not counting Group 1 winners">${fNum(st.gsw_ex_g1 || 0)} GSW exc. G1</b><br>
           <span class="muted">Raced: ${r.starts}-${r.wins}-${r.seconds}-${r.thirds} · ${fMoneyShort(r.earnings)}${r.g1 ? ` · ${r.g1} G1` : ""}</span></p>
         ${best ? `<p class="sr-best">${best}${a.stakes_more || (a.stakes || []).length > 3 ? " …" : ""}</p>` : ""}
       </div>

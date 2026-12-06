@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.14.1",
+    "date": "2026-12-07",
+    "title": "Stallions: Group & stakes winners counted without the Group 1 winners",
+    "changes": [
+      "Stallion advertisements: the stud summary now gives G1 winners (with their G1 wins) and, on a line of its own, Group & stakes winners excluding G1, so a Group 1 winner isn't counted twice. The smaller advertisements show the same: G1W and GSW exc. G1."
+    ]
+  },
+  {
     "version": "16.14.0",
     "date": "2026-12-07",
     "title": "News: Stallions — the paper's stallion advertisements",
