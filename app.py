@@ -2426,6 +2426,105 @@ def api_news_follow(con, q):
     return out
 
 
+# --------------------------------------------------------------------------- News → Stallions (16.13)
+# The paper's stallion advertisements: the leading sires, each with its racing record, its stud record (foals, foals on the
+# way, foaling rate, what its foals have won, its stud fees), its stakes-winning sons and daughters and its fee.
+NEWS_SIRE_SORTS = {"foals": "earnings", "stakes": "stakes_winners", "g1": "g1_winners", "race": "own_earnings"}
+NEWS_SIRE_TOP = 25       # the big advertisements, turning over at the top of the page (16.13)
+NEWS_SIRE_PAGE = 30      # the smaller ones underneath, a page at a time
+
+
+def news_sire_ad(con, h, g, now):
+    hid = h["horse_horse_id"]
+    st = one(con, "select starts, wins, seconds, thirds, best_rating from hrmv_horse_stats where horse_id=?", (hid,)) if has_table(con, "hrmv_horse_stats") else None
+    st = st or {}
+    g1p = {r[0]: r[1] for r in con.execute("""select r.race_result_rank, count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
+            where r.race_result_horse_id=? and r.race_result_rank in (2,3) and x.races_type_of_race='G1' group by 1""", (hid,))}
+    ad = {"id": hid, "name": h["horse_name"], "color": h.get("horse_color"), "birth": h.get("horse_birth_date"), "stable_id": h.get("horse_stable_id"),
+          "fee": h.get("horse_stud_fee"), "stud_date": h.get("horse_stud_date"), "rating": h.get("horse_peak_rating") or h.get("horse_international_rating"),
+          "race": {"starts": st.get("starts") or 0, "wins": st.get("wins") or 0, "seconds": st.get("seconds") or 0, "thirds": st.get("thirds") or 0,
+                   "earnings": h.get("horse_career_earnings") or 0, "g1": h.get("horse_g1_wins") or 0, "g2": h.get("horse_g2_wins") or 0,
+                   "g3": h.get("horse_g3_wins") or 0, "listed": h.get("horse_listed_wins") or 0, "g1_seconds": g1p.get(2, 0), "g1_thirds": g1p.get(3, 0)}}
+    # the stud book: coverings that came to a foal, foals on the way, the ones lost, and the fees
+    b = con.execute("""select sum(coalesce(breeding_horse_id,0)>0), sum(coalesce(breeding_horse_id,0)=0 and breeding_failed_date is null and breeding_birth_date>?),
+            sum(breeding_failed_date is not null), sum(coalesce(breeding_fee,0)), min(breeding_birth_date)
+            from breeding where breeding_stallion_id=?""", (now, hid)).fetchone() if has_table(con, "breeding") else (0, 0, 0, 0, None)
+    born, pending, lost, fees, first = [x or 0 for x in b[:4]] + [b[4]]
+    g = g or {}
+    ad["stud"] = {"foals": g.get("foals") or 0, "born_here": born, "pending": pending, "lost": lost,
+                  "foaling_rate": (born / (born + lost)) if (born + lost) else None, "fees": fees,
+                  "runners": g.get("runners") or 0, "winners": g.get("winners") or 0, "earnings": g.get("earnings") or 0,
+                  "stakes_winners": g.get("stakes_winners") or 0, "g1_winners": g.get("g1_winners") or 0,
+                  "first_crop": first or ad["stud_date"]}
+    # its stakes winners: Group and Listed winning sons and daughters, best first
+    kids = rows(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_sex as sex, o.horse_birth_date as birth,
+            %s as g1, %s as g2, %s as g3, %s as listed, coalesce(o.horse_career_earnings,0) as earnings
+            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_breeding_parent_stallion_id=?""" % (
+        gwins("o", "s", "g1"), gwins("o", "s", "g2"), gwins("o", "s", "g3"), gwins("o", "s", "listed")), (hid,)) if has_table(con, "hrmv_horse_stats") else []
+    kids = [k for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) + (k["listed"] or 0) > 0]
+    kids.sort(key=lambda k: (-(k["g1"] or 0), -(k["g2"] or 0), -(k["g3"] or 0), -(k["listed"] or 0), -(k["earnings"] or 0)))
+    ad["stud"]["g1_wins"] = sum(k["g1"] or 0 for k in kids)
+    ad["stud"]["group_winners"] = sum(1 for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) > 0)
+    ad["stakes"] = kids[:14]
+    ad["stakes_more"] = max(0, len(kids) - 14)
+    # how he came to his stable: the last change of hands, with his record at the time
+    owners = horse_owners(con, h)
+    last = owners[-1] if owners else None
+    if last and last.get("how") not in (None, "first") and len(owners) > 1:
+        prev = owners[-2]
+        rec = con.execute("""select count(*), sum(race_result_rank=1), sum(race_result_rank=2), sum(race_result_rank=3) from race_results
+                where race_result_horse_id=? and race_result_date<?""", (hid, last["from"] or 0)).fetchone()
+        ad["bought"] = {"by_id": last["stable_id"], "by": last["stable"], "from_id": prev["stable_id"], "from": prev["stable"], "date": last["from"],
+                        "price": last["price"], "how": last["how"], "record": [x or 0 for x in rec]}
+    return ad
+
+
+def api_news_sires(con, q):
+    out = news_range(con, {})                     # (the masthead's date: the stallion book is as of the latest day)
+    sort = q.get("sort") if q.get("sort") in NEWS_SIRE_SORTS else "foals"
+    stud = q.get("all") != "1"
+    page = max(1, to_int(q.get("page"), 1))
+    now = out["to"]
+    # page 1: the top 25 (the banner) and the next 30; later pages: 30 more each
+    first = 0 if page == 1 else NEWS_SIRE_TOP + (page - 1) * NEWS_SIRE_PAGE
+    count = NEWS_SIRE_TOP + NEWS_SIRE_PAGE if page == 1 else NEWS_SIRE_PAGE
+    if sort == "race":
+        # by their own race record: every stallion standing (or every sire), whether or not his foals have run yet
+        w = "h.horse_sex='Male' and h.horse_deceased_date is null and coalesce(h.horse_stud_fee,0)>0" if stud else \
+            "h.horse_horse_id in (select distinct horse_breeding_parent_stallion_id from horses where horse_breeding_parent_stallion_id>0)"
+        total = con.execute("select count(*) from horses h where " + w).fetchone()[0]
+        ids = [r[0] for r in con.execute("select h.horse_horse_id from horses h where %s order by coalesce(h.horse_career_earnings,0) desc limit %d offset %d"
+                                         % (w, count, first))]
+        stats = {}
+        if ids:
+            _, sql, _, params = pedigree_query(con, {"kind": "sires", "ids": ids})
+            stats = {r["id"]: r for r in rows(con, sql, params)}
+        ranked = [(i, stats.get(i)) for i in ids]
+    else:
+        pq = {"kind": "sires", "sort": NEWS_SIRE_SORTS[sort], "dir": "desc"}
+        if stud:
+            pq["stud"] = "1"
+        _, sql, count_sql, params = pedigree_query(con, pq)
+        sql = sql.replace("select g.*,", "select count(*) over () as _total, g.*,", 1)
+        got = rows(con, sql + " limit %d offset %d" % (count, first), params)
+        total = got[0]["_total"] if got else 0
+        ranked = [(r["id"], r) for r in got]
+    ads = []
+    for i, g in ranked:
+        h = one(con, "select * from horses where horse_horse_id=?", (i,))
+        if h:
+            ads.append(news_sire_ad(con, clean_blob(h), g, now))
+    sids = {a["stable_id"] for a in ads} | {a["bought"][k] for a in ads if a.get("bought") for k in ("by_id", "from_id")}
+    sids = [x for x in sids if x and x > 0]
+    out["names"] = {"stable": {str(k): v for k, v in (name_map(con, "stables", "stable_stable_id", "stable_name", sids) if sids else {}).items() if v}}
+    top = ads[:NEWS_SIRE_TOP] if page == 1 else []
+    more = ads[NEWS_SIRE_TOP:] if page == 1 else ads
+    pages = 1 + max(0, -(-(total - NEWS_SIRE_TOP) // NEWS_SIRE_PAGE))
+    out.update({"top": top, "more": more, "sort": sort, "all": not stud, "page": page, "pages": pages, "total": total,
+                "more_start": NEWS_SIRE_TOP + (page - 1) * NEWS_SIRE_PAGE})
+    return out
+
+
 # --------------------------------------------------------------------------- News → Stats (16.11)
 # leaderboards for a day, week, month, year or a period of your own, from that period's race results
 # starts needed for a strike rate or an average: (horses, people). Horses run every few weeks, so theirs need a month or more.
@@ -8375,6 +8474,10 @@ def pedigree_query(con, q):
         outer_where.append("(p.horse_deceased_date is not null or p.horse_horse_id in (select pk from hrmv_removed where tbl='horses'))")
     if to_int(q.get("minrunners")):
         outer_where.append("g.runners>=?"); params.append(to_int(q["minrunners"]))
+    if q.get("ids"):                        # (News → Stallions) just these sires
+        outer_where.append("g.id in (%s)" % ",".join(str(int(i)) for i in q["ids"]))
+    if q.get("stud") == "1":                # (News → Stallions) standing at stud now: alive with a stud fee
+        outer_where.append("p.horse_deceased_date is null and coalesce(p.horse_stud_fee,0)>0")
     if q.get("mine") == "1":                # only those in stables you own
         ids = owned_stable_ids(con)
         outer_where.append("p.horse_stable_id in (%s)" % ",".join(str(int(i)) for i in ids) if ids else "0=1")
@@ -9081,6 +9184,7 @@ ROUTES = [
     (re.compile(r"^/api/news$"), lambda con, m, q: api_news(con, q)),
     (re.compile(r"^/api/news_stats$"), lambda con, m, q: api_news_stats(con, q)),
     (re.compile(r"^/api/news_follow$"), lambda con, m, q: api_news_follow(con, q)),
+    (re.compile(r"^/api/news_sires$"), lambda con, m, q: api_news_sires(con, q)),
     (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
 ]
 
@@ -10231,7 +10335,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.13.5"
+VERSION = "16.14.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
