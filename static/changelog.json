@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.15.3",
+    "date": "2026-12-07",
+    "title": "Stallions: \"other Group & listed winners\"",
+    "changes": [
+      "Stallion advertisements: the count beside G1 winners is now called Other Group & listed winners (and \"other Group & listed W\" on the smaller advertisements), so it's clear it doesn't include the Group 1 winners."
+    ]
+  },
+  {
     "version": "16.15.2",
     "date": "2026-12-07",
     "title": "Stallions: Group & listed winners in place of stakes winners",
