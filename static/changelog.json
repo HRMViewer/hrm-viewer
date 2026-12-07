@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.18.1",
+    "date": "2026-12-07",
+    "title": "How to export horse pictures from the game, in the Quick Guide",
+    "changes": [
+      "The Quick Guide now has the steps to export your horses' pictures in the game: open the menu, Import/Export, the Images tab, choose Horses in my stable or All horses, choose whether to include the stable background, then Export images."
+    ]
+  },
+  {
     "version": "16.18.0",
     "date": "2026-12-07",
     "title": "Horse pictures from the game, an Update images button, and stored pictures take less space",
