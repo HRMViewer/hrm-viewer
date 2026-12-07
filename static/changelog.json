@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.18.3",
+    "date": "2026-12-07",
+    "title": "A rewritten Quick Guide: shorter and easier to read",
+    "changes": [
+      "The Quick Guide has been rewritten from start to finish: half the length (8 pages instead of 15), with short tables for each page's tabs, numbered steps for things to do, and new sections for News and Horse pictures (including how to export pictures from the game)."
+    ]
+  },
+  {
     "version": "16.18.2",
     "date": "2026-12-07",
     "title": "Game pictures join the gallery without taking over the profile photo, and the gallery shows where pictures are kept",

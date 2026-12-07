@@ -20,11 +20,15 @@
   nav.toc a { color: var(--blue); text-decoration: none; }
   nav.toc a:hover { text-decoration: underline; }
   section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 24px 8px; margin-bottom: 18px; }
-  h2 { margin: 0 0 10px; font-size: 21px; color: var(--navy); }
+  h2 { margin: 0 0 6px; font-size: 21px; color: var(--navy); }
   h2 .n { display: inline-block; width: 30px; height: 30px; line-height: 30px; text-align: center; border-radius: 50%; background: var(--blue); color: #fff; font-size: 15px; margin-right: 8px; vertical-align: 2px; }
-  h3 { margin: 16px 0 4px; font-size: 16px; }
+  .lead { color: var(--muted); margin: 0 0 12px; }
+  h3 { margin: 18px 0 4px; font-size: 16px; color: var(--navy); }
   p, ul, ol { margin: 6px 0 12px; }
   li { margin: 3px 0; }
+  ol.steps { counter-reset: st; list-style: none; padding-left: 0; }
+  ol.steps > li { counter-increment: st; position: relative; padding-left: 32px; margin: 6px 0; }
+  ol.steps > li::before { content: counter(st); position: absolute; left: 0; top: 1px; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; background: var(--soft); border: 1px solid #cfd5df; font-size: 12px; font-weight: 700; color: var(--navy); }
   .k { display: inline-block; padding: 0 7px; border: 1px solid #cfd5df; border-bottom-width: 2px; border-radius: 5px; background: var(--soft); font-size: 13px; font-weight: 600; white-space: nowrap; }
   .ui { font-weight: 600; color: var(--navy); }
   .tip { background: #eef4ff; border-left: 4px solid var(--blue); padding: 9px 14px; border-radius: 6px; margin: 10px 0 14px; }
@@ -32,8 +36,10 @@
   table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; font-size: 14px; }
   th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { background: var(--soft); color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  td.wrap { white-space: normal; }
   footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 26px; }
-  @media (max-width: 640px) { nav.toc ol { columns: 1; } }
+  @media (max-width: 640px) { nav.toc ol { columns: 1; } td:first-child { white-space: normal; } }
   @page { size: A4; margin: 14mm 13mm 16mm; }
   @media print {
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -42,9 +48,10 @@
     header h1 { font-size: 24px; }
     main { padding: 12px 0 0; max-width: none; }
     nav.toc, section { box-shadow: none; padding: 12px 16px 4px; margin-bottom: 10px; }
-    section, nav.toc { break-inside: avoid; page-break-inside: avoid; }
+    nav.toc { break-inside: avoid; }
     h2 { break-after: avoid; font-size: 17px; }
-    h3 { break-after: avoid; }
+    h3 { break-after: avoid; font-size: 13px; }
+    .lead { break-after: avoid; }
     table { font-size: 11px; }
     .k { font-size: 10px; }
     tr, .tip, .warn, li { break-inside: avoid; }
@@ -57,18 +64,20 @@
 <body>
 <header><div class="in">
   <h1>HRM Viewer – Quick Guide</h1>
-  <p>How to use the key features. For everything in your Horse Racing Manager save: horses, races, stables, people and racecourses, all linked together.</p>
+  <p>Everything in your Horse Racing Manager save — horses, races, stables, people and racecourses — all linked together.</p>
   <p class="ver">Version {{VERSION}} · {{DATE}}</p>
 </div></header>
 <main>
 
 <nav class="toc"><b>Contents</b><ol>
   <li><a href="#start">Getting started</a></li>
-  <li><a href="#around">Getting around</a></li>
-  <li><a href="#load">Loading your saves</a></li>
+  <li><a href="#around">Finding your way around</a></li>
+  <li><a href="#load">Your save file</a></li>
+  <li><a href="#news">News</a></li>
   <li><a href="#horses">Horses</a></li>
+  <li><a href="#pictures">Horse pictures</a></li>
   <li><a href="#racing">Racing &amp; racecourses</a></li>
-  <li><a href="#stables">Stables</a></li>
+  <li><a href="#stables">Stables &amp; auctions</a></li>
   <li><a href="#people">People &amp; awards</a></li>
   <li><a href="#tables">Tables &amp; charts</a></li>
   <li><a href="#settings">Settings</a></li>
@@ -78,255 +87,272 @@
 
 <section id="start">
   <h2><span class="n">1</span>Getting started</h2>
-  <ol>
-    <li>Download <b>HRM-Viewer-&lt;version&gt;-full.zip</b> from <b>github.com/HRMViewer/hrm-viewer/releases</b> and unzip the <b>HRM Viewer</b> folder somewhere permanent, for example <i>Documents\HRM Viewer</i>.</li>
-    <li>Double-click <b>HRM Viewer.exe</b>. It opens in its own window. The first time, it offers to add shortcuts to your desktop and Start menu.
-      <ul>
-        <li>Nothing else needs installing: everything it uses, including its own Python, is in the folder.</li>
-        <li>If Windows says <i>“Windows protected your PC”</i>, click <span class="ui">More info</span> → <span class="ui">Run anyway</span>.</li>
-      </ul>
-    </li>
-    <li>Click <span class="ui">Load new database</span> (top right), paste the path to your game's <b>database.db</b> (or choose the file) and press Load.</li>
+  <p class="lead">Download the viewer from <b>github.com/HRMViewer/hrm-viewer/releases</b>. Nothing else needs installing.</p>
+  <h3>Windows</h3>
+  <ol class="steps">
+    <li>Download <b>HRM-Viewer-&lt;version&gt;-full.zip</b> and unzip the <b>HRM Viewer</b> folder somewhere permanent, such as <i>Documents</i>.</li>
+    <li>Double-click <b>HRM Viewer.exe</b>. If Windows says <i>“Windows protected your PC”</i>, click <span class="ui">More info</span> → <span class="ui">Run anyway</span>. The first time, it offers to add desktop and Start menu shortcuts.</li>
+    <li>Click <span class="ui">Load new database</span> (top right), choose or paste the path to the game's <b>database.db</b>, and press <span class="ui">Load</span>.</li>
   </ol>
-  <div class="tip">Tip: you can also drag <b>database.db</b> onto <b>HRM Viewer.exe</b> to open the viewer and load it in one go.</div>
-  <h3>On a Mac</h3>
-  <ol>
-    <li>Download <b>HRM-Viewer-&lt;version&gt;-mac.zip</b>, double-click it to unzip, and drag <b>HRM Viewer</b> into your <b>Applications</b> folder. It works on Apple Silicon and Intel Macs with macOS 11 or later.</li>
-    <li>Open it. The first time, the Mac says it <i>“could not verify”</i> HRM Viewer, because the app isn't signed with a paid Apple developer account. Click <span class="ui">Done</span>, open <span class="ui">System Settings → Privacy &amp; Security</span>, scroll down and click <span class="ui">Open Anyway</span> next to HRM Viewer, then confirm. You only do this once.</li>
-    <li>Load your database as above. Your data is kept in <i>Library/Application Support/HRM Viewer</i> in your home folder, so it stays when you replace the app with a newer one. Files you download (CSV, chart pictures) go to your <b>Downloads</b> folder.</li>
+  <div class="tip">Shortcut: drag <b>database.db</b> onto <b>HRM Viewer.exe</b> to open the viewer and load the save in one go.</div>
+  <h3>Mac (macOS 11 or later)</h3>
+  <ol class="steps">
+    <li>Download <b>HRM-Viewer-&lt;version&gt;-mac.zip</b>, unzip it and drag <b>HRM Viewer</b> into <b>Applications</b>.</li>
+    <li>The first time you open it, the Mac says it <i>“could not verify”</i> the app. Click <span class="ui">Done</span>, go to <span class="ui">System Settings → Privacy &amp; Security</span>, and click <span class="ui">Open Anyway</span>. You only do this once.</li>
+    <li>Load your database as above. Your data lives in <i>Library/Application Support/HRM Viewer</i>, so it stays when you replace the app.</li>
   </ol>
-  <h3>On Linux and Steam Deck (desktop mode)</h3>
-  <ol>
+  <h3>Linux and Steam Deck (desktop mode)</h3>
+  <ol class="steps">
     <li>Download <b>HRM-Viewer-&lt;version&gt;-linux.tar.gz</b> and unpack it in your home folder.</li>
-    <li>Open <b>HRM Viewer</b> in that folder. The first time, it offers to add itself to your applications menu (also in <span class="ui">Settings → Versions &amp; changes → Desktop app</span>).</li>
-    <li>It opens in its own window when <b>WebKitGTK</b> 4.1 or 4.0 is installed (most desktops have one). If the window can't start, it tries again with safe graphics settings and remembers what worked. Without WebKitGTK it opens in your browser, and <span class="ui">Settings</span> says why; stop it there with <span class="ui">Stop the viewer</span>.</li>
+    <li>Open <b>HRM Viewer</b> in that folder. The first time, it offers to add itself to your applications menu.</li>
+    <li>It opens in its own window when <b>WebKitGTK</b> is installed (most desktops have it); otherwise it opens in your browser, and <span class="ui">Settings</span> explains why.</li>
   </ol>
 </section>
 
 <section id="around">
-  <h2><span class="n">2</span>Getting around</h2>
+  <h2><span class="n">2</span>Finding your way around</h2>
+  <p class="lead">Every blue name is a link. Point at one for a moment to see a quick summary card.</p>
+  <h3>The top bar</h3>
   <table>
-    <tr><th style="width:30%">What</th><th>How it works</th></tr>
-    <tr><td>For you (Home)</td><td>Rides coming up, ride offers to answer, horse and farm sponsor deals ending in the next 60 days, recent fan milestones and races your horses have qualified for.</td></tr>
-    <tr><td>Saved views</td><td>On any list, <span class="ui">☆ Save this view</span> keeps your filters and sort under a name; it goes into your favourites and shows as a chip above that list.</td></tr>
-    <tr><td>Search your notes</td><td>The search box also finds horses by your notes and tags (marked <i>Your note</i> / <i>Your tag</i>).</td></tr>
-    <tr><td>Top menu</td><td><span class="ui">Home · Racing · Horses · Stables · People · Awards</span>, with <span class="ui">Settings</span> on the right. Each one changes the side menu to match.</td></tr>
-    <tr><td>Side menu</td><td>The pages in that area. <span class="ui">Favourites</span> (pages you've starred) and <span class="ui">You</span> are always at the top. <span class="ui">You</span> has your profile, your stables (pick one from the drop-down), your horses and your stable's races.</td></tr>
-    <tr><td><span class="k">☰</span></td><td>Switches the side menu between full, icons only and hidden. On small windows it slides in over the page instead.</td></tr>
-    <tr><td><span class="k">‹</span> <span class="k">›</span></td><td>Back and forward through the pages you've visited (also <span class="k">Alt</span> + <span class="k">←</span> / <span class="k">→</span>).</td></tr>
-    <tr><td><span class="k">↻</span></td><td>Refresh: loads the page you're on again with the latest data, keeping your place (also <span class="k">F5</span>).</td></tr>
-    <tr><td><span class="k">☆</span> Favourites</td><td>Click the star in the menu bar on any page (a horse, a stable's financials, a filtered list…) and it's added to <span class="ui">Favourites</span> at the top of the side menu; the star turns gold. Click it again to remove the page. Point at a favourite in the side menu for <span class="k">✎</span> rename and <span class="k">✕</span> remove, and drag favourites up or down to change the order. Each database keeps its own favourites.</td></tr>
-    <tr><td>Shortcut keys</td><td><span class="ui">Settings → Shortcuts</span> lists every page, your favourites and the menu-bar buttons. None have a key until you give them one: click <span class="ui">Set a key</span>, press the keys you want (for example <span class="k">Ctrl</span> + <span class="k">Shift</span> + <span class="k">H</span>, or <span class="k">F2</span>), and from then on that key opens the page from anywhere. Keys the viewer, Windows or your browser already use (copy, paste, F5…) aren't allowed, and a key already given to another page moves to the new one. <span class="k">✕</span> removes a key; <span class="ui">Remove all shortcuts</span> clears them all.</td></tr>
-    <tr><td>Search</td><td>The search box at the top finds horses, people, stables and races by name.</td></tr>
-    <tr><td>Links everywhere</td><td>Any blue name opens that horse, person, stable, race or racecourse. Point at one for a moment to see a quick summary card.</td></tr>
-    <tr><td>Home</td><td>Your profile, recent and upcoming rides, and save-wide leader tables (top rated, most wins, top earners and more). Every horse table there has <span class="ui">All · Alive · Deceased</span> buttons; your choice is remembered.</td></tr>
+    <tr><th style="width:26%">Item</th><th>What it does</th></tr>
+    <tr><td>Search</td><td>Finds horses, people, stables and races by name — and horses by your own notes and tags.</td></tr>
+    <tr><td>Update data</td><td>Loads your latest save from the game straight away.</td></tr>
+    <tr><td>Update app</td><td>Checks for a new version of the viewer; it turns green when one is ready to install.</td></tr>
+    <tr><td>Update images</td><td>Brings in the horse pictures you've exported from the game (see <a href="#pictures">Horse pictures</a>).</td></tr>
+    <tr><td>Database name</td><td>Shows which save is open and its game date. Click it to manage your databases.</td></tr>
+  </table>
+  <h3>Menus</h3>
+  <ul>
+    <li><b>Top menu</b>: <span class="ui">Home · News · Racing · Horses · Stables · Auctions · People · Awards</span>, with <span class="ui">Settings</span> on the right. Each one fills the side menu with its pages.</li>
+    <li><b>Side menu</b>: always starts with <span class="ui">Favourites</span> and <span class="ui">You</span> (your profile, your stables, your horses and your stable's races). Pick your main stable from the drop-down there.</li>
+    <li><b>Home</b>: your upcoming rides and ride offers, sponsor deals ending soon, fan milestones, races your horses have qualified for, and save-wide leader tables.</li>
+  </ul>
+  <h3>Buttons and keys</h3>
+  <table>
+    <tr><th style="width:26%">Button</th><th>What it does</th></tr>
+    <tr><td><span class="k">☰</span></td><td>Side menu: full, icons only or hidden.</td></tr>
+    <tr><td><span class="k">‹</span> <span class="k">›</span></td><td>Back and forward (also <span class="k">Alt</span> + <span class="k">←</span> / <span class="k">→</span>).</td></tr>
+    <tr><td><span class="k">↻</span></td><td>Reload the page with the latest data, keeping your place (also <span class="k">F5</span>).</td></tr>
+    <tr><td><span class="k">☆</span></td><td>Add the page you're on to <span class="ui">Favourites</span>. In the side menu, point at a favourite to rename or remove it, and drag to reorder.</td></tr>
+    <tr><td>☆ Save this view</td><td>On any list, saves its filters and sort under a name, as a favourite and a chip above the list.</td></tr>
+    <tr><td>Shortcut keys</td><td><span class="ui">Settings → Shortcuts</span>: click <span class="ui">Set a key</span> beside any page or button and press the keys you want (e.g. <span class="k">Ctrl</span> + <span class="k">Shift</span> + <span class="k">H</span>).</td></tr>
   </table>
 </section>
 
 <section id="load">
-  <h2><span class="n">3</span>Loading your saves</h2>
-  <p><b>Saves from older versions of the game.</b> A save made before the game added something the viewer shows still loads: the missing parts are left blank, and a yellow warning at the top says some data is missing. Click <span class="ui">What's missing</span> for the list, or <span class="ui">Hide</span> to close it until you next load a save. The game's own file is never changed.</p>
-  <h3>Load a newer save</h3>
-  <p><b>Quickest:</b> save in the game, then click <span class="ui">Update data</span> at the top, beside the search box. The viewer loads the newest save from the same <b>database.db</b> straight away and shows the new data; if the save hasn't changed it says it's already up to date. (On a narrow window it's the ↻ button.)</p>
-  <p>Or click <span class="ui">Load new database</span> and press Load (the path is remembered). Each load <b>builds on</b> what's stored:</p>
+  <h2><span class="n">3</span>Your save file</h2>
+  <p class="lead">The viewer keeps its own copy of your save and builds on it with each load, so history the game deletes later (old results, finances, news) is kept.</p>
+  <h3>Loading a newer save</h3>
   <ul>
-    <li>Records in the new file replace older versions; history the game has since deleted (old results, finances, news…) is kept.</li>
-    <li>If a file is older than what's stored, or from a different career, the viewer asks first.</li>
+    <li><b>Automatically</b>: leave the viewer open and it loads each new save as you play. <span class="ui">● Auto</span> at the top shows this is on. Turn it off, or change which file it follows, in <span class="ui">Settings → Database</span>.</li>
+    <li><b>By hand</b>: save in the game, then click <span class="ui">Update data</span>.</li>
+    <li>If a file is older than what's stored, from a different save, or for a different player (an heir taking over, say), the viewer asks first.</li>
+    <li>Saves from older game versions still load. Anything they don't have is left blank, and a yellow bar says what's missing.</li>
   </ul>
-  <h3>Following the game as you play</h3>
-  <p><span class="ui">Settings → Database → Load new saves automatically</span> is on to begin with: leave the viewer open, and every time you save in the game it loads the new file by itself (switch it off there if you'd rather load saves yourself). <span class="ui">● Auto</span> at the top shows it's on. You can change which file it follows there too (<span class="ui">Save file to follow</span>).</p>
-  <h3>Several databases</h3>
-  <p><span class="ui">Settings → Database</span> lets you keep different saves apart, switch between them, rename or delete them, and bring in data from another HRM Viewer folder. Click the database name at the top right to get there quickly.</p>
-  <p>Each database follows one player. If a save's player is different from the database's (for example your heir has taken over), or the file is from a different save, the viewer asks before loading it, even during automatic updates: <span class="ui">Same world</span> keeps using this database, or make a new database for the new player. The database list shows each database's player and any players it followed before.</p>
-  <h3>Compact stored data</h3>
-  <p>The stored copy keeps everything the game has ever had, so it grows. <span class="ui">Settings → Database → Stored data → Compact stored data</span> (off to begin with) makes it smaller without losing anything you can see in the viewer: each time a save is loaded it drops the game's rating history and race replays, its <i>Yearly Summary</i> story entries and their hidden data, and other people's horses' raw race positions once their sectional times are worked out (the sectionals are kept). It also rebuilds the biggest tables without a duplicate copy of their ID index. <span class="ui">Compact now</span> does it straight away. What it drops can't come back, and loading takes a little longer while it's on.</p>
-  <p>On Windows, <span class="ui">Compress on disk</span> (off to begin with) keeps the stored data compressed on your drive, the same as ticking <i>Compress contents to save disk space</i> on the folder: it takes roughly half the space, nothing in it is removed, and pages read it as normal. Each load compresses the new copy before it's used, which adds about 10 seconds per GB; you can keep using the viewer meanwhile. It works on NTFS drives (most Windows drives); <span class="ui">Size</span> shows the space the stored data takes on disk.</p>
-  <p>Under <span class="ui">Status</span> in the same place you can see when the last update ran and how long it took, with the time for each step, followed by the size of the save file it loaded and of the stored data it made.</p>
+  <h3>More than one save</h3>
+  <p><span class="ui">Settings → Database</span> keeps different saves apart: switch between them, rename or delete them, or bring in data from another HRM Viewer folder. Each database follows one player.</p>
+  <h3>Saving disk space</h3>
+  <table>
+    <tr><th style="width:26%">Setting</th><th>What it does</th></tr>
+    <tr><td>Compact stored data</td><td class="wrap">Drops things the viewer doesn't show (rating history, race replays, raw race positions once sectionals are worked out). Off to begin with. What it drops can't come back.</td></tr>
+    <tr><td>Compress on disk</td><td class="wrap">Windows only. Keeps the stored data compressed, using about half the space, with nothing removed.</td></tr>
+  </table>
+  <p>Both are under <span class="ui">Settings → Database → Stored data</span>, along with <span class="ui">Status</span>: when the last update ran, how long each step took, and how big the files are.</p>
+</section>
+
+<section id="news">
+  <h2><span class="n">4</span>News</h2>
+  <p class="lead"><i>The Racing Gazette</i> is your save written up as a newspaper.</p>
+  <p>Pick an edition at the top: <span class="ui">Day · Week · Month · Year</span>, or <span class="ui">Last … days</span> (type a number and press <span class="ui">Show</span>). <span class="ui">◀ Previous</span> and <span class="ui">Next ▶</span> step through editions.</p>
+  <table>
+    <tr><th style="width:26%">Page</th><th>What's on it</th></tr>
+    <tr><td>Front page</td><td>A rotating banner of the big stories, then your stable's wins, other Group 1s, top sales, honours, records, staff moves, the sire of the edition, vets' news and the big race coming up.</td></tr>
+    <tr><td>Results &amp; lists</td><td>Three columns: <b>On the track</b> (results, top-rated runs, records), <b>Stables &amp; people</b> (your corner, staff moves, vets' report) and <b>Bloodstock &amp; business</b> (sales, share market, leading sires, births).</td></tr>
+    <tr><td>Stats</td><td>Leaderboards for horses, jockeys, trainers, stables and sires, for any period (or <span class="ui">Custom</span> dates).</td></tr>
+    <tr><td>Stallions</td><td>Stallion advertisements: the top 25 rotate across the top, more below. Each shows his race and stud record, his Group and Listed winners, and his stud fee.</td></tr>
+    <tr><td>Following</td><td>Runs, winners, prize money and news for everything you've starred <span class="k">☆</span> as a favourite.</td></tr>
+  </table>
 </section>
 
 <section id="horses">
-  <h2><span class="n">4</span>Horses</h2>
+  <h2><span class="n">5</span>Horses</h2>
+  <p class="lead">Open any horse from a link or the search. Its traits sit under its name; point at one for what it means.</p>
+  <h3>A horse's page</h3>
+  <table>
+    <tr><th style="width:26%">Tab</th><th>What's on it</th></tr>
+    <tr><td>Overview</td><td>Physical stats, a three-generation pedigree, owners (and how each got it), form guide, last 5 starts, track records, and charts of value, wins and prize money by season, ratings and finishing positions.</td></tr>
+    <tr><td>Pedigree</td><td>The full family tree, with its offspring underneath. Bigger trees (up to 16 generations) as a list; tick a <span class="ui">Most influential ancestor</span> to highlight it.</td></tr>
+    <tr><td>Races &amp; trials</td><td>Every race (jockey, trainer, gear, time, odds, rating, prize) and every timing trial, with its times by distance compared against all horses. Filter by distance and session.</td></tr>
+    <tr><td>Health</td><td>Condition, risk and weight now; any current illness or injury in full; and its health history.</td></tr>
+    <tr><td>Training &amp; plans</td><td>Daily programme, food, care and shoes; its season plan and target races; campaigns and qualifying; its rankings and any syndicate.</td></tr>
+    <tr><td>Fans, sponsors &amp; notes</td><td>Fans and world rank, fan milestones, every sponsor and what they paid, your inbox messages about it, and your own notes and tags.</td></tr>
+    <tr><td>News · Awards</td><td>Its news stories; its season awards and Group/Listed wins.</td></tr>
+  </table>
+  <p><span class="ui">Compare…</span> (right of the tabs) puts two horses side by side; the better figure of each pair is in green.</p>
+  <h3>Lists of horses</h3>
   <ul>
-    <li><b>Pedigree</b> — on a horse's <span class="ui">Overview</span>, three generations (sire and dam, grandparents, great-grandparents; blue edge for males, pink for females) with the race record of each parent and grandparent, taking three quarters of the line. <span class="ui">Full pedigree</span> opens the Pedigree tab.</li>
-    <li><b>Owners</b> — beside the pedigree: every stable that has owned the horse, oldest first, with the date it took over, what it paid and how: <span class="ui">Bred</span> (the first owner), <span class="ui">Auction</span> (linked to the sale), <span class="ui">Private</span> or <span class="ui">Free</span> (no money changed hands, such as a horse sent to the shelter). The current owner is in bold.</li>
-    <li><b>Training &amp; plans</b> — a tab on every horse, in four sections you can jump between from the menu at the top. <span class="ui">Training</span>: its daily programme, food and care, the effect of each on its stats and from its staff (green helps, red holds it back), and its shoes. <span class="ui">Season &amp; race plan</span>: its yearly schedule (days of preparation and recovery) and the races its plan aims it at. <span class="ui">Campaigns &amp; qualifying</span>: campaigns the game has suggested (Triple Crowns and the like) and the races it has qualified for. <span class="ui">Rankings &amp; syndicate</span>: career earnings, earnings for its age, offspring earnings and pedigree, each as the game's top x%, and, when it has one, its syndicate: who manages it, the shares, price and fee, and every shareholder.</li>
-    <li><b>Compare</b> — <span class="ui">Compare…</span> at the right of a horse's or person's tabs puts two side by side (search for the second); the better figure of each pair is in bold green.</li>
-    <li><b>Horse page</b> — the horse's traits sit under its age, colour and breed at the top (point at one for what it means). The Overview opens with three same-size boxes on one line: Physical, Pedigree and Connections. Then the form guide (record by track, condition and distance), its last 5 starts and track records held. Then <span class="ui">Charts</span>: value over time, its starts each season split into wins, 2nds, 3rds and unplaced, and prize money by season side by side; the game's rating for each run; and its finishing positions. Then the game's rankings. Other tabs: <b>Pedigree</b> (the full family tree, as on the Pedigrees page but inside the horse page, so its tabs stay at the top, with its offspring underneath), <b>Health</b> (see below), <b>News</b>, <b>Awards</b>, <b>Fans, sponsors &amp; notes</b> and <b>Training &amp; plans</b>.</li>
-    <li><b>Health</b> — a tab on every horse: whether it's healthy now, its condition, health risk (and the lowest it can go), weight, how many illnesses and injuries it has had and how many days they lasted. Anything it has now is shown in full: what it is, since when, how far it has recovered (or that it's chronic and stays), the usual recovery time, treatment, complications and how much of its ability it races with meanwhile. Then its condition over time, illnesses and injuries each year, and its full health history.</li>
-    <li><b>Races &amp; trials</b> — a tab on every horse. Its full race record with jockey, trainer, stable and gear (point at the gear letters for full names), time, odds, rating and prize. Then its timing trials: <span class="ui">Trial sessions</span> lists each day it was timed at a course (track and surface, jockey, its condition, the distances run, how many horses were timed, and its best and average place against them), and <span class="ui">Trial times by distance</span> puts its time at every distance side by side, session by session, with its place and how far behind the fastest, then its average, slowest and best time at each distance over every session (gold underlines its best), its best time in a race over exactly that distance if it has one, and how its best compares with <b>every horse's trials at that distance</b>: <span class="ui">vs all: average</span> and <span class="ui">vs all: best</span> in seconds (green is faster, orange slower), and the average (with how many runs and horses), best (and who ran it) and slowest. The <span class="ui">Distance</span> filter above it shows one distance or a range, from one to another, in this table and in Every trial run; it's remembered for each horse, and <span class="ui">All distances</span> shows everything again. <span class="ui">Sessions</span> picks which trial sessions it shows (its average, slowest and best follow them; <span class="ui">Latest 8</span> and <span class="ui">All</span> are shortcuts), and <span class="ui">Compare with</span> picks whose trials the comparison uses: <span class="ui">Same track</span> or <span class="ui">Same racecourse</span> as the sessions picked, or <span class="ui">All racecourses</span>. All three are remembered for each horse. <span class="ui">Every trial run</span> lists each run on its own line: date, racecourse, track and surface, distance, time, average speed, place, gap to the fastest, jockey and condition. The game times each distance as its own run and keeps only the finishing time, so there are no split times for trials.</li>
-    <li><b>Horse awards</b> — the <span class="ui">Awards</span> tab on a horse's page lists every season award and Group/Listed race win, with the jockey and the stable it raced for. Filter by season awards or race wins, wins only, year, or search.</li>
-    <li><b>Photos</b> — on a horse's page click <span class="ui">Add photos</span> (or <span class="ui">Gallery</span>) to upload pictures (JPG, PNG, GIF or WebP; click to choose or drag them in). Under each photo, <span class="ui">★ Profile</span> makes it the horse's profile picture (next to its name, and small in the Horse table) and <span class="ui">▭ Banner</span> puts it across the top of the horse's hover card (no banner chosen = no picture on the hover card). Under <span class="ui">Profile view</span> you choose how the profile picture looks everywhere it shows (the horse's page, the small round pictures in lists, and the paper): drag the big preview to pick which part shows, zoom, fill the frame or show the whole picture (with a background colour of your choice behind it), and sharp pixels for pixel art. <span class="ui">Banner view</span> does the same for the banner, plus short/medium/tall. Add as many photos as you like; the row slides sideways (‹ › or scroll) when there are more than fit. Photos are kept with that database, on your computer: the foot of the gallery shows the folder, with <span class="ui">Open folder</span> and <span class="ui">Copy</span>.</li>
-    <li><b>Pictures from the game</b> — to export your horses' pictures in Horse Racing Manager:
-      <ol>
-        <li>Open the menu.</li>
-        <li>Select <span class="ui">Import/Export</span>.</li>
-        <li>Select the <span class="ui">Images</span> tab.</li>
-        <li>In the dropdown, choose <span class="ui">Horses in my stable</span> or <span class="ui">All horses</span>.</li>
-        <li>Choose whether to include the stable background.</li>
-        <li>Select <span class="ui">Export images</span>.</li>
-      </ol>
-      When you export a stable's horse pictures in the game (they land in the game's <i>horse_images</i> folder, named like <i>86938_Bella_Mystery.png</i>), the viewer puts each one in that horse's gallery by itself — the number is the horse, and the name has to match so a picture from another save isn't used — and makes it the profile photo only if the horse doesn't have one yet (a profile photo it already has stays; a picture saved again unchanged is left alone). The <span class="ui">Update images</span> button at the top (next to <span class="ui">Update data</span> and <span class="ui">Update app</span>) brings them in straight away. Settings → <span class="ui">Horse pictures</span> shows the folder and what came in, and turns it off. <b>Space:</b> PNG pictures are packed smaller by themselves — <span class="ui">Store pictures smaller</span> picks Smaller (looks the same, about half the size), Exact (every pixel kept) or Off, and <span class="ui">Compress stored pictures</span> packs the ones already there.</li>
-    <li><b>Fans, sponsors &amp; notes</b> — a tab on every horse's page. Tiles show its fans, its world rank by fans (among living horses), its fan level, its sponsor now and everything sponsors have paid. <span class="ui">Fan milestones</span> is the ladder the save records for every horse: <i>Fan website</i> (top 100 by fans), <i>Supporters' club</i> (top 50), <i>Fan club trips</i> (top 20), <i>Superfans</i> (top 10) and <i>No. 1</i>, lit up to the best it has reached (for your own horses, with the date from your inbox); steps it has since dropped out of are marked <i>Not any more</i> with its rank now. <span class="ui">Sponsors</span> lists every sponsor it has had, with the monthly payment, win bonus, dates, wins and total paid; <span class="ui">From your inbox</span> (your horses) lists the fan and merchandise messages, with the fans and rank at the time and any money offered or asked for.</li>
-    <li><b>Tags</b> — make your own tags in <span class="ui">Settings → Tags</span>: type a name, pick one of ten colours and click <span class="ui">Create tag</span>. Rename one by typing over it, click a colour to change it, or delete it (it comes off every horse; it asks first). Then tick them on a horse's <span class="ui">Fans, sponsors &amp; notes</span> tab under <span class="ui">Your tags</span>: click one to put it on or take it off. Your tags show beside the horse's name on every tab and in the <span class="ui">Horse table</span>. <span class="ui">Back up your notes and tags</span> on the same page downloads everything as one file, and brings a backup back (added to what's there, or replacing it); it never doubles up a note you already have.</li>
-    <li><b>Notes</b> — <span class="ui">Your notes</span>, on the right of a horse's <span class="ui">Fans, sponsors &amp; notes</span> tab, is a log: write a note and press Enter to save it (Shift+Enter for a new line). Each note shows when you wrote it and the game date then, newest first; the list scrolls when it's longer than the box. <span class="ui">Edit</span> changes a note in place (Enter saves, Esc cancels) and <span class="ui">Delete</span> removes it after asking once. A note icon beside the horse's name in the lists shows the latest note when you point at it. <span class="ui">Horses → Notes &amp; tags</span> lists every horse you've tagged or written about, with its latest note, and searches all your notes. Only you see notes and tags; they're kept with the database, so they stay when you load a newer save into it.</li>
-    <li><b>Automatic tags</b> — outlined chips in the <span class="ui">Horse table</span> show what the save itself records: the best fan level the horse has reached (Fan website, Supporters' club, Fan club trips, Superfans, No. 1 by fans; dashed, with its rank now, if it isn't at that level any more, e.g. <i>No. 1 by fans · now #2</i>), <i>Sponsored</i> if it has a sponsor now, and <i>Merch</i> if you've been offered a merchandise deal for it. Point at one for details. The <span class="ui">Any tags</span> filter has them too (the <i>Auto:</i> options), alongside your own tags, <i>Tagged by you</i> and <i>With your notes</i>. The Horse table also has <span class="ui">Fans</span>, <span class="ui">Fan level</span> and <span class="ui">Sponsor</span> columns (sort by fans or by monthly sponsorship).</li>
-        <li><b>Family tree</b> — four generations on the page; bigger trees (8, 12, 16 generations) as a list with copy buttons. Tick a name under <span class="ui">Most influential ancestors</span> to highlight it everywhere in the tree.</li>
-    <li><b>Horse table</b> — every horse with its key stats in one sortable table. Last run, distance, condition, breeding ability, fans, fan level, sponsor and colour start hidden: tick them in <span class="ui">Table ▾ → Columns</span> to show them, and <span class="ui">Reset table</span> hides them again.</li>
-    <li><b>Top sires / Top dams / Broodmare sires</b> — ranked by how their foals have done; filter by foal age, sex and minimum runners. Horses in stables you own are marked <i>Yours</i>; <span class="ui">Your stables only</span> shows just those.</li>
-    <li><b>Your stables stand out</b> — in every table that isn't about stables (horse lists, race results and entries, people, race records and more), rows for horses and people in stables you own are gold with a bar down the left; a key under the table says so. Stables you only manage or hold shares in aren't highlighted, nor is a table where every row is yours.</li>
+    <li><b>Horse table</b> — every horse in one sortable, filterable table. Use <span class="ui">Role</span> (Racing, Breeding, Retired, Not raced yet) and <span class="ui">Code</span> (flat, harness, steeplechase). More columns are under <span class="ui">Table ▾ → Columns</span>.</li>
+    <li><b>Top sires · Top dams · Broodmare sires</b> — ranked by how their foals have done. Filter by foal age, sex and minimum runners.</li>
+    <li><b>Notes &amp; tags</b> — every horse you've tagged or written about, and a search through all your notes.</li>
+    <li>Horses and people in stables you own are shown in <b>gold</b> in every list.</li>
   </ul>
-  <p><b>Horse table.</b> The <span class="ui">Horse table</span> (Horses in the top menu) shows 25 horses a page (change it under the table); its filters and sorts cover every page. It has a <span class="ui">#</span> column with each horse's rank in the column you sort by, a <span class="ui">Role</span> filter (Racing: ran in the last 12 months; Breeding: at stud, leased, in foal or had a foal in the last two years; Retired: neither; Not raced yet: no starts and under 5; horses you've pinned to a list in the game go there) and a <span class="ui">Sires &amp; mares</span> filter (stallions that have sired foals or stand at stud; mares that have had foals or are in foal).</p>
+  <h3>Notes and tags</h3>
+  <ul>
+    <li><b>Notes</b>: on a horse's <span class="ui">Fans, sponsors &amp; notes</span> tab, type a note and press <span class="k">Enter</span>. Each note keeps the date and game date.</li>
+    <li><b>Tags</b>: create them in <span class="ui">Settings → Tags</span> (a name and a colour), then click them on or off on a horse. They show beside its name everywhere.</li>
+    <li><b>Automatic tags</b> (outlined) show what the save records: fan level, <i>Sponsored</i> and <i>Merch</i>.</li>
+    <li>Notes and tags are private and kept with the database. <span class="ui">Settings → Tags</span> backs them up to a file.</li>
+  </ul>
+</section>
+
+<section id="pictures">
+  <h2><span class="n">6</span>Horse pictures</h2>
+  <p class="lead">Give your horses photos: they show on the horse's page, in lists, in the paper and on hover cards.</p>
+  <h3>The gallery</h3>
+  <ul>
+    <li>On a horse's page click <span class="ui">Add photos</span> (or <span class="ui">Gallery</span>), then choose or drag in pictures (JPG, PNG, GIF or WebP).</li>
+    <li><span class="ui">★ Profile</span> makes a photo the horse's main picture. <span class="ui">▭ Banner</span> puts it across the top of its hover card.</li>
+    <li><span class="ui">Profile view</span> and <span class="ui">Banner view</span> set how each is framed: drag to position, zoom, fill or fit, background colour, and sharp pixels for pixel art.</li>
+    <li>The foot of the gallery shows the folder where pictures are stored, with <span class="ui">Open folder</span> and <span class="ui">Copy</span>.</li>
+  </ul>
+  <h3>Exporting pictures from the game</h3>
+  <ol class="steps">
+    <li>Open the menu.</li>
+    <li>Select <span class="ui">Import/Export</span>.</li>
+    <li>Select the <span class="ui">Images</span> tab.</li>
+    <li>In the dropdown, choose <span class="ui">Horses in my stable</span> or <span class="ui">All horses</span>.</li>
+    <li>Choose whether to include the stable background.</li>
+    <li>Select <span class="ui">Export images</span>.</li>
+  </ol>
+  <p>The viewer then picks them up by itself (or click <span class="ui">Update images</span>). Each picture goes into its horse's gallery, matched by the number and name in the file name, so pictures from another save are ignored. It becomes the profile photo only if the horse doesn't have one yet. Pictures saved again unchanged are skipped.</p>
+  <h3>Settings → Horse pictures</h3>
+  <ul>
+    <li>Shows the game's picture folder and what came in, and turns the import on or off.</li>
+    <li><span class="ui">Store pictures smaller</span>: <b>Smaller</b> (looks the same, about half the size), <b>Exact</b> (every pixel kept) or <b>Off</b>. <span class="ui">Compress stored pictures</span> packs the ones you already have. JPG photos are left as they are.</li>
+  </ul>
 </section>
 
 <section id="racing">
-  <h2><span class="n">5</span>Racing &amp; racecourses</h2>
-  <p><b>Flat, harness or steeplechase.</b> Every race has a code, as the game marks it. Harness and steeplechase races carry a tag next to their name wherever races are listed, and <span class="ui">Races</span> has a <b>Code</b> column and filter. A horse's code comes from the races it has run: its page says <i>Flat racer</i>, <i>Harness racer</i>, <i>Steeplechase racer</i> or a mix (point at it for the starts in each), and the <span class="ui">Horse table</span> has a Code column and filter.</p>
-  <p><b>Concepts.</b> <span class="ui">Racing → Concepts</span> lists every race series (Triple Crowns, Triple Tiaras, the Hong Kong series and so on): this season's races and winners, whether a horse is <i>on for the sweep</i> (has won every race so far), and how often it has been swept. Seasons follow your <span class="ui">Racing season</span> in Settings (or, with <span class="ui">Race series keep their own season</span> on, each series runs from its first race to its last). Click a series for every season's winners side by side (a horse that won more than one is highlighted; the sweep winner's row is green) and a points table for any season (5–3–1 for the first three in each race).</p>
-  <p><b>Qualifying.</b> <span class="ui">Racing → Qualifying</span> lists races you have to earn a place in (the Kentucky Derby by points; the Breeders' Cup, Caulfield Cup and others by finishing in the places in certain races), with how many horses are in so far and how many are yours. Click one for the standings this time round and every race that leads to it, with its points or places and next date.</p>
-  <ul>
-    <li><b>Meetings</b> and <b>Upcoming meetings</b> — every race day. On a meeting, click <span class="k">▸</span> next to a runner to open its form: stats for these conditions, jockey and trainer records, and its last starts.</li>
-    <li><b>Race results</b> — the full result, prize money and <b>sectionals</b> for every runner (with the fastest of each section and top speeds).</li>
-    <li><b>All races / Group 1 results / Upcoming Group 1s</b> — find any race; filter by type and date.</li>
-    <li><b>Racecourses</b> — each course has tabs: <b>Overview</b> (tracks, people, tickets, meetings, feature races, and a business summary for the last 12 months with a monthly profit chart), <b>Upcoming races</b> (with entries), <b>Results</b> (runners, winner, jockey, stable and time), <b>Track records</b> (click a distance to see every earlier holder), <b>Sectional records</b>, <b>Trials</b> (every timing trial run there: the sessions, the fastest trial time at each track and distance, and every timed run with its horse, track, distance, time, average speed, place and gap to the fastest; filter by session, track, distance or name) and <b>Finances</b>: the last 12 months against the 12 before, profit margin, income per meeting against a typical racecourse and rank among all racecourses; <b>Income and expenses in detail</b> for the last 12 months or any year the game still itemises: each kind of income and expense with its share and amount per meeting, and the detail behind it (race days and the take per race day for tickets and food, races for media rights and betting commission, each sponsor and its event bonuses, entry and time trial fees, prize money by class of race), with totals and the profit (operating costs are one monthly sum in the save, so they aren't split); month-by-month and year-by-year charts of income, expenses and profit, and income by type; each meeting's runners, purses, betting commission and prize money; and prices and budgets against the average racecourse. Point at a chart to see every figure for that month or year. Years the game only keeps a yearly total for are marked and not split by type.</li>
-    <li><b>Racecourses a stable owns</b> — a stable that owns any gets a <b>Racecourses</b> tab: all its racecourses' income, expenses and profit month by month, the same <b>Income and expenses in detail</b> panel for all of them together (above the list of racecourses), income and profit by racecourse, and each one's meetings, margin and rank among all racecourses over the last 12 months.</li>
-  </ul>
+  <h2><span class="n">7</span>Racing &amp; racecourses</h2>
+  <table>
+    <tr><th style="width:26%">Page</th><th>What's on it</th></tr>
+    <tr><td>Meetings</td><td>Every race day, past and upcoming. Click <span class="k">▸</span> beside a runner for its form for these conditions.</td></tr>
+    <tr><td>Races</td><td>Any race, filtered by type, code and date. Shortcuts for Group 1 results and upcoming Group 1s.</td></tr>
+    <tr><td>Race result</td><td>The full result, prize money and <b>sectional times</b> for every runner.</td></tr>
+    <tr><td>Concepts</td><td>Race series (Triple Crowns and more): this season's winners, who's on for the sweep, and every past season.</td></tr>
+    <tr><td>Qualifying</td><td>Races you must earn a place in (Kentucky Derby points, Breeders' Cup and more): standings and the races that lead to them.</td></tr>
+    <tr><td>Racecourses</td><td>Each course's tracks, upcoming races, results, track and sectional records, timing trials and full finances.</td></tr>
+  </table>
+  <p>Harness and steeplechase races carry a tag wherever they're listed. A horse's page says whether it's a flat, harness or steeplechase racer.</p>
 </section>
 
 <section id="stables">
-  <h2><span class="n">6</span>Stables</h2>
-  <p><b>Facilities and farm sponsors.</b> A stable's Overview lists what it has built (point at one for what it does), with build cost and daily running costs, beside its staff. Its farm sponsors are a small list at the top of the Financials tab. A racecourse's page lists its sponsors.</p>
-  <p>Pick one of your stables from the drop-down in the side menu, or use the <span class="k">◀</span> <span class="k">▶</span> bar on a stable page to step through every stable you manage, own or share in. Stables you manage come first, marked <i>Manager</i> (or <i>Owner &amp; manager</i>). Each stable page has these tabs:</p>
+  <h2><span class="n">8</span>Stables &amp; auctions</h2>
+  <p class="lead">Use the <span class="k">◀</span> <span class="k">▶</span> bar on a stable page to step through every stable you manage, own or share in.</p>
+  <h3>A stable's page</h3>
   <table>
-    <tr><th style="width:24%">Tab</th><th>What's on it</th></tr>
-    <tr><td>Overview</td><td>Cash, net worth, all-time race record, its horses, recent results, staff and facilities. The horses show as a <b>slider</b>, one at a time like the paper's stallion advertisements (scroll or swipe, ‹ ›, the dots or ← →): each with its photo (as framed in its Profile view), its racing career (starts, wins, seconds, thirds, earnings, rating and form) with its G1, G2, G3, Listed and Stakes wins in their own boxes and its top 5 races won beside the photo, and for a sire or dam its stud or breeding record (foals, winners, what they've won, G1 and other Group &amp; listed winners, foals on the way) and its best offspring. Switch <span class="ui">Show</span> to <span class="ui">Table</span> for the same in a sortable table, and <span class="ui">Record</span> to <span class="ui">Only for this stable</span> to count only the races run for this stable (not for its earlier owners).</td></tr>
-    <tr><td>Stable horses</td><td>Every horse with its races, wins, win %, placings, G1, G2, G3, Listed and Stakes wins, value and earnings. <b>Record → Only for your stables</b> counts just the races run for your stables. On your own stables, <b>Horses → Owned or bred by your stables</b> lists every horse your stables own or bred (your stables: the ones you own and every stable held by more than half), with where it is now. A <b>Home-bred</b> tag marks a horse bred by one of your stables.</td></tr>
-    <tr><td>Ownership &amp; shares</td><td><b>Owners</b> (its top shareholders, people or stables) beside <b>What it owns</b> (every stable it holds shares in, the racecourses and auction houses it owns, each with how much it owns, the shares and since when), then its own share offerings, who could buy in and investor offers.</td></tr>
-    <tr><td>Financials</td><td>At the top, whose figures these are: <span class="ui">This stable</span>, or <span class="ui">Whole group</span> with the stables included (held by more than half) and, separately, the stables held by less than half, which aren't added in; its farm sponsors sit beside it. Then three sections. <b>Yearly</b> (pick all years or the last 10, 5, 3, 2 or 1 years above it) and <b>Monthly</b> (all of it, or the last few years or months) each start on your <span class="ui">Charts open showing</span> setting; <b>Payments &amp; months</b> always shows everything. Picking a range redraws just that section; the monthly charts have no range buttons of their own. The yearly tables scroll inside themselves. Yearly: income and expenses year by year (▲▼ change on the year before), both broken down by category; <b>Month by month</b>: each month's income, expenses and net for the year you pick, with ▸ for that month's categories; and the payment detail, where <span class="ui">Expenses · Income</span> switches between every payment out and every payment in, grouped by category and type, with a filter box. Under <span class="ui">Income → Breeding fees</span>, ▸ on the type opens it <b>by horse</b>: each of your stallions with its covers, total, average fee and share, so you can compare what each horse earns at stud (▸ on a horse lists its covers; <span class="ui">Each payment</span> shows the plain list). Pick any year and <span class="ui">Whole year</span> or a single month; years before the game's payment log starts (it keeps only a yearly total of older payments) show the breakdown by category from the monthly figures. Net worth, cash and income charts are here too. <b>Share price</b>: a tile with the latest price and its move in a year, and at the bottom a chart and a table by year of the stable's share price (start, end, change, high and low), market value and shares.</td></tr>
-    <tr><td>Horse finances</td><td>Every horse the stable has had, now and in the past, with what it earned and cost while it was there, including what was paid to buy it (at auction or privately, or by one of the stable's group stables before it was passed on) and what it sold for. Click <span class="k">▸</span> on a horse for its breakdown and year-by-year figures.</td></tr>
-    <tr><td>Awards</td><td>Every award tied to the stable: its own awards, the season awards and Group/Listed race wins of its horses while they were there, and its staff's awards. Filter by kind, wins only, year, or search by name.</td></tr>
-    <tr><td>Breeding</td><td>Only for a stable that has built a breeding facility (the breeding facility, artificial insemination lab or genetic testing lab). Every horse of its that has had a foal, or is at stud, in foal or on its breeding list, like the game's breeding list: coat colour, stud fee, stud fees earned, <b>AEI</b> (what its runners earned against the average runner born the same year: 1.00 is average), offspring earnings, foals, runners, winners and their G1, G2, G3 and Listed wins. Switch between All, Stallions and Mares. <b>Click a name</b> to open that horse's Pedigree tab with every foal. Below: your dams' and your sires' most successful foals (top 25 by earnings).</td></tr>
+    <tr><th style="width:26%">Tab</th><th>What's on it</th></tr>
+    <tr><td>Overview</td><td>Cash, net worth, race record, staff and facilities, and its horses as a <b>slider</b>: one horse at a time with its photo, race record, Group wins, top races won and breeding record. Switch <span class="ui">Show</span> to <span class="ui">Table</span> for a list.</td></tr>
+    <tr><td>Stable horses</td><td>Every horse with its record, Group wins, value and earnings.</td></tr>
+    <tr><td>Financials</td><td>Income and expenses by year and month, every payment, breeding fees by stallion, net worth and share price.</td></tr>
+    <tr><td>Horse finances</td><td>What each horse earned and cost while there, including purchase and sale prices.</td></tr>
+    <tr><td>Ownership &amp; shares</td><td>Who owns the stable, what it owns, and its share offerings.</td></tr>
+    <tr><td>Awards</td><td>The stable's awards, its horses' awards and Group wins, and its staff's awards.</td></tr>
+    <tr><td>Breeding</td><td>Stables with a breeding facility: sires and mares with stud fees, AEI, foals, winners and their best offspring.</td></tr>
+    <tr><td>Racecourses · Auctions</td><td>Shown when the stable owns racecourses or auction houses, or has bought or sold at auction.</td></tr>
   </table>
-  <p><b>Ownership groups.</b> When a stable belongs to a group, <span class="ui">Financials</span> and <span class="ui">Horse finances</span> have a <span class="ui">This stable · Whole group</span> switch. A group is every stable a person owns outright (all its shares) plus the stables those hold a majority of, or, for stables nobody owns outright, a parent stable and the stables it holds a majority of. The bar lists the group's stables and who holds each. <i>Whole group</i> adds the stables' monthly figures together (money moved between them shows as income in one and spending in another, so the net is right), leaves payments between them out of the payment detail, and adds up each horse's money across the group's stables (transfers between them left out). A person's page has <span class="ui">Stables they own</span> (under <span class="ui">Owned &amp; majority</span>) with <span class="ui">Group financials</span> and <span class="ui">Group horse finances</span> buttons.</p>
-  <p><span class="ui">Every race</span> (top right of a stable) lists every run the stable has had, with filters and Export CSV.</p>
-  <p><b>Stable table</b> (the <span class="ui">Stable table</span> tab under Stables) has every stable's figures in one wide table. Click any column heading to sort by it; the <span class="ui">#</span> column then shows each stable's rank in that column (the best is #1 whichever way you sort, and equal figures share a rank).</p>
-  <p><b>Rankings</b> (the <span class="ui">Rankings</span> tab under Stables) ranks every open stable, like the game's own league tables, with each stable's owner and country flag. Your stables are highlighted, and <span class="ui">Your stables</span> shows just yours with their rank. Pick a table:</p>
-  <table>
-    <tr><th style="width:22%">Table</th><th>Ranked by</th></tr>
-    <tr><td>Cash earnings</td><td>Prize money, with races, wins, win %, places, Group and Listed wins. Pick a year or All time (this season to start).</td></tr>
-    <tr><td>Times</td><td>Course records held now (the fastest winning time at a course, track and distance), plus records set in the year picked.</td></tr>
-    <tr><td>Staff</td><td>Number of staff, by job, with their yearly wages.</td></tr>
-    <tr><td>Prestige</td><td>Prestige now, places gained or lost since 1 January, and prestige gained this year.</td></tr>
-    <tr><td>Horses</td><td>Horses owned now by age (foals, yearlings, 2yo, 3yo+), mares in foal, stallions at stud, ratings and their value.</td></tr>
-    <tr><td>Traders</td><td>Profit from buying and selling horses (auction and private sales) in the year picked.</td></tr>
-    <tr><td>Breeders</td><td>Career prize money of every horse the stable bred, with foals, runners, winners, stakes and G1 winners.</td></tr>
-    <tr><td>Value</td><td>The stable's value (its market value), with horses, property, cash, loans and net worth from its latest monthly figures.</td></tr>
-  </table>
-  <p>The rank stays by the table's main figure when you sort by another column. Search finds a stable, owner or country.</p>
+  <div class="tip"><b>Ownership groups:</b> when a stable is part of a group, <span class="ui">Financials</span> and <span class="ui">Horse finances</span> have a <span class="ui">This stable · Whole group</span> switch that adds the group together, leaving out money moved between its own stables.</div>
+  <h3>Comparing stables</h3>
+  <ul>
+    <li><b>Stable table</b> — every stable's figures in one table; sort any column to rank them.</li>
+    <li><b>Rankings</b> — league tables like the game's: cash earnings, times, staff, prestige, horses, traders, breeders and value. Your stables are highlighted.</li>
+  </ul>
   <h3>Auctions</h3>
-  <p><span class="ui">Auctions</span> in the top menu lists every sale, <span class="ui">Upcoming</span> or <span class="ui">Past</span>: its auction house, who it's for (type, sex, breed and ages), how many horses, entry fee and commission, and for past sales how many sold, the total and the top price. Click a sale for the horses entered (starting price, reserve, buyout and auto-bids) or, once held, what each sold for and to whom. <span class="ui">Auction houses</span> lists every house with its owner, prestige, commission, horses sold and total sales; each has its own page with how it's run, its upgrades, sales each year and its best prices, and a <span class="ui">Financials</span> tab: income, expenses and profit for the last 12 months, commission, dividends to its owner, where the money comes from and goes, and month-by-month and year-by-year charts and tables.</p>
-  <p>A stable that owns auction houses or has sold or bought at auction has an <span class="ui">Auctions</span> tab (the houses it owns, its horses entered in sales coming up, and what it has sold and bought). Every stable has an <span class="ui">Ownership &amp; shares</span> tab: who owns it, what it owns (other stables' shares, racecourses and auction houses, with how much of each), and any share offerings it has made (who could buy in and what they did) and investors' offers.</p>
+  <p><span class="ui">Auctions</span> lists every sale, upcoming or past. Open one for the horses entered or what each sold for and to whom. <span class="ui">Auction houses</span> has each house's sales, upgrades and finances.</p>
 </section>
 
 <section id="people">
-  <h2><span class="n">7</span>People &amp; awards</h2>
-  <ul>
-    <li><b>Jockey season</b> — a tab on every jockey (and <span class="ui">Your season</span> on Home): seasons start on the day you choose in <span class="ui">Settings → Racing season</span> (1 August to begin with; 1 January for calendar years). rides, wins, strike rate, placings, prize money and Group/Listed wins against the same point last season, then strike rate by course, distance and track, their best partnerships with trainers, horses and stables, month by month, the rides they're booked for and their ride offers.</li>
-    <li><b>Languages and syndicate shares</b> — a person's page shows the languages they speak (the line under each shows how well) and any syndicate shares they hold; <span class="ui">People</span> has a language filter and column.</li>
-    <li><b>People overview</b> — click <span class="ui">People</span> at the top for an overview: one section each for jockeys, trainers and managers (the top 8 working now, ranked by wins), with each person's stable, races, wins, prize money, latest race and their Group wins (G1/G2/G3) and Listed wins counted separately and together. Beside them, small <span class="ui">Latest awards</span> and <span class="ui">Latest news</span> panels; <span class="ui">Show more</span> opens each one. Use the year picker at the top to see a single season (or <span class="ui">All time</span>), and switch <span class="ui">Working now</span> to <span class="ui">Everyone (incl. retired)</span> to include people no longer working. <span class="ui">Show all</span> on a table lists every jockey, trainer or manager, 25 per page; <span class="ui">Top 8 only</span> goes back. <span class="ui">All people</span> is still in the side menu. Who's in each table comes from the race results: races they rode, races they trained (as trainer or head trainer, counted once), and every race a stable ran while they were one of its managers. The game writes only one manager on each race, so the viewer gives a stable's race to each manager it had that day: co-managers share the same wins. The line under a name is just their job now.</li>
-    <li><b>People</b> — jockeys, trainers, managers and staff. A person's <span class="ui">Overview</span> has a section for each role, <b>As a jockey · As a trainer · As a manager</b>: their races, wins, prize money, Group wins (G1/G2/G3) and Listed wins counted separately and together (as a manager: every race their stable ran while they managed it, shared with any co-manager), and their latest races (<span class="ui">Show all</span> for more); the Group + Listed count and the link above the races open the <span class="ui">Awards</span> tab showing just those wins in that role. Their traits sit under their name, as on a horse's page. Small <span class="ui">Latest awards</span> and <span class="ui">Latest news</span> panels sit beside the roles; skills, personality and family are on the page too, with <span class="ui">Jobs</span> next to <span class="ui">Stables they own</span>: <span class="ui">All shares</span> (the first view) lists every stable they hold shares in, however few, with their stake, shares, since when and what they paid; <span class="ui">Through their stables</span> lists what those stables hold in other stables in turn (and so on down), with each holder, its stake and what it works out to for the person; <span class="ui">Owned &amp; majority</span> shows the stables they own outright or hold a majority of. Its <span class="ui">Awards</span> tab lists their own awards, the <b>horse and concept awards</b> (Horse of the Year, champion awards, Triple Crowns and the like) of horses they rode, trained, managed or looked after, the <b>stable awards</b> (Stable of the Year, the Thravang Award, Breeder of the Year) of stables they owned or managed, and every Group/Listed race win in those roles, with the role and horse on each and a <span class="ui">Role</span> filter (which works together with Race wins). A manager shares in every horse award and race win while they managed the horse's stable, since the game names only one manager on each. These awards count in family and dynasty award totals too.</li>
-    <li><b>Family tree</b> — a person's <span class="ui">Family tree</span> tab shows their ancestors up to 8 generations back (four as a chart, all eight as a fold-out list) and every relative the save links to them: spouses, parents, brothers and sisters, children, aunts and uncles, nieces and nephews, and cousins of any degree (e.g. <i>second cousin once removed</i>). Switch between <span class="ui">Close family · + Aunts, uncles &amp; cousins · Everyone</span>. The game links parents and children born since your career began, so trees grow as generations pass.</li>
-    <li><b>Tree chart</b> — the <span class="ui">Tree chart</span> tab draws the family as a proper tree: ancestors above (each couple side by side, joined by a line, with their parents above them), the person in the middle with brothers and sisters beside them and partners next to them (former partners on the left, dashed line = divorced), and children and grandchildren below. Choose how many generations up (up to 8) and down, use <span class="ui">− Fit +</span> to zoom, drag to move around, and click any name to put them in the centre.</li>
-    <li><b>Lifespans</b> — the <span class="ui">Lifespans</span> tab puts the person and their ancestors on one time line: a bar for each life, the darker part their racing career (point at it for the job and stable), with dots for season awards, their first win and first Group 1, marriages and children. Pick how far back to go, and add brothers and sisters or children. Underneath: average age at a first child, youngest first win, longest career, and the wins, Group 1s and awards between them.</li>
-    <li><b>Dynasty</b> — the <span class="ui">&lt;surname&gt; dynasty</span> tab shows the family that shares their last name, in three views. <span class="ui">Overview</span>: the family's crest, founders, head of the family (the eldest living member of the earliest generation), totals (jockey and trainer wins, Group 1s, awards, prize money, stables; a person's prize money is the race money of every race they rode, trained or managed, each race counted once), its most decorated members, family stables and where else the family works, each generation, and every member in a table. <span class="ui">Family tree</span>: a drawn tree from the founders down, partners beside each member (♥; dashed when divorced), with buttons to highlight jockeys, trainers, award and Group 1 winners or who's working now, zoom and drag, an <span class="ui">Outline</span> list for very big families, and a summary of each of the founders' children's lines. <span class="ui">Chronicle</span>: the family's story decade by decade (births, marriages, deaths, stables founded, first wins, first Group 1s and awards) with a chart of living members, wins per decade and milestones.</li>
-    <li><b>Jockey stats</b> (People side menu) — everyone's jockey, trainer and stable numbers side by side: rides, wins, strike rate and prize money as a jockey and as a trainer, plus the stable they work at now, its wins and prize money, and what they've earned as a manager. Switch between <span class="ui">Jockeys · Trainers · Stable managers · Everyone</span> and click any heading to sort.</li>
-    <li><b>News</b> — click <span class="ui">News</span> at the top for <i>The Racing Gazette</i>, set out like a newspaper: the latest day, week, month or year of your save (<span class="ui">Day · Week · Month · Year · Last … days</span>; months and years are calendar ones, "so far" while they're still going; for <span class="ui">Last … days</span> type how many days and press <span class="ui">Show</span>; <span class="ui">◀ Previous</span> and so on go back an edition at a time). <span class="ui">Front page</span>: a banner of the edition's big stories across the top (the richest Group race first, then one of each other kind; it turns over by itself, or use ‹ › and the dots), then a grid of more stories — your stable's big wins, the other Group 1s, the dearest sales, season honours, the biggest track record broken, new managers and head trainers, the sire of the edition (his foals' prize money and wins), the vets' news (the most notable horse's death or injury: yours first, then Group winners, then the best rated and richest) and the big race coming up — each with a small picture (the horse's profile photo when it has one, otherwise a panel in the app's colours). <span class="ui">Results &amp; lists</span> has short lists in three columns: <b>On the track</b> (Group and Listed results, races coming up, the <b>top rated runs</b> — the game's race rating for each run — <b>records broken</b> and honours), <b>Stables &amp; people</b> (your corner, staff comings and goings, the vets' report) and <b>Bloodstock &amp; business</b> (the figures, the sales ring, the <b>share market</b> — share price risers and fallers, share deals, money raised and new floats — the leading sires, births and stable deals). <span class="ui">Stats</span> has leaderboards for a day, week, month, year or a period of your own (<span class="ui">Custom</span>, pick the dates and <span class="ui">Show</span>): horses with the best race rating, best average rating, most prize money, most wins and best strike rate; jockeys' and trainers' wins, prize money and strike rates; stables' prize money and wins; and the sires whose foals won most. Strike rates need a few starts in the period (shown next to each), and horses' strike rates and averages show for a month or longer. <span class="ui">Stallions</span> is the paper's stallion advertisements, the top 25 turning over across the top and smaller ones below: each leading sire with his racing and stud record, his Group and Listed-winning foals and his stud fee, sorted by his foals' earnings, Group 1 winners or his own race record. <span class="ui">Following</span> is the paper for your Favourites: star (☆ in the menu bar) the horses, people and stables you care about, and it shows each one's runs, winners, prize money and news for the day, week or month. People, horses, stables, racecourses and races link to their pages.</li>
-    <li><b>Latest awards and news</b> for a person sit side by side at the bottom of their <span class="ui">Overview</span>, half the page each.</li>
-    <li><b>Awards</b> — season award winners year by year (Horse of the Year, age and distance divisions, breeding, people, stables, Hall of Fame), or <span class="ui">Most awards</span> for the all-time list.</li>
-  </ul>
-  <p><b>Lifestyle assets</b> (People → Lifestyle) lists the houses, yachts, cars, watches, jewellery and other things people own, with what they paid, the price now, upkeep, where it is and whether it's their main home or for sale. <span class="ui">Catalogue</span> shows everything there is to buy and how many of each are owned.</p>
+  <h2><span class="n">9</span>People &amp; awards</h2>
+  <table>
+    <tr><th style="width:26%">Page</th><th>What's on it</th></tr>
+    <tr><td>People overview</td><td>The top jockeys, trainers and managers by wins, with the latest awards and news. Pick a season or <span class="ui">All time</span>.</td></tr>
+    <tr><td>A person's page</td><td>Their record as a jockey, trainer and manager; skills, traits, languages, family, jobs and the stables they own shares in.</td></tr>
+    <tr><td>Jockey season</td><td>A jockey's season so far against last season, by course and distance, best partnerships, and upcoming rides. Yours is on Home.</td></tr>
+    <tr><td>Family</td><td><span class="ui">Family tree</span> (every relative), <span class="ui">Tree chart</span> (a drawn tree you can zoom and drag), <span class="ui">Lifespans</span> (lives on a time line) and the <span class="ui">Dynasty</span> (everyone sharing the surname, decade by decade).</td></tr>
+    <tr><td>Jockey stats</td><td>Everyone's jockey, trainer and manager numbers side by side.</td></tr>
+    <tr><td>Lifestyle assets</td><td>Houses, yachts, cars and more that people own, and the full catalogue.</td></tr>
+    <tr><td>Awards</td><td>Season award winners year by year, <span class="ui">Most awards</span> all-time, and the Hall of Fame.</td></tr>
+  </table>
+  <p>Because the game records only one manager on each race, a stable's races count for every manager it had that day.</p>
 </section>
 
 <section id="tables">
-  <h2><span class="n">8</span>Tables &amp; charts</h2>
+  <h2><span class="n">10</span>Tables &amp; charts</h2>
+  <p class="lead">Every table works the same way, and remembers how you leave it.</p>
   <h3>Tables</h3>
-  <ul>
-    <li><b>Sort</b>: click any column heading (click again to reverse). <b>Shift-click</b> another heading to sort by that as well (numbers ¹ ² show the order). A faint <span class="k">↕</span> shows when you point at one. With the keyboard, <span class="k">Tab</span> to a heading and press <span class="k">Enter</span>.</li>
-    <li><b>Move a column</b>: drag its heading left or right; a blue line shows where it will go. <b>Resize</b>: drag the right edge of a heading (the line that appears when you point at it); double-click the edge to give the column its natural width again.</li>
-    <li><b>⋮ on a heading</b> (it shows when you point at the heading) opens that column's menu:
-      <ul>
-        <li><b>Sort</b> either way, or <b>Then by this</b> to add it to the sort.</li>
-        <li><b>Filter</b>: for numbers, dates and times a <i>from</i> and <i>to</i> (type them as the table shows them: <span class="k">$1.5M</span>, <span class="k">2:01.5</span>, <span class="k">1 Jan 2018</span>); for words, tick the values to keep (with a box to find one). A note above the table says how many rows are showing, with a chip for each filter to remove it and <span class="ui">Clear filters</span>. A dot on the ⋮ marks a filtered column.</li>
-        <li><b>Group rows by this column</b>: a heading for each value (click ▾ to fold it away), with a subtotal under each group when the totals row is on.</li>
-        <li><b>Colour scale</b>: shades the column from green (best) to orange (worst) over the rows showing; pick whether higher or lower is better (for times, faster or slower).</li>
-        <li><b>Pin to the left</b> keeps the column in view while a wide table scrolls sideways; <b>Hide this column</b>; <b>Natural width</b>.</li>
-      </ul></li>
-    <li><b>Table ▾</b>, by the CSV button: tick the <b>columns</b> to show; a <b>totals row</b> (sum, average, lowest or highest of each number column over the rows showing, written the way the column is: money, times, distances, percentages); <b>compact rows</b>; <b>saved views</b> (name the table's current columns, filters, sort, groups and totals, and switch back to them later); <b>copy the table</b> to paste into a spreadsheet; <b>download as Excel</b> (.xlsx, numbers as numbers); and <b>reset the table</b>. CSV, copy and Excel give the table as you see it: its columns and the rows your filters leave.</li>
-    <li><b>Pin a row</b>: right-click it and pick <i>Pin this row to the top</i>; pinned rows stay first whatever the sort (right-click again to unpin, or Table ▾ unpins them all).</li>
-    <li>Each table <b>remembers</b> all of this, kept in this browser (the same table on every horse, race or racecourse shares one layout). <span class="ui">Reset table</span>, by the table's CSV button, puts that table back; <span class="ui">Settings → General → Pages &amp; tables → Reset all tables</span> puts every table back (saved views are kept). Tables whose headings span several columns can be resized and sorted but not rearranged. Lists that load a page at a time (such as the Horse table) keep their own filters above them: their ⋮ menus have hide, pin and colour, but not filter, group or totals.</li>
-    <li><b>Filters</b>: every list has the same filter bar above it, in the same order: what the table lists (for example <span class="ui">Sires · Dams</span> or <span class="ui">Jockeys · Trainers</span>), a search box, the status (<span class="ui">Alive · Deceased · All</span> for horses and people, <span class="ui">Active · Closed · All</span> for stables), dropdowns (<span class="ui">Any …</span> or <span class="ui">All years</span> means no filter), then from–to ranges. When any filter is set, <span class="ui">✕ Clear filters</span> at the end puts them all back.</li>
-    <li><b>Search this table</b>: bigger tables have a search box next to their CSV button. <span class="k">Esc</span> clears it.</li>
-    <li><b>CSV</b>: downloads the table as you see it. On list pages, <span class="ui">Export CSV</span> at the top downloads every matching row, not just the page.</li>
-    <li><b>Rows per page</b>: change it under a list (up to 5,000), or set a default in Settings.</li>
-  </ul>
+  <table>
+    <tr><th style="width:26%">To…</th><th>Do this</th></tr>
+    <tr><td>Sort</td><td>Click a heading (again to reverse). <span class="k">Shift</span>-click another heading to sort by it as well.</td></tr>
+    <tr><td>Move or resize</td><td>Drag a heading to move the column; drag its right edge to resize (double-click the edge to reset).</td></tr>
+    <tr><td>Filter, group, colour</td><td>Click <b>⋮</b> on a heading: filter its values, group rows by it, shade it best to worst, pin it or hide it.</td></tr>
+    <tr><td>Columns and totals</td><td><span class="ui">Table ▾</span>: choose columns, add a totals row, compact rows, saved views, copy, Excel download, or reset.</td></tr>
+    <tr><td>Pin a row</td><td>Right-click it → <i>Pin this row to the top</i>.</td></tr>
+    <tr><td>Export</td><td><span class="ui">CSV</span> downloads the table as you see it; <span class="ui">Export CSV</span> on list pages downloads every matching row.</td></tr>
+  </table>
+  <p>Filter bars above lists all follow the same order: what it lists, search, status, dropdowns, then ranges. <span class="ui">✕ Clear filters</span> resets them.</p>
   <h3>Charts</h3>
   <ul>
-    <li>Point at a chart for exact values on that date.</li>
-    <li><span class="ui">Linear / Log</span> switches the scale; Log stops one huge value squashing the rest. Money charts start on Log only when a few values dwarf the rest.</li>
-    <li><span class="ui">Smooth</span> (charts with lots of points) averages each point with its neighbours so the trend shows through month-to-month swings; click again for the actual values.</li>
-    <li>Time range buttons (All, 10Y … 1M; ranges too short to show a trend are left out), <span class="k">⤢</span> to open the chart large, <span class="ui">PNG</span> for a picture, <span class="ui">CSV</span> for the numbers.</li>
-    <li>Click a name in the legend to hide that line; <b>double-click</b> it to show only that line.</li>
+    <li>Point at a chart to see the exact values.</li>
+    <li><span class="ui">Linear / Log</span> changes the scale. <span class="ui">Smooth</span> shows the trend.</li>
+    <li>Range buttons (All, 10Y … 1M), <span class="k">⤢</span> to enlarge, <span class="ui">PNG</span> for a picture and <span class="ui">CSV</span> for the numbers.</li>
+    <li>Click a legend name to hide that line; double-click to show only that line.</li>
   </ul>
 </section>
 
 <section id="settings">
-  <h2><span class="n">9</span>Settings</h2>
-  <p>Settings has seven tabs, in this order: <span class="ui">General</span>, <span class="ui">Database</span>, <span class="ui">Versions &amp; changes</span>, <span class="ui">Tags</span>, <span class="ui">Shortcuts</span>, <span class="ui">All tables</span> and <span class="ui">Custom tables</span>. Changes are saved as soon as you make them. Each section says where it's kept: <span class="ui">This browser</span> (only this browser on this computer) or <span class="ui">Whole viewer</span>. Longer explanations are behind <span class="ui">More about this</span>.</p>
+  <h2><span class="n">11</span>Settings</h2>
+  <p class="lead">Changes save as soon as you make them.</p>
   <table>
-    <tr><th style="width:24%">Where</th><th>What's there</th></tr>
-    <tr><td>General</td><td><b>Your stable</b> (which of your stables “Your stables” and “Your horses” open) · <b>Look</b> (light, dark or match Windows; text size; font, from 93 free fonts that work offline plus your computer's own; font colour; and <span class="ui">Change colours</span> for your own colours or a preset, kept separately for light and dark mode) · <b>Numbers, dates &amp; units</b> (see below) · <b>Pages &amp; tables</b> (side menu, rows per page, the range charts open on, hover cards, pedigree gender colours) · <b>Racing season</b> (see <a href="#racing">Racing</a>) · <b>Reset</b>. A menu beside the sections jumps to each one.</td></tr>
-    <tr><td>Database</td><td>A <b>Settings</b> block at the top: <b>Your save file</b> (the open database, loading a newer save yourself, and <span class="ui">Follow the game as you play</span>) and <b>Stored data</b> (Compact stored data and Compress on disk). Your databases are listed below it. See <a href="#load">Loading your saves</a>.</td></tr>
-    <tr><td>Versions &amp; changes</td><td>A <b>Settings</b> block at the top: <b>New versions</b> of the viewer from GitHub (separate from loading your save), installing an update from a file, the desktop app and this Quick Guide. Earlier versions and every change are listed below it.</td></tr>
+    <tr><th style="width:26%">Tab</th><th>What's there</th></tr>
+    <tr><td>General</td><td>Your main stable · Look (light/dark, text size, font, colours) · Numbers, dates &amp; units · Pages &amp; tables · Horse pictures · Racing season · Reset.</td></tr>
+    <tr><td>Database</td><td>Your save file, following the game as you play, stored data, and all your databases.</td></tr>
+    <tr><td>Versions &amp; changes</td><td>Checking for and installing updates, earlier versions, the desktop app and this guide.</td></tr>
+    <tr><td>Tags</td><td>Create and manage tags; back up notes and tags.</td></tr>
+    <tr><td>Shortcuts</td><td>Set keys for any page or button.</td></tr>
+    <tr><td>All tables</td><td>Every table in the save exactly as stored.</td></tr>
+    <tr><td>Custom tables</td><td>Build your own tables (see below).</td></tr>
   </table>
   <h3>Numbers, dates &amp; units</h3>
-  <p>The same choices as the game's own display settings: currency, number format (1.2M, 1,2M, 1,234 or 1.234), where the currency symbol goes, decimal places for shortened amounts, odds (decimal, fractional, American or percentage), fractions (1 7/8 or 1⅞), date format and separator, relative dates (days, weeks or auto), 24- or 12-hour time, metric or imperial distances (miles, furlongs and yards; furlongs; or yards), horse height (metres, centimetres, hands, or feet and inches), how far runners finished behind the winner (lengths, distance or seconds), weight (kg, lbs or stone) and temperature (°C, °F, K or °Ra).</p>
-  <p><span class="ui">Follow the game's settings</span> (on to begin with) reads them from the game's <b>settings.json</b>, which sits a level or two above the Saves folder of the save the viewer follows, so the viewer looks the way the game does; switch it off to choose your own. Money in the save is kept in US dollars: another currency is converted at the <span class="ui">Exchange rate</span> shown, which starts at a typical market rate. The game converts with rates of its own that aren't in the save, so to match it exactly, compare one amount in the game and set the rate. Margins in lengths are worked out from the time behind the winner (about 2.4 m to a length).</p>
-  <p>The other tabs are <span class="ui">Tags</span>, <span class="ui">Shortcuts</span> (see <a href="#around">Getting around</a>), <span class="ui">All tables</span> and <span class="ui">Custom tables</span>.</p>
+  <p>Currency, number format, odds, dates, time, distances, heights, margins, weight and temperature. <span class="ui">Follow the game's settings</span> (on to begin with) copies the game's own choices. Money is converted from US dollars at the <span class="ui">Exchange rate</span> shown; adjust it if you want to match the game exactly.</p>
+  <h3>Racing season</h3>
+  <p>The day your season starts (1 August to begin with, or 1 January for calendar years). Jockey season and Concepts use it.</p>
   <h3>Custom tables</h3>
-  <p>Build tables of your own. <span class="ui">New table</span> (or one of the <span class="ui">Ideas to start from</span>, such as your horses' trials from first to last) opens the builder:</p>
-  <ul>
-    <li><b>Each row is</b>: horses, race results (every start by every horse), races, stables, people, trials, auction sales or payments.</li>
-    <li><b>Columns</b>: add any of that kind's fields, grouped (for a horse: its record, ability, mind and health, money, breeding…), and put them in order with ↑ ↓.</li>
-    <li><b>Filters</b>: rows must match all of them, for example Grade is G1 and Position equals 1, a date on or after a day, or a stable that is one of yours. Money is in the currency you've chosen, percentages as percent.</li>
-    <li><b>Sort by</b> any field, biggest or smallest first, and how many rows a page shows.</li>
-  </ul>
-  <p>The preview updates as you go; <span class="ui">Save table</span> keeps it (with your settings, so it works with every database) and lists it on the tab. Open a saved table to see every row, click a heading to sort, move and resize its columns like any other table, or download it as CSV; <span class="ui">Edit table</span> changes, duplicates or deletes it.</p>
+  <ol class="steps">
+    <li>Click <span class="ui">New table</span>, or start from one of the <span class="ui">Ideas to start from</span>.</li>
+    <li>Choose what each row is: horses, race results, races, stables, people, trials, auction sales or payments.</li>
+    <li>Add columns, filters and a sort. The preview updates as you go.</li>
+    <li>Click <span class="ui">Save table</span>. It works with every database.</li>
+  </ol>
 </section>
 
 <section id="update">
-  <h2><span class="n">10</span>Updating the viewer</h2>
-  <h3>From GitHub (easiest)</h3>
-  <p>New versions are published on GitHub. When one is out, the viewer asks when it opens and shows what's new: click <span class="ui">Install now</span> and it downloads, installs and restarts by itself. <span class="ui">Remind me later</span> asks again next time (a bar at the top stays until then); <span class="ui">Skip this version</span> stops asking about that one.</p>
-  <p>The <span class="ui">Update app</span> button at the top, beside <span class="ui">Update data</span>, checks for a new version whenever you click it. When one is out it turns green and shows the version number: click it to install.</p>
-  <p><span class="ui">Settings → Versions &amp; changes → New versions</span> shows whether you're up to date and has <span class="ui">Check now</span>. <span class="ui">All versions</span> lists every published version with its changes: <span class="ui">Go back to this</span> installs an earlier one if you don't like a new version, and you can update again from the same list whenever you like.</p>
-  <p>Untick <span class="ui">Check for updates automatically</span> there if you'd rather the viewer never looks for new versions by itself; <span class="ui">Check now</span> still works whenever you press it.</p>
-  <p>Anyone can download the full viewer from <b>github.com/HRMViewer/hrm-viewer/releases</b>.</p>
-  <h3>From a file</h3>
-  <ol>
-    <li>Updates also come as <b>HRM-Viewer-update-&lt;version&gt;.zip</b>. Don't unzip it.</li>
-    <li>Go to <span class="ui">Settings</span> and click <span class="ui">Install an update</span>, choose the file and click Install.</li>
-    <li>The viewer restarts on the new version by itself.</li>
-  </ol>
-  <p>Updates keep your stored data and settings. The first start after an update can take a few seconds longer while the viewer adds any new lookups it needs. The previous version is kept, and <span class="ui">Versions &amp; changes</span> can put it back. A full download (<b>HRM-Viewer-&lt;version&gt;-full.zip</b>) is a complete fresh copy; to keep your data, copy your old <b>data</b> folder into it.</p>
+  <h2><span class="n">12</span>Updating the viewer</h2>
+  <ul>
+    <li><b>When a new version is out</b>, the viewer tells you when it opens. Click <span class="ui">Install now</span> and it updates and restarts by itself. You can also click <span class="ui">Update app</span> at any time.</li>
+    <li><b>Changed your mind?</b> <span class="ui">Settings → Versions &amp; changes → All versions</span> lists every version; <span class="ui">Go back to this</span> installs an earlier one.</li>
+    <li><b>From a file</b>: download <b>HRM-Viewer-update-&lt;version&gt;.zip</b> (don't unzip it), then <span class="ui">Settings → Install an update</span>.</li>
+    <li>Turn off <span class="ui">Check for updates automatically</span> if you'd rather check yourself.</li>
+  </ul>
+  <p>Updates keep your data and settings. A full download is a fresh copy; to keep your data, copy your old <b>data</b> folder into it.</p>
 </section>
 
 <section id="tips">
-  <h2><span class="n">11</span>Good to know</h2>
+  <h2><span class="n">13</span>Good to know</h2>
   <ul>
-    <li><b>Your data stays on your computer</b> in the <b>data</b> folder. Nothing is uploaded anywhere.</li>
-    <li><b>Sectional times</b> are only kept by the game for Group races and for roughly the last few months of other races, so some racecourses have track records but no sectional records.</li>
-    <li><b>Live data</b>: the game only writes to database.db when you save, so the viewer shows your last save.</li>
-    <li><b>All tables</b> (Settings → All tables) shows every table in the save exactly as stored; type under a column and press Enter to filter (e.g. <code>&gt;100</code>, <code>!null</code>).</li>
-    <li>If the window opens in your browser instead, Windows is missing the Microsoft Edge WebView2 Runtime; the viewer tells you where to get it.</li>
+    <li><b>Your data stays on your computer.</b> Nothing is uploaded anywhere, and the game's own file is never changed.</li>
+    <li><b>The viewer shows your last save.</b> The game only writes to database.db when you save.</li>
+    <li><b>Sectional times</b> are only kept by the game for Group races and the last few months of other races.</li>
+    <li><b>Window opens in your browser instead?</b> Windows is missing the Microsoft Edge WebView2 Runtime; the viewer tells you where to get it.</li>
   </ul>
 </section>
 
