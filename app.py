@@ -9649,7 +9649,7 @@ def gallery_save(hid, main, banner=None, view=None, main_view=None):
     write_json(os.path.join(img_root(), "index.json"), idx)
 
 
-# ------------------------------------------------------------------ 16.19: smaller stored pictures
+# ------------------------------------------------------------------ 16.18: smaller stored pictures
 # PNG pictures in the galleries are written again more tightly, by the viewer itself (no extra libraries): a picture
 # with 256 colours or fewer becomes a palette PNG, which is exactly the same picture; with "Smaller" (the standard) a
 # picture with a few more colours than that, like the game's exports, keeps its 256 commonest and moves the rare
@@ -9987,14 +9987,14 @@ def gallery_add(hid, body):
             f.write(body)
         g = horse_gallery(hid)
         gallery_save(hid, g["main"], g["banner"])
-    squeeze_queue(img_root(), [(hid, "%d%s" % (stamp, kind))])      # (16.19) packed smaller in the background
+    squeeze_queue(img_root(), [(hid, "%d%s" % (stamp, kind))])      # (16.18) packed smaller in the background
     return horse_gallery(hid)
 
 
 # ------------------------------------------------------------------ 16.18: horse pictures exported by the game
 # The game can export a stable's horse pictures to its data folder's horse_images folder, named "<horse id>_<Name>.png"
 # (86938_Bella_Mystery.png). Each one whose number is a horse in the loaded save, with a matching name (so a picture
-# from another save isn't put on the wrong horse), goes into that horse's gallery. (16.19) A new picture becomes the
+# from another save isn't put on the wrong horse), goes into that horse's gallery. (16.18) A new picture becomes the
 # profile photo (the one the paper and the horse page show) and takes the place of the one the game gave before, which
 # is removed; a picture the game saves again unchanged is left alone.
 GAME_IMG_RE = re.compile(r"^(\d+)_(.+)\.(png|jpe?g|webp|gif)$", re.I)
@@ -10097,7 +10097,7 @@ def game_images_sync(dry=False):
                 continue
             digest = hashlib.sha1(body).hexdigest()
             if rec.get("sha1") == digest:
-                # (16.19) saved again by the game but the same picture: nothing to do (just note the new date)
+                # (16.18) saved again by the game but the same picture: nothing to do (just note the new date)
                 out["already"] += 1
                 if not dry:
                     rec["sig"] = sig
@@ -10128,7 +10128,7 @@ def game_images_sync(dry=False):
             stored = have or (gallery_add(hid, body)["images"] or [{}])[-1].get("file")
             if not stored:
                 continue
-            # (16.19) the game's newest picture is the profile photo (so the paper and the horse page use it), and it
+            # (16.18) the game's newest picture is the profile photo (so the paper and the horse page use it), and it
             # replaces the picture the game gave before; framing set for that earlier picture carries over to the new one
             with IMG_LOCK:
                 g = horse_gallery(hid)
@@ -10737,7 +10737,7 @@ class Handler(BaseHTTPRequestHandler):
             r = game_images_sync() if (data.get("run") or data.get("enabled")) else game_images_sync(dry=True)
             r["enabled"] = game_images_enabled()
             return self.send_json(r)
-        if path == "/api/image_compress":         # (16.19) how stored pictures are packed; pack the ones already there
+        if path == "/api/image_compress":         # (16.18) how stored pictures are packed; pack the ones already there
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 data = json_obj(self.rfile.read(length) or b"{}") if 0 < length < 4096 else {}
@@ -10973,7 +10973,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.19.0"
+VERSION = "16.18.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

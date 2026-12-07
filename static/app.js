@@ -9109,7 +9109,7 @@ document.addEventListener("change", async (e) => {
   if (e.target.checked) await loadHorsePics(true);
   gameImagesShow(r, e.target.checked);
 });
-// 16.19: Settings → Horse pictures → Store pictures smaller
+// 16.18: Settings → Horse pictures → Store pictures smaller
 const fKB = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${fNum(Math.round(b / 1024))} KB`;
 let SQZ_POLL = null;
 function squeezeShow(r) {
@@ -9640,7 +9640,7 @@ async function updApp() {
   if (GH.newer) return toast(`HRM Viewer <b>${esc(GH.latest)}</b> is available.`, ["Install now", () => githubInstall("")], 10000);
   toast(`✓ You have the latest version (${esc(GH.current)}).`);
 }
-// 16.18.1: "Update images" brings in the horse pictures the game has exported to its horse_images folder now
+// 16.18: "Update images" brings in the horse pictures the game has exported to its horse_images folder now
 async function updImages() {
   const btn = $("#upd-img");
   if (!btn || btn.disabled) return;

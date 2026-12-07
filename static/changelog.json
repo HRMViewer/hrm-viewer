@@ -1,30 +1,15 @@
 [
   {
-    "version": "16.19.0",
+    "version": "16.18.0",
     "date": "2026-12-07",
-    "title": "The game's newest horse picture is the profile photo, and stored pictures take less space",
+    "title": "Horse pictures from the game, an Update images button, and stored pictures take less space",
     "changes": [
+      "When you export a stable's horse pictures in the game, they land in the game's horse_images folder named like 86938_Bella_Mystery.png. The viewer now puts each one in that horse's gallery by itself: the number is the horse's, and its name has to match the horse in the loaded save, so a picture from another save is left alone. A picture you'd already added by hand isn't added twice.",
+      "It checks the folder when the viewer opens, after each data update and once a minute while it's open. Settings → Horse pictures shows the folder, how many pictures are in it, what came in and any it left alone (a name that doesn't match, or a number with no horse), with Bring them in now and a switch to turn it off.",
+      "New Update images button at the top, next to Update data and Update app: it brings in the horse pictures you've exported from the game straight away and says which horses got one (or that everything's already in place, and how many it left alone because the name or number doesn't match this save, with a link to the details in Settings → Horse pictures).",
       "A new picture exported from the game now always becomes the horse's profile photo (the one on its page, in lists and in the paper), even if you'd picked another one, and it takes the place of the picture the game gave that horse before, which is removed from the gallery. How you'd framed the old one (Profile view) carries over. A picture the game simply saves again unchanged is left alone, and pictures you added yourself stay in the gallery.",
       "Stored pictures take less space: PNG pictures are packed tighter in the background after they come in. With Smaller (the standard), a picture keeps its 256 commonest colours and the odd rare edge pixel moves to the nearest of them, so it looks the same at about half the size (the game's pictures go from about 26 KB to 15 KB). Exact keeps every pixel and saves about a tenth. JPG photos are left as they are.",
       "Settings → Horse pictures has the new Store pictures smaller choice, shows how much space the pictures take and how much has been saved, and a Compress stored pictures button packs the ones you already have."
-    ]
-  },
-  {
-    "version": "16.18.1",
-    "date": "2026-12-07",
-    "title": "An Update images button beside Update data and Update app",
-    "changes": [
-      "New Update images button at the top, next to Update data and Update app: it brings in the horse pictures you've exported from the game straight away and says which horses got one (or that everything's already in place, and how many it left alone because the name or number doesn't match this save, with a link to the details in Settings → Horse pictures).",
-      "A re-export that's the same as a picture the game gave the horse before puts that one back as its profile photo."
-    ]
-  },
-  {
-    "version": "16.18.0",
-    "date": "2026-12-07",
-    "title": "Horse pictures exported from the game come in by themselves",
-    "changes": [
-      "When you export a stable's horse pictures in the game, they land in the game's horse_images folder named like 86938_Bella_Mystery.png. The viewer now puts each one in that horse's gallery by itself: the number is the horse's, and its name has to match the horse in the loaded save, so a picture from another save is left alone. It becomes the horse's profile photo if it has none; a newer export of the same picture comes in again and replaces the last one the game gave it (one you chose yourself stays your profile photo). A picture you'd already added by hand isn't added twice.",
-      "It checks the folder when the viewer opens, after each data update and once a minute while it's open. Settings → Horse pictures shows the folder, how many pictures are in it, what came in and any it left alone (a name that doesn't match, or a number with no horse), with Bring them in now and a switch to turn it off."
     ]
   },
   {
