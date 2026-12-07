@@ -2074,6 +2074,11 @@ const rangeBox = (label, from, to) => `<span class="frange"><span class="frange-
 const yearOptions = (years, allValue = "") => [[allValue, "All years"]].concat((years || []).map((y) => [String(y), String(y)]));
 let LAST_FOCUS = null;
 function afterRender(route) {
+  // (16.17.2) a slider that remembers where it was (the stable's horses): back on the same horse after a filter change
+  document.querySelectorAll(".gz-car[data-start]").forEach((car) => {
+    const tr = car.querySelector(".gz-car-track");
+    if (tr && +car.dataset.start > 0) tr.scrollLeft = +car.dataset.start * tr.clientWidth;
+  });
   const update = (changes) => {
     const q = { ...route.q, ...changes };
     if (!("page" in changes)) delete q.page;
@@ -6194,6 +6199,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
 }
 
 // 16.11.2: the front page's banner: scroll or swipe it, use ‹ ›, the dots, or ←/→; it turns over by itself until you do
+const CAR_POS = {};      // (16.17.2) which slide a remembering slider was on: {key: the id on that slide}
 function gzCarGo(car, i, user) {
   const tr = car.querySelector(".gz-car-track"), n = tr.children.length;
   if (!n) return;
@@ -6217,6 +6223,7 @@ document.addEventListener("scroll", (e) => {
   const tr = e.target && e.target.classList && e.target.classList.contains("gz-car-track") ? e.target : null;
   if (!tr) return;
   const car = tr.closest(".gz-car"), i = gzCarAt(car);
+  if (car.dataset.key && tr.children[i] && tr.children[i].dataset.id) CAR_POS[car.dataset.key] = tr.children[i].dataset.id;
   car.querySelectorAll(".gz-car-dots button").forEach((b, k) => b.classList.toggle("on", k === i));
   const lab = car.querySelector(".gz-car-n");
   if (lab) lab.textContent = `${i + 1} / ${tr.children.length}`;
@@ -6563,10 +6570,12 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
       { h: thisOnly ? '<span data-tip="Prize money won while running for this stable">Prize money</span>' : "Earnings", cls: "num", f: (r) => fMoney(earn(r)) },
     ], list, { wide: true, tcls: "ht-compact", empty: "No horses." });
   } else {
-    body = `<div class="gz-car sl-car gzv" aria-roledescription="carousel"><div class="gz-car-track">${list.map((r, i) => `<div class="gz-slide">${ad(r, i + 1)}</div>`).join("")}</div>
+    // (16.17.2) stays on the same horse when Record or Show changes
+    const key = "stable-horses:" + sid, start = Math.max(0, list.findIndex((r) => String(r.id) === CAR_POS[key]));
+    body = `<div class="gz-car sl-car gzv" aria-roledescription="carousel" data-key="${key}" data-start="${start}"${start ? ' data-stop="1"' : ""}><div class="gz-car-track">${list.map((r, i) => `<div class="gz-slide" data-id="${r.id}">${ad(r, i + 1)}</div>`).join("")}</div>
       ${list.length > 1 ? `<div class="gz-car-bar"><button class="gz-car-btn" data-car="-1" aria-label="Previous horse">‹</button>
-        ${list.length <= 30 ? `<span class="gz-car-dots">${list.map((r, i) => `<button data-car-to="${i}" class="${i ? "" : "on"}" aria-label="${esc(r.name)}"></button>`).join("")}</span>` : ""}
-        <span class="gz-car-n">1 / ${list.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next horse">›</button></div>` : ""}</div>`;
+        ${list.length <= 30 ? `<span class="gz-car-dots">${list.map((r, i) => `<button data-car-to="${i}" class="${i === start ? "on" : ""}" aria-label="${esc(r.name)}"></button>`).join("")}</span>` : ""}
+        <span class="gz-car-n">${start + 1} / ${list.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next horse">›</button></div>` : ""}</div>`;
   }
   const note = (thisOnly ? "Counting only races run for this stable · " : "") + (hview === "slider" ? "Best Group records first" : "Click a heading to sort");
   return `<section class="panel"><div class="panel-head"><h2>Horses <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note} · <a href="#/stable/${sid}/horses">Full records on Stable horses →</a></span></div>${bar}${body}</section>`;

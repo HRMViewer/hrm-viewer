@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.17.2",
+    "date": "2026-12-07",
+    "title": "Stables: the horses slider stays on the same horse",
+    "changes": [
+      "A stable's Overview slider stays on the horse you were looking at when you switch Record (Whole career / Only for this stable) or flip to Table and back, instead of going back to the first horse."
+    ]
+  },
+  {
     "version": "16.17.1",
     "date": "2026-12-07",
     "title": "Stables: a tighter horses slider",
