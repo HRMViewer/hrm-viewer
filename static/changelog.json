@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.17.0",
+    "date": "2026-12-07",
+    "title": "Stables: the Overview's horses slider, one horse at a time like the stallion advertisements",
+    "changes": [
+      "A stable's Overview slider now shows one horse at a time, set out like the paper's stallion advertisements: its photo (framed the way you set it in the Profile view), name, colour, sex and age; its racing career (starts, wins and strike rate, seconds and thirds, earnings, rating and form) with its G1, G2, G3, Listed and Stakes wins in their own boxes; its top races won (up to six, with the date and prize); and for a sire or a dam its stud or breeding record — foals and foals on the way, winners from runners, what its foals have won, its stud fee, G1 winners and other Group & listed winners — with its best offspring. Its value and fitness are at the foot.",
+      "The table view adds each horse's foals and what they've won."
+    ]
+  },
+  {
     "version": "16.16.0",
     "date": "2026-12-07",
     "title": "Stables: a slider of the stable's horses on its Overview",

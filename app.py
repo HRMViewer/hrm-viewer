@@ -4485,6 +4485,53 @@ def player_group_ids(con):
     return ids
 
 
+def stable_horse_breeding(con, data, ids):
+    """(16.17) For the Overview's slider: each horse's record as a parent (sire or dam): foals, runners, winners, what they've
+    won, Group 1 and other Group & Listed winners, foals on the way, and its best foals."""
+    if not _t(con, "hrmv_horse_stats"):
+        return
+    by = {r["id"]: r for r in data}
+    gd = META.get("game_date") or time.time()
+    for col in ("horse_breeding_parent_stallion_id", "horse_breeding_parent_mare_id"):
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            for k in rows(con, """select o.%s as parent, o.horse_horse_id as id, o.horse_name as name, o.horse_sex as sex, o.horse_birth_date as birth,
+                    coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins, coalesce(o.horse_career_earnings,0) as earnings,
+                    %s as g1, %s as g2, %s as g3, %s as listed
+                    from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.%s in (%s)""" % (
+                    col, gwins("o", "s", "g1"), gwins("o", "s", "g2"), gwins("o", "s", "g3"), gwins("o", "s", "listed"), col, ",".join("?" * len(chunk))), chunk):
+                r = by.get(k.pop("parent"))
+                if not r:
+                    continue
+                b = r.setdefault("breeding", {"foals": 0, "runners": 0, "winners": 0, "earnings": 0, "g1_winners": 0, "g1_wins": 0, "other_gl": 0, "kids": []})
+                b["foals"] += 1
+                b["runners"] += k["starts"] > 0
+                b["winners"] += k["wins"] > 0
+                b["earnings"] += k["earnings"] or 0
+                if k["g1"]:
+                    b["g1_winners"] += 1; b["g1_wins"] += k["g1"]
+                elif (k["g2"] or 0) + (k["g3"] or 0) + (k["listed"] or 0):
+                    b["other_gl"] += 1
+                b["kids"].append(k)
+    if _t(con, "breeding"):
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            mk = ",".join("?" * len(chunk))
+            for col in ("breeding_stallion_id", "breeding_mare_id"):
+                for pid, n, due in con.execute("""select %s, count(*), min(breeding_birth_date) from breeding where %s in (%s) and coalesce(breeding_horse_id,0)=0
+                        and breeding_failed_date is null and breeding_birth_date>? group by 1""" % (col, col, mk), chunk + [gd]):
+                    r = by.get(pid)
+                    if r:
+                        b = r.setdefault("breeding", {"foals": 0, "runners": 0, "winners": 0, "earnings": 0, "g1_winners": 0, "g1_wins": 0, "other_gl": 0, "kids": []})
+                        b["pending"] = (b.get("pending") or 0) + n
+                        b["due"] = due
+    for r in data:
+        b = r.get("breeding")
+        if b:
+            b["kids"].sort(key=lambda k: (-(k["g1"] or 0), -(k["g2"] or 0), -(k["g3"] or 0), -(k["listed"] or 0), -(k["earnings"] or 0)))
+            b["kids"] = [k for k in b["kids"][:5] if k["earnings"] or k["wins"]]
+
+
 def api_stable_horses(con, sid, q):
     """A stable's Stable horses tab (16.13.3): its horses with their record. scope=yours: every horse your stables own now or bred
     (yours: owned or majority-held). at=yours: the record counts only races run for your stables (prize money then, not career earnings)."""
@@ -4508,6 +4555,7 @@ def api_stable_horses(con, sid, q):
         h.horse_form as form, h.horse_value_calculated as value, h.horse_condition as condition, h.horse_career_earnings as earnings,
         h.horse_color as color, h.horse_peak_rating as peak,
         coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
+        coalesce(s.seconds, 0) as seconds, coalesce(s.thirds, 0) as thirds, h.horse_sex as sex, h.horse_stud_fee as stud_fee,
         %s as g1, %s as g2, %s as g3, %s as listed
         from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id left join stables st on st.stable_stable_id=h.horse_stable_id
         where %s order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"),
@@ -4522,7 +4570,8 @@ def api_stable_horses(con, sid, q):
             for r in con.execute("""select r.race_result_horse_id, count(*), sum(r.race_result_rank=1), sum(r.race_result_rank in (2, 3)),
                     sum(r.race_result_rank=1 and x.races_type_of_race='G1'), sum(r.race_result_rank=1 and x.races_type_of_race='G2'),
                     sum(r.race_result_rank=1 and x.races_type_of_race='G3'), sum(r.race_result_rank=1 and x.races_type_of_race='listed'),
-                    sum(r.race_result_rank=1 and x.races_type_of_race='stakes'), sum(coalesce(r.race_result_cash_received, 0))
+                    sum(r.race_result_rank=1 and x.races_type_of_race='stakes'), sum(coalesce(r.race_result_cash_received, 0)),
+                    sum(r.race_result_rank=2), sum(r.race_result_rank=3)
                     from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
                     where r.race_result_horse_id in (%s) and r.race_result_stable_id in (%s) group by 1""" % (mk, AT), chunk):
                 rec[r[0]] = r[1:]
@@ -4539,6 +4588,7 @@ def api_stable_horses(con, sid, q):
                 bred[hid] = bsid
     bn = name_map(con, "stables", "stable_stable_id", "stable_name", list(set(bred.values())))
     # (16.16) each horse's biggest wins in Group, Listed and Stakes races, best first, for the Overview's slider
+    ads = q.get("ads") == "1"
     big = {}
     if q.get("wins") == "1" and ids:
         grade = "case x.races_type_of_race when 'G1' then 1 when 'G2' then 2 when 'G3' then 3 when 'listed' then 4 else 5 end"
@@ -4550,19 +4600,21 @@ def api_stable_horses(con, sid, q):
                     order by r.race_result_horse_id, %s, r.race_result_cash_received desc""" % (
                         ",".join("?" * len(chunk)), (" and r.race_result_stable_id in (%s)" % AT) if (at_yours or at_this) else "", grade), chunk):
                 lst = big.setdefault(hid, [])
-                if len(lst) < 4:
+                if len(lst) < (6 if ads else 4):
                     lst.append({"race_id": rid, "name": nm, "type": ty, "date": dt, "prize": cash})
     for r in data:
         r["big_wins"] = big.get(r["id"], [])
         if at_yours or at_this:
-            t = rec.get(r["id"], (0,) * 9)
+            t = rec.get(r["id"], (0,) * 11)
             r.update(starts=t[0] or 0, wins=t[1] or 0, places=t[2] or 0, g1=t[3] or 0, g2=t[4] or 0, g3=t[5] or 0, listed=t[6] or 0, stakes=t[7] or 0,
-                     earnings=t[8] or 0)
+                     earnings=t[8] or 0, seconds=t[9] or 0, thirds=t[10] or 0)
         else:
             r["stakes"] = stakes.get(r["id"], 0)
         r["yours_now"] = r["stable_id"] in mine
         r["bred_by_id"] = bred.get(r["id"])
         r["bred_by"] = bn.get(bred.get(r["id"]))
+    if ads and ids:
+        stable_horse_breeding(con, data, ids)
     return {"scope": scope, "at": "yours" if at_yours else "this" if at_this else "career", "status": status, "mine": sorted(mine), "is_yours": sid in mine,
             "has_player": bool(mine), "rows": data}
 
@@ -10378,7 +10430,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.16.0"
+VERSION = "16.17.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

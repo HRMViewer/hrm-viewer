@@ -4073,7 +4073,7 @@ const STABLE_LOG = { scale: "auto", logC: 1000, yFmt: fMoneyShort, tipFmt: fMone
 async function stablePage(id, q = {}) {
   const hat = q.hat === "this" ? "this" : "", hview = q.hview === "table" ? "table" : "slider";
   const [d, more, sh] = await Promise.all([api("stable/" + id), api("stable_more/" + id).catch(() => ({})),
-    api(`stable_horses/${id}?` + new URLSearchParams({ wins: "1", ...(hat ? { at: "this" } : {}) })).catch(() => null)]);
+    api(`stable_horses/${id}?` + new URLSearchParams({ wins: "1", ads: "1", ...(hat ? { at: "this" } : {}) })).catch(() => null)]);
   const s = d.stable, lf = d.latest_finance || {};
   let html = stableHead(d, "overview");
   html += tiles([
@@ -6514,21 +6514,37 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
   const bar = `<div class="filters sh-filters"><span class="sh-grp"><span class="sh-l">Show</span>${viewSeg("hview", q, [["slider", "Slider"], ["table", "Table"]], "slider")}</span>
     <span class="sh-grp"><span class="sh-l">Record</span>${seg("hat", q, [["", "Whole career"], ["this", "Only for this stable"]], "")}</span></div>`;
   const g = (n, label, cls) => `<div class="sl-g ${cls}${n ? "" : " zero"}"><b>${fNum(n || 0)}</b><span>${label}</span></div>`;
-  const card = (r) => {
-    const p = horsePic(r.id);
-    const pic = p ? `<img src="${p}" alt="" loading="lazy">` : `<div class="sl-art"><span>${esc(r.form || "") || "—"}</span><small>form</small></div>`;
-    const wins = (r.big_wins || []).map((w) => `<li>${grade(w.type)} ${L.race(w.race_id, w.name)} <span class="muted">${fDate(w.date)}</span></li>`).join("");
-    return `<article class="sl-card">
-      <figure class="sl-fig">${pic}</figure>
-      <div class="sl-top"><h3>${L.horse(r.id, r.name)}</h3>
-        <div class="sl-sub">${fNum(age(r.birth, r.died))} yo ${esc(r.gender || "")}${r.color ? " · " + esc(r.color) : ""}</div>
-        <div class="sl-meta">Rated <b>${isNum(r.rating) ? fNum(r.rating) : "—"}</b>${r.peak ? ` (peak ${fNum(r.peak)})` : ""} · Form ${esc(r.form || "—")}${isNum(r.condition) ? ` · ${fNum(r.condition)}% fit` : ""}</div></div>
-      <div class="sl-rec"><div><b>${fNum(r.starts || 0)}</b><span>races</span></div><div><b>${fNum(r.wins || 0)}</b><span>wins</span></div>
-        <div><b>${fNum(r.places || 0)}</b><span>places</span></div><div><b>${r.starts ? pct(r.wins || 0, r.starts) : "—"}</b><span>win %</span></div>
-        <div><b>${fMoneyShort(earn(r))}</b><span>${thisOnly ? "prize money" : "earnings"}</span></div></div>
-      <div class="sl-gs">${g(r.g1, "G1", "g1")}${g(r.g2, "G2", "g2")}${g(r.g3, "G3", "g3")}${g(r.listed, "Listed", "lr")}${g(r.stakes, "Stakes", "sk")}</div>
-      ${wins ? `<ul class="sl-wins">${wins}</ul>` : `<p class="sl-none">${r.starts ? "No Group, Listed or Stakes wins yet." : "Hasn't raced yet."}</p>`}
-      <div class="sl-foot">Value ${fMoneyShort(r.value)}</div>
+  const plural = (n, w) => `${fNum(n || 0)} ${w}${n === 1 ? "" : "s"}`;
+  const groups = (k) => [["G1", k.g1], ["G2", k.g2], ["G3", k.g3], ["LR", k.listed]].filter(([, n]) => n > 0).map(([gr, n]) => (n > 1 ? `${gr} ×${n}` : gr)).join(", ");
+  // one horse to a page, set out like the paper's stallion advertisements (16.17)
+  const ad = (r, n) => {
+    const p = horsePic(r.id), male = r.sex === "Male" || /stallion|colt|gelding/i.test(r.gender || "");
+    const pic = p ? horsePicBox(r.id, "sr-pic") : `<div class="sr-art"><span class="sr-art-k">Form</span><span class="sr-art-fee">${esc(r.form || "—")}</span><span class="sr-art-s">${esc(r.color || "")}</span></div>`;
+    const wins = (r.big_wins || []).map((w) => `<li>${grade(w.type)} ${L.race(w.race_id, w.name)} <span class="sr-g">${fDate(w.date)}${w.prize ? " · " + fMoneyShort(w.prize) : ""}</span></li>`).join("");
+    const b = r.breeding;
+    const kids = b && b.kids && b.kids.length ? `<ul>${b.kids.map((k) => `<li>${L.horse(k.id, k.name)} <span class="sr-g">${groups(k) || plural(k.wins, "win")} · ${fMoneyShort(k.earnings)}</span></li>`).join("")}</ul>` : "";
+    const breeding = b ? `<div class="sh-breed"><div class="sh-bstats"><h3>${male ? "Stud record" : "Breeding record"}</h3>
+        <p>${plural(b.foals, "foal")}${b.pending ? ` (${fNum(b.pending)} on the way${b.due && !male ? `, due ${fDate(b.due)}` : ""})` : ""} · ${fNum(b.winners)} winners from ${plural(b.runners, "runner")}<br>
+          ${fMoneyShort(b.earnings)} won by ${male ? "his" : "her"} foals${male && r.stud_fee ? ` · stud fee ${fMoneyShort(r.stud_fee)}` : ""}<br>
+          <b>G1 winners: ${fNum(b.g1_winners)}</b>${b.g1_wins ? ` (${fNum(b.g1_wins)} G1 wins)` : ""} · <b>Other Group &amp; listed winners: ${fNum(b.other_gl)}</b></p></div>
+        <div class="sh-bkids"><h3>Best offspring</h3>${kids || '<p class="np-foot">None has won yet.</p>'}</div></div>` : "";
+    return `<article class="sr-ad sr-big sh-ad">
+      <div class="sr-rank">${n} of ${list.length}</div>
+      <header class="sr-head"><h2>${L.horse(r.id, r.name)}</h2><div class="sr-sub">${esc(r.color || "")} · ${esc(r.gender || "")} · ${fNum(age(r.birth, r.died))} years old</div></header>
+      <div class="sr-body">
+        <figure class="sr-fig">${pic}</figure>
+        <div class="sr-facts">
+          <h3>Racing career${thisOnly ? " <span class=\"sr-g\">for this stable</span>" : ""}</h3>
+          <p>${plural(r.starts, "start")} · ${plural(r.wins, "win")}${r.starts ? ` (${pct(r.wins || 0, r.starts)})` : ""}<br>
+            ${plural(r.seconds, "second")} · ${plural(r.thirds, "third")}<br>
+            ${fMoneyShort(earn(r))} ${thisOnly ? "in prize money" : "in career earnings"}<br>
+            Rated ${isNum(r.rating) ? fNum(r.rating) : "—"}${r.peak ? ` (peak ${fNum(r.peak)})` : ""} · form ${esc(r.form || "—")}</p>
+          <div class="sl-gs">${g(r.g1, "G1", "g1")}${g(r.g2, "G2", "g2")}${g(r.g3, "G3", "g3")}${g(r.listed, "Listed", "lr")}${g(r.stakes, "Stakes", "sk")}</div>
+        </div>
+        <div class="sr-kids"><h3>Top races won</h3>${wins ? `<ul>${wins}</ul>` : `<p class="np-foot">${r.starts ? "No Group, Listed or Stakes wins yet." : "Hasn't raced yet."}</p>`}</div>
+      </div>
+      ${breeding}
+      <footer class="sr-foot"><span class="sr-fee">Value ${fMoneyShort(r.value)}</span><span class="sr-prov">${isNum(r.condition) ? `${fNum(r.condition)}% fit` : ""}${r.stable_id && +r.stable_id !== +sid ? ` · now at ${L.stable(r.stable_id, r.stable)}` : ""}</span></footer>
     </article>`;
   };
   let body;
@@ -6543,16 +6559,16 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
       { h: "G1", cls: "num", f: (r) => fNum(r.g1 || 0) }, { h: "G2", cls: "num", f: (r) => fNum(r.g2 || 0) }, { h: "G3", cls: "num", f: (r) => fNum(r.g3 || 0) },
       { h: "Listed", cls: "num", f: (r) => fNum(r.listed || 0) },
       { h: '<span data-tip="Wins in Stakes races (the class below Listed)">Stakes</span>', cls: "num", f: (r) => fNum(r.stakes || 0) },
+      { h: "Foals", cls: "num", f: (r) => (r.breeding ? fNum(r.breeding.foals) : '<span class="muted">—</span>') },
+      { h: '<span data-tip="What its foals have won">Foals\' earnings</span>', cls: "num", f: (r) => (r.breeding ? fMoneyShort(r.breeding.earnings) : '<span class="muted">—</span>') },
       { h: "Condition", cls: "num", f: (r) => (isNum(r.condition) ? fNum(r.condition) + "%" : "—") }, { h: "Value", cls: "num", f: (r) => fMoneyShort(r.value) },
       { h: thisOnly ? '<span data-tip="Prize money won while running for this stable">Prize money</span>' : "Earnings", cls: "num", f: (r) => fMoney(earn(r)) },
     ], list, { wide: true, tcls: "ht-compact", empty: "No horses." });
   } else {
-    const per = 3, pages = [];
-    for (let i = 0; i < list.length; i += per) pages.push(list.slice(i, i + per));
-    body = `<div class="gz-car sl-car" aria-roledescription="carousel"><div class="gz-car-track">${pages.map((pg) => `<div class="gz-slide sl-page">${pg.map(card).join("")}</div>`).join("")}</div>
-      ${pages.length > 1 ? `<div class="gz-car-bar"><button class="gz-car-btn" data-car="-1" aria-label="Previous horses">‹</button>
-        <span class="gz-car-dots">${pages.map((_, i) => `<button data-car-to="${i}" class="${i ? "" : "on"}" aria-label="Horses ${i * per + 1}–${Math.min(list.length, i * per + per)}"></button>`).join("")}</span>
-        <span class="gz-car-n">1 / ${pages.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next horses">›</button></div>` : ""}</div>`;
+    body = `<div class="gz-car sl-car gzv" aria-roledescription="carousel"><div class="gz-car-track">${list.map((r, i) => `<div class="gz-slide">${ad(r, i + 1)}</div>`).join("")}</div>
+      ${list.length > 1 ? `<div class="gz-car-bar"><button class="gz-car-btn" data-car="-1" aria-label="Previous horse">‹</button>
+        ${list.length <= 30 ? `<span class="gz-car-dots">${list.map((r, i) => `<button data-car-to="${i}" class="${i ? "" : "on"}" aria-label="${esc(r.name)}"></button>`).join("")}</span>` : ""}
+        <span class="gz-car-n">1 / ${list.length}</span><button class="gz-car-btn" data-car="1" aria-label="Next horse">›</button></div>` : ""}</div>`;
   }
   const note = (thisOnly ? "Counting only races run for this stable · " : "") + (hview === "slider" ? "Best Group records first" : "Click a heading to sort");
   return `<section class="panel"><div class="panel-head"><h2>Horses <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note} · <a href="#/stable/${sid}/horses">Full records on Stable horses →</a></span></div>${bar}${body}</section>`;
