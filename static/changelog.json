@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.18.0",
+    "date": "2026-12-07",
+    "title": "Horse pictures exported from the game come in by themselves",
+    "changes": [
+      "When you export a stable's horse pictures in the game, they land in the game's horse_images folder named like 86938_Bella_Mystery.png. The viewer now puts each one in that horse's gallery by itself: the number is the horse's, and its name has to match the horse in the loaded save, so a picture from another save is left alone. It becomes the horse's profile photo if it has none; a newer export of the same picture comes in again and replaces the last one the game gave it (one you chose yourself stays your profile photo). A picture you'd already added by hand isn't added twice.",
+      "It checks the folder when the viewer opens, after each data update and once a minute while it's open. Settings → Horse pictures shows the folder, how many pictures are in it, what came in and any it left alone (a name that doesn't match, or a number with no horse), with Bring them in now and a switch to turn it off."
+    ]
+  },
+  {
     "version": "16.17.2",
     "date": "2026-12-07",
     "title": "Stables: the horses slider stays on the same horse",

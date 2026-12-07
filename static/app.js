@@ -1543,6 +1543,8 @@ async function loadHorsePics(force) {
   try { HORSE_PICS = await (await fetch("/api/horse_pics")).json(); } catch (e) { HORSE_PICS = {}; }
   HORSE_PICS_DB = db;
 }
+// (16.18) every minute: pictures the game has exported since come in (the viewer brings them in when asked for the list)
+setInterval(() => { if (!document.hidden && HORSE_PICS) loadHorsePics(true).catch(() => {}); }, 60000);
 // {main, banner} per horse (older versions stored just the profile photo's address)
 const horsePicRec = (id) => { const v = HORSE_PICS && HORSE_PICS[String(id)]; return !v ? null : typeof v === "string" ? { main: v, banner: null } : v; };
 const horsePic = (id) => (horsePicRec(id) || {}).main || null;
@@ -8949,7 +8951,7 @@ function settingsTabs(on) {
 }
 // Settings → General, laid out again in 16.7.11: one column of sections with a menu beside it to jump between them,
 // short descriptions (the longer explanations are behind "More about this"), and each section says where it's kept
-const SET_SECTIONS = [["stable", "Your stable"], ["look", "Look"], ["numbers", "Numbers, dates & units"], ["pages", "Pages & tables"], ["season", "Racing season"], ["reset", "Reset"]];
+const SET_SECTIONS = [["stable", "Your stable"], ["look", "Look"], ["numbers", "Numbers, dates & units"], ["pages", "Pages & tables"], ["pictures", "Horse pictures"], ["season", "Racing season"], ["reset", "Reset"]];
 // Settings → General → Numbers, dates & units (16.7.13)
 function numbersSection() {
   const mine = fmtStored(), following = mine.follow && GAMEFMT && GAMEFMT.found, v = FMT, dis = following ? "disabled" : "";
@@ -9067,6 +9069,45 @@ function wireAppSettings() {
     if (!r.ok) sc.insertAdjacentHTML("afterend", `<div class="err" style="margin-top:6px">${esc(j.error || "Couldn't add the shortcuts.")}</div>`);
   };
 }
+// 16.18: Settings → Horse pictures: where the game's exported pictures are, and what came in
+function gameImagesShow(r, did) {
+  const box = $("#set-gi-status"), sw = $("#set-gi");
+  if (!box) return;
+  if (sw) sw.checked = !!r.enabled;
+  const list = (xs) => xs.slice(0, 8).map((x) => L.horse(x.id, x.name)).join(", ") + (xs.length > 8 ? ` and ${fNum(xs.length - 8)} more` : "");
+  const lines = [];
+  if (!r.dir) lines.push("The game's <b>horse_images</b> folder wasn't found yet. Export a stable's horse pictures in the game and it will be picked up.");
+  else {
+    lines.push(`Folder: <code>${esc(r.dir)}</code> · ${fNum(r.files)} picture${r.files === 1 ? "" : "s"}`);
+    if (did) {
+      if (r.added.length) lines.push(`Brought in: ${list(r.added)}.`);
+      if (r.updated.length) lines.push(`Newer pictures of: ${list(r.updated)}.`);
+      if (!r.added.length && !r.updated.length) lines.push("Nothing new: every picture is already in its horse's gallery.");
+    } else {
+      const waiting = r.added.length + r.updated.length;
+      lines.push(waiting ? `${fNum(waiting)} waiting to come in: ${list(r.added.concat(r.updated))}.` : `${fNum(r.already)} already in their horses' galleries.`);
+    }
+    if (r.mismatch.length) lines.push(`Left alone, the name doesn't match the horse with that number (from another save?): ${r.mismatch.slice(0, 6).map((x) => `${esc(x.file)} (number ${x.id} is ${esc(x.horse)})`).join(", ")}${r.mismatch.length > 6 ? "…" : ""}.`);
+    if (r.unknown.length) lines.push(`No horse with that number in this save: ${r.unknown.slice(0, 6).map(esc).join(", ")}${r.unknown.length > 6 ? "…" : ""}.`);
+  }
+  box.innerHTML = lines.join("<br>") + (r.dir ? ` <div style="margin-top:6px"><button class="btn sm" id="set-gi-run">Bring them in now</button></div>` : "");
+}
+async function gameImagesStatus() {
+  if (!$("#set-gi-status")) return;
+  try { gameImagesShow(await (await fetch("/api/game_images")).json()); } catch (e) { $("#set-gi-status").textContent = "Couldn't check the game's pictures."; }
+}
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("#set-gi-run")) return;
+  const r = await (await fetch("/api/game_images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: true }) })).json();
+  await loadHorsePics(true);
+  gameImagesShow(r, true);
+});
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "set-gi") return;
+  const r = await (await fetch("/api/game_images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: e.target.checked }) })).json();
+  if (e.target.checked) await loadHorsePics(true);
+  gameImagesShow(r, e.target.checked);
+});
 function settingsPage() {
   const ms = (STATUS && STATUS.my_stables) || [], cur = myStableId();
   const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label>`;
@@ -9104,6 +9145,13 @@ function settingsPage() {
     row("Hover cards", "A quick summary when you point at a horse, person, stable, race or racecourse.", sw("set-cards", HOVER_CARDS)),
     row("Pedigree gender colours", "Dams in orange and sires in teal in the long family-tree lists.", sw("set-pedcol", ANC_COLOURS)),
   ].join("")));
+  // 16.18: the pictures the game exports to its horse_images folder ("86938_Bella_Mystery.png") go to their horses
+  secs.push(setSection("pictures", "Horse pictures", "Pictures of your horses exported from the game.", "viewer", [
+    row("Use the game's pictures", "When you export a stable's horse pictures in the game, each one goes into that horse's gallery here, and becomes its profile photo if it has none (or replaces the last one the game gave it). The number in the file name is the horse; its name must match, so pictures from another save are left alone.",
+      `<label class="switch"><input type="checkbox" id="set-gi"><span></span></label>`),
+    `<div id="set-gi-status" class="set-h set-foot">Looking for the game's pictures…</div>`,
+  ].join("")));
+  setTimeout(gameImagesStatus, 30);
   secs.push(setSection("season", "Racing season", "When your season starts. Jockey season and Concepts use it.", "browser", [
     row("Season starts on", "Choose 1 January for calendar years. Seasons that cross the new year show like 2018/19.",
       (() => { const [m, d] = seasonStart().split("-").map(Number); return `<span class="season-pick"><select id="set-season-d" aria-label="Day">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${i + 1 === d ? "selected" : ""}>${i + 1}</option>`).join("")}</select>

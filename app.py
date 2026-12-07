@@ -1821,6 +1821,10 @@ def run_import(kind, path=None, decision=None, label=None):
             done = process_incoming(label or "uploaded file", None, decision)
         if done:
             set_job(state="done", step="Loaded", pct=100, finished=time.time())
+            try:
+                game_images_auto(force=True)        # (16.18) any horse pictures the game has exported
+            except Exception:
+                traceback.print_exc()
             if job_snapshot().get("auto"):
                 auto_after_import(True, job_snapshot().get("result"))
     except Exception as e:
@@ -9662,6 +9666,161 @@ def gallery_add(hid, body):
     return horse_gallery(hid)
 
 
+# ------------------------------------------------------------------ 16.18: horse pictures exported by the game
+# The game can export a stable's horse pictures to its data folder's horse_images folder, named "<horse id>_<Name>.png"
+# (86938_Bella_Mystery.png). Each one whose number is a horse in the loaded save, with a matching name (so a picture
+# from another save isn't put on the wrong horse), goes into that horse's gallery; it becomes the profile photo if the
+# horse has none, or replaces the last one the game gave it. A re-exported picture (changed file) comes in again.
+GAME_IMG_RE = re.compile(r"^(\d+)_(.+)\.(png|jpe?g|webp|gif)$", re.I)
+GAME_IMG_STATE = {"last": 0, "running": False, "result": None}
+
+
+def game_images_dir():
+    """The game's horse_images folder: beside the game's settings.json (found from the loaded save), or the usual place."""
+    cfg = read_json(CONFIG_FILE, {})
+    if cfg.get("game_images_dir") and os.path.isdir(cfg["game_images_dir"]):
+        return cfg["game_images_dir"]
+    tried = []
+    p, _ = game_settings_file()
+    if p:
+        tried.append(os.path.join(os.path.dirname(p), "horse_images"))
+    src = META.get("source_path") or cfg.get("last_path")
+    if src:
+        d = os.path.dirname(os.path.abspath(src))
+        for _ in range(5):
+            tried.append(os.path.join(d, "horse_images"))
+            nd = os.path.dirname(d)
+            if nd == d:
+                break
+            d = nd
+    home = os.path.expanduser("~")
+    for base in (os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming"),
+                 os.path.join(home, "Library", "Application Support"), os.path.join(home, ".local", "share")):
+        for godot in ("Godot", "godot"):
+            tried.append(os.path.join(base, godot, "app_userdata", "Horse Racing Manager", "horse_images"))
+    for d in tried:
+        if os.path.isdir(d):
+            return d
+    return None
+
+
+def game_name_key(n):
+    """A horse's name for matching a file name to the save: no "(F)"-style prefixes or "†", letters and digits only."""
+    n = re.sub(r"\([^)]*\)", " ", str(n or "")).replace("†", " ")
+    return re.sub(r"[^0-9a-z]+", "", n.lower())
+
+
+def game_images_enabled():
+    return read_json(CONFIG_FILE, {}).get("game_images", True) is not False
+
+
+def game_images_sync(dry=False):
+    """Bring the game's exported horse pictures into the galleries. Returns what it found and did."""
+    import hashlib
+    out = {"dir": game_images_dir(), "files": 0, "added": [], "updated": [], "same": 0, "already": 0, "unknown": [], "mismatch": [], "error": None}
+    if not out["dir"] or not img_root() or not os.path.exists(CURRENT_DB):
+        return out
+    try:
+        files = [f for f in os.listdir(out["dir"]) if GAME_IMG_RE.match(f)]
+    except OSError as e:
+        out["error"] = str(e)
+        return out
+    out["files"] = len(files)
+    if not files:
+        return out
+    state_path = os.path.join(img_root(), "game_images.json")
+    state = read_json(state_path, {})
+    by_id = {}
+    for f in files:
+        m = GAME_IMG_RE.match(f)
+        by_id.setdefault(int(m.group(1)), []).append(f)
+    con = connect_ro()
+    try:
+        names = {}
+        ids = sorted(by_id)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            for hid, nm in con.execute("select horse_horse_id, horse_name from horses where horse_horse_id in (%s)" % ",".join("?" * len(chunk)), chunk):
+                names[hid] = nm
+    finally:
+        con.close()
+    changed = False
+    for hid, fl in by_id.items():
+        for f in sorted(fl):
+            full = os.path.join(out["dir"], f)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            sig = [st.st_size, int(st.st_mtime)]
+            if hid not in names:
+                out["unknown"].append(f)
+                continue
+            if game_name_key(GAME_IMG_RE.match(f).group(2)) != game_name_key(names[hid]):
+                out["mismatch"].append({"file": f, "horse": names[hid], "id": hid})
+                continue
+            key = "%d/%s" % (hid, f)
+            if state.get(key, {}).get("sig") == sig:
+                out["already"] += 1
+                continue
+            if dry:
+                (out["updated"] if key in state else out["added"]).append({"id": hid, "name": names[hid], "file": f})
+                continue
+            try:
+                with open(full, "rb") as fh:
+                    body = fh.read()
+            except OSError:
+                continue
+            digest = hashlib.sha1(body).hexdigest()
+            g = horse_gallery(hid)
+            # the same picture already in the gallery (put there by hand, say): just remember it
+            have = None
+            for im in g["images"]:
+                try:
+                    with open(os.path.join(img_root(), str(hid), im["file"]), "rb") as fh:
+                        if hashlib.sha1(fh.read()).hexdigest() == digest:
+                            have = im["file"]
+                            break
+                except OSError:
+                    pass
+            prev = state.get(key, {}).get("stored")
+            if have:
+                out["same"] += 1
+                stored = have
+            else:
+                was_main = g["main"]
+                g2 = gallery_add(hid, body)
+                stored = g2["images"][-1]["file"] if g2["images"] else None
+                # a newer export of the picture the game gave it before, which was its profile photo: use the new one
+                if stored and prev and was_main == prev:
+                    gallery_main(hid, stored)
+                (out["updated"] if prev else out["added"]).append({"id": hid, "name": names[hid], "file": f})
+            state[key] = {"sig": sig, "stored": stored, "sha1": digest, "at": time.time()}
+            changed = True
+    if changed and not dry:
+        write_json(state_path, state)
+    return out
+
+
+def game_images_auto(force=False):
+    """Run the import now and then (the viewer asks for the photo list on every page): at most every 30 seconds."""
+    if not game_images_enabled() or GAME_IMG_STATE["running"]:
+        return
+    now = time.time()
+    if not force and now - GAME_IMG_STATE["last"] < 30:
+        return
+    GAME_IMG_STATE["running"] = True
+    GAME_IMG_STATE["last"] = now
+    try:
+        r = game_images_sync()
+        if r["added"] or r["updated"]:
+            GAME_IMG_STATE["result"] = r
+    except Exception:
+        traceback.print_exc()
+    finally:
+        GAME_IMG_STATE["running"] = False
+
+
 def gallery_main(hid, name):
     with IMG_LOCK:
         g = horse_gallery(hid)
@@ -9863,7 +10022,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send_json({"error": "Couldn't reach GitHub (%s)." % (getattr(e, "reason", None) or getattr(e, "code", None) or e)}, 502)
         if path == "/api/horse_pics":
+            game_images_auto()          # (16.18) pictures the game has exported since: into their horses' galleries first
             return self.send_json(gallery_index())
+        if path == "/api/game_images":
+            r = game_images_sync(dry=True)
+            r["enabled"] = game_images_enabled()
+            return self.send_json(r)
         m = re.match(r"^/api/horse_images/(-?\d+)$", path)
         if m:
             return self.send_json(horse_gallery(int(m.group(1))))
@@ -10207,6 +10371,19 @@ class Handler(BaseHTTPRequestHandler):
             out, code = notes_post(path, data if isinstance(data, dict) else {})
             NOTES_REV[0] += 1
             return self.send_json(out, code)
+        if path == "/api/game_images":           # (16.18) import the game's exported horse pictures now, or switch it on or off
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                data = json_obj(self.rfile.read(length) or b"{}") if 0 < length < 4096 else {}
+            except ValueError:
+                data = {}
+            if "enabled" in data:
+                cfg = read_json(CONFIG_FILE, {})
+                cfg["game_images"] = bool(data["enabled"])
+                write_json(CONFIG_FILE, cfg)
+            r = game_images_sync() if (data.get("run") or data.get("enabled")) else game_images_sync(dry=True)
+            r["enabled"] = game_images_enabled()
+            return self.send_json(r)
         m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|mainview|banner|bannerview|delete))?$", path)
         if m:
             hid, act = int(m.group(1)), m.group(2)
@@ -10430,7 +10607,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.17.2"
+VERSION = "16.18.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
