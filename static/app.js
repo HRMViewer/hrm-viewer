@@ -6520,7 +6520,7 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
   const ad = (r, n) => {
     const p = horsePic(r.id), male = r.sex === "Male" || /stallion|colt|gelding/i.test(r.gender || "");
     const pic = p ? horsePicBox(r.id, "sr-pic") : `<div class="sr-art"><span class="sr-art-k">Form</span><span class="sr-art-fee">${esc(r.form || "—")}</span><span class="sr-art-s">${esc(r.color || "")}</span></div>`;
-    const wins = (r.big_wins || []).map((w) => `<li>${grade(w.type)} ${L.race(w.race_id, w.name)} <span class="sr-g">${fDate(w.date)}${w.prize ? " · " + fMoneyShort(w.prize) : ""}</span></li>`).join("");
+    const wins = (r.big_wins || []).slice(0, 5).map((w) => `<li>${grade(w.type)} ${L.race(w.race_id, w.name)} <span class="sr-g">${fDate(w.date)}${w.prize ? " · " + fMoneyShort(w.prize) : ""}</span></li>`).join("");
     const b = r.breeding;
     const kids = b && b.kids && b.kids.length ? `<ul>${b.kids.map((k) => `<li>${L.horse(k.id, k.name)} <span class="sr-g">${groups(k) || plural(k.wins, "win")} · ${fMoneyShort(k.earnings)}</span></li>`).join("")}</ul>` : "";
     const breeding = b ? `<div class="sh-breed"><div class="sh-bstats"><h3>${male ? "Stud record" : "Breeding record"}</h3>
@@ -6531,17 +6531,15 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
     return `<article class="sr-ad sr-big sh-ad">
       <div class="sr-rank">${n} of ${list.length}</div>
       <header class="sr-head"><h2>${L.horse(r.id, r.name)}</h2><div class="sr-sub">${esc(r.color || "")} · ${esc(r.gender || "")} · ${fNum(age(r.birth, r.died))} years old</div></header>
-      <div class="sr-body">
+      <div class="sr-body sh-body">
         <figure class="sr-fig">${pic}</figure>
-        <div class="sr-facts">
-          <h3>Racing career${thisOnly ? " <span class=\"sr-g\">for this stable</span>" : ""}</h3>
-          <p>${plural(r.starts, "start")} · ${plural(r.wins, "win")}${r.starts ? ` (${pct(r.wins || 0, r.starts)})` : ""}<br>
-            ${plural(r.seconds, "second")} · ${plural(r.thirds, "third")}<br>
-            ${fMoneyShort(earn(r))} ${thisOnly ? "in prize money" : "in career earnings"}<br>
-            Rated ${isNum(r.rating) ? fNum(r.rating) : "—"}${r.peak ? ` (peak ${fNum(r.peak)})` : ""} · form ${esc(r.form || "—")}</p>
-          <div class="sl-gs">${g(r.g1, "G1", "g1")}${g(r.g2, "G2", "g2")}${g(r.g3, "G3", "g3")}${g(r.listed, "Listed", "lr")}${g(r.stakes, "Stakes", "sk")}</div>
+        <div class="sh-side">
+          <div class="sh-rc"><h3>Racing career${thisOnly ? " <span class=\"sr-g\">for this stable</span>" : ""}</h3>
+            <p>${plural(r.starts, "start")} · ${plural(r.wins, "win")}${r.starts ? ` (${pct(r.wins || 0, r.starts)})` : ""} · ${plural(r.seconds, "second")} · ${plural(r.thirds, "third")}<br>
+              ${fMoneyShort(earn(r))} ${thisOnly ? "in prize money" : "in career earnings"} · rated ${isNum(r.rating) ? fNum(r.rating) : "—"}${r.peak ? ` (peak ${fNum(r.peak)})` : ""} · form ${esc(r.form || "—")}</p></div>
+          <div class="sl-gs sl-gs-sm">${g(r.g1, "G1", "g1")}${g(r.g2, "G2", "g2")}${g(r.g3, "G3", "g3")}${g(r.listed, "Listed", "lr")}${g(r.stakes, "Stakes", "sk")}</div>
+          <div class="sr-kids sh-wins"><h3>Top races won</h3>${wins ? `<ul>${wins}</ul>` : `<p class="np-foot">${r.starts ? "No Group, Listed or Stakes wins yet." : "Hasn't raced yet."}</p>`}</div>
         </div>
-        <div class="sr-kids"><h3>Top races won</h3>${wins ? `<ul>${wins}</ul>` : `<p class="np-foot">${r.starts ? "No Group, Listed or Stakes wins yet." : "Hasn't raced yet."}</p>`}</div>
       </div>
       ${breeding}
       <footer class="sr-foot"><span class="sr-fee">Value ${fMoneyShort(r.value)}</span><span class="sr-prov">${isNum(r.condition) ? `${fNum(r.condition)}% fit` : ""}${r.stable_id && +r.stable_id !== +sid ? ` · now at ${L.stable(r.stable_id, r.stable)}` : ""}</span></footer>

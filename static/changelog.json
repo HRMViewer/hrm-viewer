@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.17.1",
+    "date": "2026-12-07",
+    "title": "Stables: a tighter horses slider",
+    "changes": [
+      "A stable's Overview slider: the racing career, smaller G1, G2, G3, Listed and Stakes boxes and the top 5 races won now sit together beside the photo, so each horse's page wastes less space."
+    ]
+  },
+  {
     "version": "16.17.0",
     "date": "2026-12-07",
     "title": "Stables: the Overview's horses slider, one horse at a time like the stallion advertisements",
