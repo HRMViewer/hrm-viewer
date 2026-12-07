@@ -9785,8 +9785,12 @@ def game_images_sync(dry=False):
                     pass
             prev = state.get(key, {}).get("stored")
             if have:
-                out["same"] += 1
                 stored = have
+                if prev and have != prev and g["main"] == prev:
+                    gallery_main(hid, have)          # the game's picture is back to one it gave before: that one again
+                    out["updated"].append({"id": hid, "name": names[hid], "file": f})
+                else:
+                    out["same"] += 1
             else:
                 was_main = g["main"]
                 g2 = gallery_add(hid, body)
@@ -10607,7 +10611,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.18.0"
+VERSION = "16.18.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.18.1",
+    "date": "2026-12-07",
+    "title": "An Update images button beside Update data and Update app",
+    "changes": [
+      "New Update images button at the top, next to Update data and Update app: it brings in the horse pictures you've exported from the game straight away and says which horses got one (or that everything's already in place, and how many it left alone because the name or number doesn't match this save, with a link to the details in Settings → Horse pictures).",
+      "A re-export that's the same as a picture the game gave the horse before puts that one back as its profile photo."
+    ]
+  },
+  {
     "version": "16.18.0",
     "date": "2026-12-07",
     "title": "Horse pictures exported from the game come in by themselves",

@@ -300,6 +300,7 @@ const ICON_PATHS = {
   back: '<path d="M10 3 5 8l5 5"/>',
   fwd: '<path d="M6 3l5 5-5 5"/>',
   refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/>',
+  picture: '<rect x="1.8" y="3" width="12.4" height="10" rx="1.6"/><circle cx="5.5" cy="6.4" r="1.2"/><path d="M2.4 12l3.4-3.4 2.4 2.4 2-2 3.2 3.2"/>',
   search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
   side: '<rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M6 3v10"/>',
   moon: '<path d="M12.5 10A5.2 5.2 0 0 1 6 3.5a5.2 5.2 0 1 0 6.5 6.5z"/>',
@@ -9556,7 +9557,8 @@ document.addEventListener("click", (e) => {
 // "Update app" checks GitHub for a new version of the viewer and installs it
 var UPD_BUSY = false;      // var: the automatic watcher above reads it
 function updButtons() {
-  const d = $("#upd-data"), a = $("#upd-app");
+  const d = $("#upd-data"), a = $("#upd-app"), im = $("#upd-img");
+  if (im && !im.disabled) im.innerHTML = `${icon("picture")}<span>Update images</span>`;
   if (d && !UPD_BUSY) d.innerHTML = `${icon("refresh")}<span>Update data</span>`;
   if (a) {
     const newer = GH && GH.newer;
@@ -9609,9 +9611,29 @@ async function updApp() {
   if (GH.newer) return toast(`HRM Viewer <b>${esc(GH.latest)}</b> is available.`, ["Install now", () => githubInstall("")], 10000);
   toast(`✓ You have the latest version (${esc(GH.current)}).`);
 }
+// 16.18.1: "Update images" brings in the horse pictures the game has exported to its horse_images folder now
+async function updImages() {
+  const btn = $("#upd-img");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true; btn.innerHTML = `<span class="spin"></span><span>Checking…</span>`;
+  let r;
+  try { r = await (await fetch("/api/game_images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: true }) })).json(); }
+  catch (e) { r = null; }
+  btn.disabled = false; updButtons();
+  if (!r) return toast("The viewer couldn't be reached.");
+  if (!r.dir) return toast("The game's <b>horse_images</b> folder wasn't found. Export a stable's horse pictures in the game first.", ["Settings", () => (location.hash = "#/settings?s=pictures")], 9000);
+  const n = (r.added || []).length + (r.updated || []).length;
+  const names = (xs) => xs.slice(0, 4).map((x) => esc(x.name)).join(", ") + (xs.length > 4 ? ` and ${fNum(xs.length - 4)} more` : "");
+  const left = (r.mismatch || []).length + (r.unknown || []).length;
+  if (n) {
+    await loadHorsePics(true); CARD_CACHE.clear(); render();
+    toast(`✓ ${fNum(n)} picture${n === 1 ? "" : "s"} brought in: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
+  } else toast(`✓ Up to date: ${fNum(r.files)} picture${r.files === 1 ? "" : "s"} in the game's folder, all already in place.` + (left ? ` ${fNum(left)} left alone (name or number doesn't match this save).` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 7000);
+}
 document.addEventListener("click", (e) => {
   if (e.target.closest("#upd-data")) { e.preventDefault(); updData(); }
   else if (e.target.closest("#upd-app")) { e.preventDefault(); updApp(); }
+  else if (e.target.closest("#upd-img")) { e.preventDefault(); updImages(); }
 });
 updButtons();
 
