@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.18.2",
+    "date": "2026-12-07",
+    "title": "Game pictures join the gallery without taking over the profile photo, and the gallery shows where pictures are kept",
+    "changes": [
+      "A new picture exported from the game is added to the horse's gallery, and becomes its profile photo only if it doesn't have one yet. A profile photo it already has stays, and earlier pictures stay in the gallery (pick ★ Profile on the new one to use it).",
+      "The foot of every horse's gallery shows the folder its pictures are stored in on your computer, with Open folder and Copy buttons."
+    ]
+  },
+  {
     "version": "16.18.1",
     "date": "2026-12-07",
     "title": "How to export horse pictures from the game, in the Quick Guide",

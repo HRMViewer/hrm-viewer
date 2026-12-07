@@ -1607,7 +1607,8 @@ async function galleryDraw(ov, g) {
       ${g.main ? profileEditor(g) : ""}
       ${g.banner ? bannerEditor(g) : ""}
       <p class="muted small"><b>Profile</b> shows next to the horse's name on its page, small in the horse lists and in the paper. <b>Banner</b> shows across the top of its hover card (without one, the hover card has no picture). Use <b>Profile view</b> and <b>Banner view</b> to choose how each is framed. Add as many photos as you like; they're kept with this database, on this computer.</p>`
-    : '<div class="empty">No photos yet.</div>'}`;
+    : '<div class="empty">No photos yet.</div>'}
+    ${g.folder ? `<div class="gal-folder muted small">Stored in <code>${esc(g.folder)}</code> <button class="btn sm" data-gal-folder data-tip="Open this folder on your computer">Open folder</button> <button class="btn sm" data-gal-copy="${esc(g.folder)}">Copy</button></div>` : ""}`;
   // the row of photos slides sideways; the arrows show when there are more than fit
   const strip = $(".gal-strip", body);
   if (strip) {
@@ -1757,6 +1758,19 @@ document.addEventListener("click", async (e) => {
   if (open) { e.preventDefault(); return galleryOpen(open.dataset.gallery, open.dataset.gname || ($("#app h1") || {}).innerText); }
   const ov = e.target.closest("#gal-ov");
   if (!ov) return;
+  const fold = e.target.closest("[data-gal-folder]"), cp = e.target.closest("[data-gal-copy]");
+  if (fold) {
+    const r = await fetch(`/api/horse_images/${ov.dataset.hid}/folder`, { method: "POST" }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) $(".gal-msg", ov).innerHTML = `<div class="err">${esc(j.error || "Couldn't open the folder.")}</div>`;
+    return;
+  }
+  if (cp) {
+    try { await navigator.clipboard.writeText(cp.dataset.galCopy); cp.textContent = "✓ Copied"; }
+    catch (err) { cp.textContent = "Select and copy the path"; }
+    setTimeout(() => { cp.textContent = "Copy"; }, 1800);
+    return;
+  }
   const main = e.target.closest("[data-gal-main]"), del = e.target.closest("[data-gal-del]"), view = e.target.closest("[data-gal-view]");
   const ban = e.target.closest("[data-gal-banner]"), nav = e.target.closest("[data-gal-scroll]");
   if (nav) { const st = $(".gal-strip", ov); st.scrollBy({ left: +nav.dataset.galScroll * st.clientWidth * 0.85, behavior: "smooth" }); return; }
@@ -9173,7 +9187,7 @@ function settingsPage() {
   ].join("")));
   // 16.18: the pictures the game exports to its horse_images folder ("86938_Bella_Mystery.png") go to their horses
   secs.push(setSection("pictures", "Horse pictures", "Pictures of your horses exported from the game.", "viewer", [
-    row("Use the game's pictures", "When you export a stable's horse pictures in the game, each new one goes into that horse's gallery here and becomes its profile photo (the one on its page and in the paper), taking the place of the picture the game gave it before. Pictures the game saves again unchanged are left alone. The number in the file name is the horse; its name must match, so pictures from another save are left alone.",
+    row("Use the game's pictures", "When you export a stable's horse pictures in the game, each new one goes into that horse's gallery here. It becomes the profile photo (the one on its page and in the paper) only if the horse doesn't have one yet; a profile photo it already has stays. Pictures the game saves again unchanged are left alone. The number in the file name is the horse; its name must match, so pictures from another save are left alone.",
       `<label class="switch"><input type="checkbox" id="set-gi"><span></span></label>`),
     `<div id="set-gi-status" class="set-h set-foot">Looking for the game's pictures…</div>`,
     row("Store pictures smaller", "PNG pictures are packed tighter after they come in. Smaller keeps a picture's 256 commonest colours and moves the odd rare edge pixel to the nearest one, so it looks the same at about half the size (the game's pictures go from about 26 KB to 15 KB). Exact packs every pixel as it is (about a tenth smaller). JPG photos are left as they are.",
@@ -9656,7 +9670,7 @@ async function updImages() {
   const left = (r.mismatch || []).length + (r.unknown || []).length;
   if (n) {
     await loadHorsePics(true); CARD_CACHE.clear(); render();
-    toast(`✓ ${fNum(n)} new picture${n === 1 ? "" : "s"}, now the profile photo${n === 1 ? "" : "s"}: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
+    toast(`✓ ${fNum(n)} new picture${n === 1 ? "" : "s"} added to the gallery: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
   } else toast(`✓ Up to date: ${fNum(r.files)} picture${r.files === 1 ? "" : "s"} in the game's folder, all already in place.` + (left ? ` ${fNum(left)} left alone (name or number doesn't match this save).` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 7000);
 }
 document.addEventListener("click", (e) => {

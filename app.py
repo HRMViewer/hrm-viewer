@@ -9595,7 +9595,7 @@ def horse_gallery(hid):
     files.sort(key=lambda f: int(f.split(".")[0]))
     main = meta.get("main") if meta.get("main") in files else (files[0] if files else None)
     banner = meta.get("banner") if meta.get("banner") in files else None     # none chosen: hover cards have no picture
-    return {"horse_id": hid, "main": main, "banner": banner, "banner_view": meta.get("banner_view") or {},
+    return {"horse_id": hid, "folder": os.path.abspath(d), "main": main, "banner": banner, "banner_view": meta.get("banner_view") or {},
             "main_view": (meta.get("main_view") or {}) if main == meta.get("main") else {},
             "images": [{"file": f, "url": "/img/horses/%d/%s" % (hid, f), "added": int(f.split(".")[0]) / 1000,
                         "size": os.path.getsize(os.path.join(d, f)), "main": f == main, "banner": f == banner} for f in files]}
@@ -9994,9 +9994,9 @@ def gallery_add(hid, body):
 # ------------------------------------------------------------------ 16.18: horse pictures exported by the game
 # The game can export a stable's horse pictures to its data folder's horse_images folder, named "<horse id>_<Name>.png"
 # (86938_Bella_Mystery.png). Each one whose number is a horse in the loaded save, with a matching name (so a picture
-# from another save isn't put on the wrong horse), goes into that horse's gallery. (16.18) A new picture becomes the
-# profile photo (the one the paper and the horse page show) and takes the place of the one the game gave before, which
-# is removed; a picture the game saves again unchanged is left alone.
+# from another save isn't put on the wrong horse), goes into that horse's gallery. (16.18.2) A new picture is added to
+# the gallery and becomes the profile photo only if the horse has none; a picture the game saves again unchanged is
+# left alone.
 GAME_IMG_RE = re.compile(r"^(\d+)_(.+)\.(png|jpe?g|webp|gif)$", re.I)
 GAME_IMG_STATE = {"last": 0, "running": False, "result": None}
 
@@ -10128,20 +10128,10 @@ def game_images_sync(dry=False):
             stored = have or (gallery_add(hid, body)["images"] or [{}])[-1].get("file")
             if not stored:
                 continue
-            # (16.18) the game's newest picture is the profile photo (so the paper and the horse page use it), and it
-            # replaces the picture the game gave before; framing set for that earlier picture carries over to the new one
-            with IMG_LOCK:
-                g = horse_gallery(hid)
-                old = read_json(os.path.join(img_root(), str(hid), "gallery.json"), {})
-                same_frame = prev and old.get("main") == prev
-                banner = stored if (prev and g["banner"] == prev) else g["banner"]
-                gallery_save(hid, stored, banner, None, old.get("main_view") if same_frame else {})
-            in_use = {r2.get("stored") for k2, r2 in state.items() if k2 != key}
-            if prev and prev != stored and prev in files_now and prev not in in_use:
-                try:
-                    gallery_delete(hid, prev)
-                except (ValueError, OSError):
-                    pass
+            # (16.18.2) a new picture goes into the gallery; it's the profile photo only if the horse had none, so a
+            # profile photo already chosen (by you or from an earlier export) stays, and earlier pictures stay too
+            if not g["main"] and not have:
+                gallery_main(hid, stored)
             (out["updated"] if prev else out["added"]).append({"id": hid, "name": names[hid], "file": f})
             state[key] = {"sig": sig, "stored": stored, "sha1": digest, "at": time.time()}
             changed = True
@@ -10750,12 +10740,21 @@ class Handler(BaseHTTPRequestHandler):
             r = {"queued_now": squeeze_all() if data.get("run") else 0}
             r.update(squeeze_status())
             return self.send_json(r)
-        m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|mainview|banner|bannerview|delete))?$", path)
+        m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|mainview|banner|bannerview|delete|folder))?$", path)
         if m:
             hid, act = int(m.group(1)), m.group(2)
             length = to_int(self.headers.get("Content-Length"), 0)
             if not img_root():
                 return self.send_json({"error": "Load a database first."}, 409)
+            if act == "folder":                      # (16.18.2) show where this horse's pictures are kept
+                d = os.path.join(img_root(), str(hid))
+                d = d if os.path.isdir(d) else img_root()
+                try:
+                    os.makedirs(d, exist_ok=True)
+                    open_outside(d)
+                except Exception as e:
+                    return self.send_json({"error": "Couldn't open the folder: %s" % e}, 500)
+                return self.send_json({"ok": True, "folder": d})
             try:
                 if not act:
                     if length <= 0:
@@ -10973,7 +10972,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.18.1"
+VERSION = "16.18.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
