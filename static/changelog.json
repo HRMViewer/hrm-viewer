@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.19.0",
+    "date": "2026-12-07",
+    "title": "The game's newest horse picture is the profile photo, and stored pictures take less space",
+    "changes": [
+      "A new picture exported from the game now always becomes the horse's profile photo (the one on its page, in lists and in the paper), even if you'd picked another one, and it takes the place of the picture the game gave that horse before, which is removed from the gallery. How you'd framed the old one (Profile view) carries over. A picture the game simply saves again unchanged is left alone, and pictures you added yourself stay in the gallery.",
+      "Stored pictures take less space: PNG pictures are packed tighter in the background after they come in. With Smaller (the standard), a picture keeps its 256 commonest colours and the odd rare edge pixel moves to the nearest of them, so it looks the same at about half the size (the game's pictures go from about 26 KB to 15 KB). Exact keeps every pixel and saves about a tenth. JPG photos are left as they are.",
+      "Settings → Horse pictures has the new Store pictures smaller choice, shows how much space the pictures take and how much has been saved, and a Compress stored pictures button packs the ones you already have."
+    ]
+  },
+  {
     "version": "16.18.1",
     "date": "2026-12-07",
     "title": "An Update images button beside Update data and Update app",

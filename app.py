@@ -9649,6 +9649,330 @@ def gallery_save(hid, main, banner=None, view=None, main_view=None):
     write_json(os.path.join(img_root(), "index.json"), idx)
 
 
+# ------------------------------------------------------------------ 16.19: smaller stored pictures
+# PNG pictures in the galleries are written again more tightly, by the viewer itself (no extra libraries): a picture
+# with 256 colours or fewer becomes a palette PNG, which is exactly the same picture; with "Smaller" (the standard) a
+# picture with a few more colours than that, like the game's exports, keeps its 256 commonest and moves the rare
+# extra ones (a few edge pixels) to the nearest of those, so it can't be told apart and is about half the size.
+# Anything else is packed harder as it is. JPG photos, GIFs and WebPs are left alone (they're already compressed).
+# It runs in the background after a picture comes in, and "Compress stored pictures" does the ones already there.
+import zlib as _zlib
+import struct as _struct
+
+SQZ_MODES = ("smaller", "lossless", "off")
+SQZ_STATE = {"queue": [], "busy": False, "done": 0, "saved": 0, "failed": 0, "thread": None}
+SQZ_COND = threading.Condition()
+SQZ_MAX_PIXELS = 12_000_000
+
+
+def squeeze_mode():
+    m = read_json(CONFIG_FILE, {}).get("image_compress")
+    return m if m in SQZ_MODES else "smaller"
+
+
+def _swar_masks(n):
+    return int.from_bytes(b"\x7f" * n, "big"), int.from_bytes(b"\x80" * n, "big")
+
+
+def _badd(a, b, lo, hi):
+    """Byte-by-byte addition, each byte on its own (mod 256), of two equal-length rows held as big integers."""
+    return ((a & lo) + (b & lo)) ^ ((a ^ b) & hi)
+
+
+def _bsub(a, b, lo, hi):
+    return ((a | hi) - (b & lo)) ^ ((a ^ ~b) & hi)
+
+
+def png_decode(data):
+    """(width, height, channels, pixel bytes) of an 8-bit, not interlaced, RGB / RGBA / grey / palette PNG; None for others."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, idat, plte, trns, keep, hdr = 8, [], None, None, [], None
+    while pos + 8 <= len(data):
+        n = _struct.unpack(">I", data[pos:pos + 4])[0]
+        t = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if t == b"IHDR":
+            hdr = _struct.unpack(">IIBBBBB", body)
+        elif t == b"IDAT":
+            idat.append(body)
+        elif t == b"PLTE":
+            plte = body
+        elif t == b"tRNS":
+            trns = body
+        elif t in (b"sRGB", b"gAMA", b"cHRM", b"iCCP", b"pHYs"):
+            keep.append((t, body))                       # how the colours are meant to look: carried over
+        elif t == b"IEND":
+            break
+    if not hdr:
+        return None
+    w, h, bd, ct, _cm, _fm, il = hdr
+    if bd != 8 or il or ct not in (0, 2, 3, 4, 6) or not w or not h or w * h > SQZ_MAX_PIXELS:
+        return None
+    if ct in (0, 2) and trns:
+        return None                                      # a "this colour is see-through" note: rare, left alone
+    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ct]
+    raw = _zlib.decompress(b"".join(idat))
+    stride = w * bpp
+    if len(raw) < h * (stride + 1):
+        return None
+    lo, hi = _swar_masks(stride)
+    out = bytearray(h * stride)
+    prev = bytes(stride)
+    i = 0
+    for y in range(h):
+        f = raw[i]
+        line = raw[i + 1:i + 1 + stride]
+        i += stride + 1
+        if f == 0:
+            pass
+        elif f == 2:
+            line = _badd(int.from_bytes(line, "big"), int.from_bytes(prev, "big"), lo, hi).to_bytes(stride, "big")
+        elif f == 1:                                     # each byte plus the one bpp to its left: a running sum, in log steps
+            v = int.from_bytes(line, "big")
+            k = bpp
+            while k < stride:
+                v = _badd(v, v >> (8 * k), lo, hi)
+                k *= 2
+            line = v.to_bytes(stride, "big")
+        elif f == 3:
+            ln = bytearray(line)
+            for x in range(stride):
+                ln[x] = (ln[x] + (((ln[x - bpp] if x >= bpp else 0) + prev[x]) >> 1)) & 255
+            line = bytes(ln)
+        elif f == 4:
+            ln = bytearray(line)
+            for x in range(stride):
+                a = ln[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                c = prev[x - bpp] if x >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                ln[x] = (ln[x] + (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 255
+            line = bytes(ln)
+        else:
+            return None
+        out[y * stride:(y + 1) * stride] = line
+        prev = line
+    px = bytes(out)
+    if ct == 3:                                          # palette: spelled out as RGBA so it can be packed again
+        if not plte:
+            return None
+        cols = [plte[j:j + 3] + bytes([trns[j // 3] if trns and j // 3 < len(trns) else 255]) for j in range(0, len(plte), 3)]
+        cols += [b"\0\0\0\xff"] * (256 - len(cols))
+        px = b"".join(cols[b] for b in px)
+        bpp = 4
+    elif ct == 0:
+        px = bytes(b for g in px for b in (g, g, g))
+        bpp = 3
+    elif ct == 4:
+        px = b"".join(bytes((px[j], px[j], px[j], px[j + 1])) for j in range(0, len(px), 2))
+        bpp = 4
+    return w, h, bpp, px, keep
+
+
+def _png_chunk(t, b):
+    return _struct.pack(">I", len(b)) + t + b + _struct.pack(">I", _zlib.crc32(t + b) & 0xffffffff)
+
+
+def _png_pack(w, h, bpp, px):
+    """The rows filtered whole-picture with none / left / above, whichever packs smallest."""
+    stride = w * bpp
+    lo, hi = _swar_masks(stride)
+    rows = [px[y * stride:(y + 1) * stride] for y in range(h)]
+    best = None
+    for f in (0, 2, 1):
+        parts = []
+        prev = 0
+        for r in rows:
+            v = int.from_bytes(r, "big")
+            if f == 0:
+                parts.append(b"\x00" + r)
+            elif f == 2:
+                parts.append(b"\x02" + _bsub(v, prev, lo, hi).to_bytes(stride, "big"))
+            else:
+                parts.append(b"\x01" + _bsub(v, v >> (8 * bpp), lo, hi).to_bytes(stride, "big"))
+            prev = v
+        z = _zlib.compress(b"".join(parts), 9)
+        if best is None or len(z) < len(best):
+            best = z
+    return best
+
+
+def png_squeeze(data, mode="smaller"):
+    """A smaller PNG of the same picture (or, with "smaller", one that can't be told apart), or None if it can't do better."""
+    d = png_decode(data)
+    if not d:
+        return None
+    w, h, bpp, px, keep = d
+    if bpp == 4 and all(px[j] == 255 for j in range(3, len(px), 4)):
+        px = b"".join(px[j:j + 3] for j in range(0, len(px), 4))      # every pixel solid: no see-through layer needed
+        bpp = 3
+    n = w * h
+    pix = [px[j:j + bpp] for j in range(0, n * bpp, bpp)]
+    counts = {}
+    for p in pix:
+        counts[p] = counts.get(p, 0) + 1
+        if len(counts) > 8192:
+            break
+    pal = None
+    top = sorted(counts, key=counts.get, reverse=True)
+    keepc = top[:256]                                    # palette slot i holds the i-th commonest colour
+    if len(counts) <= 256:
+        pal = {c: i for i, c in enumerate(keepc)}
+    elif mode == "smaller" and len(counts) <= 4096:
+        rest = top[256:]
+        if sum(counts[c] for c in rest) <= n * 0.03:
+            pal = {c: i for i, c in enumerate(keepc)}
+            worst = 0
+            for c in rest:
+                best_i, best_e = 0, 1 << 30
+                for i, k in enumerate(keepc):
+                    e = sum((x - y) * (x - y) for x, y in zip(c, k))
+                    if e < best_e:
+                        best_i, best_e = i, e
+                pal[c] = best_i
+                worst = max(worst, max(abs(x - y) for x, y in zip(c, keepc[best_i])))
+            if worst > 48:
+                pal = None                               # a colour would visibly change: pack it as it is instead
+    extra = b"".join(_png_chunk(t, b) for t, b in keep)
+    if pal is not None:
+        cols = keepc
+        idx = bytes(pal[p] for p in pix)
+        z = _png_pack(w, h, 1, idx)
+        plte = b"".join(c[:3] for c in cols)
+        trns = bytes(c[3] for c in cols) if bpp == 4 else b""
+        while trns and trns[-1] == 255:
+            trns = trns[:-1]
+        ihdr = _struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)
+        out = (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + extra + _png_chunk(b"PLTE", plte)
+               + (_png_chunk(b"tRNS", trns) if trns else b"") + _png_chunk(b"IDAT", z) + _png_chunk(b"IEND", b""))
+    else:
+        ihdr = _struct.pack(">IIBBBBB", w, h, 8, 2 if bpp == 3 else 6, 0, 0, 0)
+        out = (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + extra
+               + _png_chunk(b"IDAT", _png_pack(w, h, bpp, px)) + _png_chunk(b"IEND", b""))
+    return out if len(out) < len(data) * 0.95 else None
+
+
+def squeeze_log_path(root):
+    return os.path.join(root, "compressed.json")
+
+
+def squeeze_file(root, hid, name, mode):
+    """Write one stored picture again, smaller, in place (same name, so every link to it still works)."""
+    full = os.path.join(root, str(hid), name)
+    log_path = squeeze_log_path(root)
+    try:
+        with open(full, "rb") as f:
+            data = f.read()
+    except OSError:
+        return 0
+    try:
+        out = png_squeeze(data, mode) if name.endswith(".png") else None
+    except Exception:
+        out = None
+        SQZ_STATE["failed"] += 1
+    with IMG_LOCK:
+        log = read_json(log_path, {})
+        rec = {"from": len(data), "to": len(data), "mode": mode}
+        if out and os.path.isfile(full) and os.path.getsize(full) == len(data):
+            tmp = full + ".sqz"
+            with open(tmp, "wb") as f:
+                f.write(out)
+            replace_retry(tmp, full)
+            rec["to"] = len(out)
+        prev = log.get("%s/%s" % (hid, name))
+        if prev:
+            rec["from"] = max(prev.get("from", len(data)), len(data))
+        log["%s/%s" % (hid, name)] = rec
+        write_json(log_path, log)
+    return len(data) - rec["to"]
+
+
+def squeeze_worker():
+    while True:
+        with SQZ_COND:
+            while not SQZ_STATE["queue"]:
+                SQZ_STATE["busy"] = False
+                SQZ_COND.wait()
+            SQZ_STATE["busy"] = True
+            root, hid, name, mode = SQZ_STATE["queue"].pop(0)
+        try:
+            saved = squeeze_file(root, hid, name, mode)
+            SQZ_STATE["done"] += 1
+            SQZ_STATE["saved"] += max(0, saved)
+        except Exception:
+            SQZ_STATE["failed"] += 1
+            traceback.print_exc()
+
+
+def squeeze_queue(root, items, mode=None):
+    """Hand pictures ((horse id, file name), ...) to the background packer."""
+    mode = mode or squeeze_mode()
+    if mode == "off" or not root:
+        return 0
+    with SQZ_COND:
+        have = {(q[0], q[1], q[2]) for q in SQZ_STATE["queue"]}
+        n = 0
+        for hid, name in items:
+            if name.endswith(".png") and (root, hid, name) not in have:
+                SQZ_STATE["queue"].append((root, hid, name, mode))
+                n += 1
+        if SQZ_STATE["thread"] is None:
+            SQZ_STATE["thread"] = threading.Thread(target=squeeze_worker, daemon=True)
+            SQZ_STATE["thread"].start()
+        SQZ_COND.notify()
+    return n
+
+
+def squeeze_status(scan=True):
+    """How much the stored pictures take up, how much packing has saved, and how many PNGs aren't packed yet."""
+    root = img_root()
+    out = {"mode": squeeze_mode(), "queued": len(SQZ_STATE["queue"]) + (1 if SQZ_STATE["busy"] else 0),
+           "files": 0, "bytes": 0, "png_todo": 0, "saved": 0, "packed": 0}
+    if not root or not os.path.isdir(root):
+        return out
+    log = read_json(squeeze_log_path(root), {})
+    for k, v in log.items():
+        out["saved"] += max(0, v.get("from", 0) - v.get("to", 0))
+        out["packed"] += 1 if v.get("to", 0) < v.get("from", 0) else 0
+    if scan:
+        mode = out["mode"]
+        for hid in os.listdir(root):
+            d = os.path.join(root, hid)
+            if not os.path.isdir(d) or not re.match(r"^-?\d+$", hid):
+                continue
+            for f in os.listdir(d):
+                if re.match(r"^\d+\.(jpg|png|gif|webp)$", f):
+                    out["files"] += 1
+                    out["bytes"] += os.path.getsize(os.path.join(d, f))
+                    rec = log.get("%s/%s" % (hid, f))
+                    if f.endswith(".png") and (not rec or (rec.get("mode") == "lossless" and mode == "smaller")):
+                        out["png_todo"] += 1
+    return out
+
+
+def squeeze_all():
+    """Queue every stored PNG not packed yet (or packed only losslessly, when the setting is now Smaller)."""
+    root = img_root()
+    mode = squeeze_mode()
+    if not root or not os.path.isdir(root) or mode == "off":
+        return 0
+    log = read_json(squeeze_log_path(root), {})
+    items = []
+    for hid in os.listdir(root):
+        d = os.path.join(root, hid)
+        if not os.path.isdir(d) or not re.match(r"^-?\d+$", hid):
+            continue
+        for f in os.listdir(d):
+            if re.match(r"^\d+\.png$", f):
+                rec = log.get("%s/%s" % (hid, f))
+                if not rec or (rec.get("mode") == "lossless" and mode == "smaller"):
+                    items.append((int(hid), f))
+    return squeeze_queue(root, items, mode)
+
+
 def gallery_add(hid, body):
     kind = img_kind(body[:16])
     if not kind:
@@ -9663,14 +9987,16 @@ def gallery_add(hid, body):
             f.write(body)
         g = horse_gallery(hid)
         gallery_save(hid, g["main"], g["banner"])
+    squeeze_queue(img_root(), [(hid, "%d%s" % (stamp, kind))])      # (16.19) packed smaller in the background
     return horse_gallery(hid)
 
 
 # ------------------------------------------------------------------ 16.18: horse pictures exported by the game
 # The game can export a stable's horse pictures to its data folder's horse_images folder, named "<horse id>_<Name>.png"
 # (86938_Bella_Mystery.png). Each one whose number is a horse in the loaded save, with a matching name (so a picture
-# from another save isn't put on the wrong horse), goes into that horse's gallery; it becomes the profile photo if the
-# horse has none, or replaces the last one the game gave it. A re-exported picture (changed file) comes in again.
+# from another save isn't put on the wrong horse), goes into that horse's gallery. (16.19) A new picture becomes the
+# profile photo (the one the paper and the horse page show) and takes the place of the one the game gave before, which
+# is removed; a picture the game saves again unchanged is left alone.
 GAME_IMG_RE = re.compile(r"^(\d+)_(.+)\.(png|jpe?g|webp|gif)$", re.I)
 GAME_IMG_STATE = {"last": 0, "running": False, "result": None}
 
@@ -9760,11 +10086,9 @@ def game_images_sync(dry=False):
                 out["mismatch"].append({"file": f, "horse": names[hid], "id": hid})
                 continue
             key = "%d/%s" % (hid, f)
-            if state.get(key, {}).get("sig") == sig:
+            rec = state.get(key) or {}
+            if rec.get("sig") == sig:
                 out["already"] += 1
-                continue
-            if dry:
-                (out["updated"] if key in state else out["added"]).append({"id": hid, "name": names[hid], "file": f})
                 continue
             try:
                 with open(full, "rb") as fh:
@@ -9772,33 +10096,53 @@ def game_images_sync(dry=False):
             except OSError:
                 continue
             digest = hashlib.sha1(body).hexdigest()
-            g = horse_gallery(hid)
-            # the same picture already in the gallery (put there by hand, say): just remember it
-            have = None
-            for im in g["images"]:
-                try:
-                    with open(os.path.join(img_root(), str(hid), im["file"]), "rb") as fh:
-                        if hashlib.sha1(fh.read()).hexdigest() == digest:
-                            have = im["file"]
-                            break
-                except OSError:
-                    pass
-            prev = state.get(key, {}).get("stored")
-            if have:
-                stored = have
-                if prev and have != prev and g["main"] == prev:
-                    gallery_main(hid, have)          # the game's picture is back to one it gave before: that one again
-                    out["updated"].append({"id": hid, "name": names[hid], "file": f})
-                else:
-                    out["same"] += 1
-            else:
-                was_main = g["main"]
-                g2 = gallery_add(hid, body)
-                stored = g2["images"][-1]["file"] if g2["images"] else None
-                # a newer export of the picture the game gave it before, which was its profile photo: use the new one
-                if stored and prev and was_main == prev:
-                    gallery_main(hid, stored)
+            if rec.get("sha1") == digest:
+                # (16.19) saved again by the game but the same picture: nothing to do (just note the new date)
+                out["already"] += 1
+                if not dry:
+                    rec["sig"] = sig
+                    state[key] = rec
+                    changed = True
+                continue
+            prev = rec.get("stored")
+            if dry:
                 (out["updated"] if prev else out["added"]).append({"id": hid, "name": names[hid], "file": f})
+                continue
+            g = horse_gallery(hid)
+            files_now = [im["file"] for im in g["images"]]
+            # the same picture already in the gallery (put there by hand, or given before by the game): use that one
+            have = None
+            for k2, r2 in state.items():
+                if k2.startswith("%d/" % hid) and r2.get("sha1") == digest and r2.get("stored") in files_now:
+                    have = r2["stored"]
+                    break
+            if not have:
+                for fn in files_now:
+                    try:
+                        with open(os.path.join(img_root(), str(hid), fn), "rb") as fh:
+                            if hashlib.sha1(fh.read()).hexdigest() == digest:
+                                have = fn
+                                break
+                    except OSError:
+                        pass
+            stored = have or (gallery_add(hid, body)["images"] or [{}])[-1].get("file")
+            if not stored:
+                continue
+            # (16.19) the game's newest picture is the profile photo (so the paper and the horse page use it), and it
+            # replaces the picture the game gave before; framing set for that earlier picture carries over to the new one
+            with IMG_LOCK:
+                g = horse_gallery(hid)
+                old = read_json(os.path.join(img_root(), str(hid), "gallery.json"), {})
+                same_frame = prev and old.get("main") == prev
+                banner = stored if (prev and g["banner"] == prev) else g["banner"]
+                gallery_save(hid, stored, banner, None, old.get("main_view") if same_frame else {})
+            in_use = {r2.get("stored") for k2, r2 in state.items() if k2 != key}
+            if prev and prev != stored and prev in files_now and prev not in in_use:
+                try:
+                    gallery_delete(hid, prev)
+                except (ValueError, OSError):
+                    pass
+            (out["updated"] if prev else out["added"]).append({"id": hid, "name": names[hid], "file": f})
             state[key] = {"sig": sig, "stored": stored, "sha1": digest, "at": time.time()}
             changed = True
     if changed and not dry:
@@ -9868,6 +10212,9 @@ def gallery_delete(hid, name):
         if name not in [i["file"] for i in g["images"]]:
             raise ValueError("That picture isn't in this horse's gallery.")
         os.remove(os.path.join(img_root(), str(hid), name))
+        log = read_json(squeeze_log_path(img_root()), {})
+        if log.pop("%s/%s" % (hid, name), None) is not None:
+            write_json(squeeze_log_path(img_root()), log)
         rest = [i["file"] for i in g["images"] if i["file"] != name]
         gallery_save(hid, g["main"] if g["main"] != name else (rest[-1] if rest else None), g["banner"] if g["banner"] != name else None)
     return horse_gallery(hid)
@@ -10028,6 +10375,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/horse_pics":
             game_images_auto()          # (16.18) pictures the game has exported since: into their horses' galleries first
             return self.send_json(gallery_index())
+        if path == "/api/image_compress":
+            return self.send_json(squeeze_status())
         if path == "/api/game_images":
             r = game_images_sync(dry=True)
             r["enabled"] = game_images_enabled()
@@ -10388,6 +10737,19 @@ class Handler(BaseHTTPRequestHandler):
             r = game_images_sync() if (data.get("run") or data.get("enabled")) else game_images_sync(dry=True)
             r["enabled"] = game_images_enabled()
             return self.send_json(r)
+        if path == "/api/image_compress":         # (16.19) how stored pictures are packed; pack the ones already there
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                data = json_obj(self.rfile.read(length) or b"{}") if 0 < length < 4096 else {}
+            except ValueError:
+                data = {}
+            if data.get("mode") in SQZ_MODES:
+                cfg = read_json(CONFIG_FILE, {})
+                cfg["image_compress"] = data["mode"]
+                write_json(CONFIG_FILE, cfg)
+            r = {"queued_now": squeeze_all() if data.get("run") else 0}
+            r.update(squeeze_status())
+            return self.send_json(r)
         m = re.match(r"^/api/horse_images/(-?\d+)(?:/(main|mainview|banner|bannerview|delete))?$", path)
         if m:
             hid, act = int(m.group(1)), m.group(2)
@@ -10611,7 +10973,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.18.1"
+VERSION = "16.19.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

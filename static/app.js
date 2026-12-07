@@ -9109,6 +9109,31 @@ document.addEventListener("change", async (e) => {
   if (e.target.checked) await loadHorsePics(true);
   gameImagesShow(r, e.target.checked);
 });
+// 16.19: Settings → Horse pictures → Store pictures smaller
+const fKB = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${fNum(Math.round(b / 1024))} KB`;
+let SQZ_POLL = null;
+function squeezeShow(r) {
+  const box = $("#set-sqz-status"), sel = $("#set-sqz");
+  if (!box) return;
+  if (sel) sel.value = r.mode;
+  const lines = [`${fNum(r.files)} stored picture${r.files === 1 ? "" : "s"}, ${fKB(r.bytes)} in all.` + (r.saved ? ` Packing has saved ${fKB(r.saved)} so far (${fNum(r.packed)} picture${r.packed === 1 ? "" : "s"}).` : "")];
+  if (r.queued) lines.push(`<span class="spin"></span> Packing ${fNum(r.queued)} more…`);
+  else if (r.mode !== "off" && r.png_todo) lines.push(`${fNum(r.png_todo)} PNG picture${r.png_todo === 1 ? "" : "s"} not packed yet. <button class="btn sm" id="set-sqz-run">Compress stored pictures</button>`);
+  else if (r.mode !== "off" && r.files) lines.push("Every stored picture is packed.");
+  box.innerHTML = lines.join("<br>");
+  clearTimeout(SQZ_POLL);
+  if (r.queued) SQZ_POLL = setTimeout(squeezeStatus, 1500);
+}
+async function squeezeStatus() {
+  if (!$("#set-sqz-status")) return;
+  try { squeezeShow(await (await fetch("/api/image_compress")).json()); } catch (e) { $("#set-sqz-status").textContent = "Couldn't add up the stored pictures."; }
+}
+async function squeezePost(body) {
+  try { squeezeShow(await (await fetch("/api/image_compress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()); }
+  catch (e) { toast("The viewer couldn't be reached."); }
+}
+document.addEventListener("click", (e) => { if (e.target.closest("#set-sqz-run")) squeezePost({ run: true }); });
+document.addEventListener("change", (e) => { if (e.target.id === "set-sqz") squeezePost({ mode: e.target.value }); });
 function settingsPage() {
   const ms = (STATUS && STATUS.my_stables) || [], cur = myStableId();
   const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label>`;
@@ -9148,11 +9173,15 @@ function settingsPage() {
   ].join("")));
   // 16.18: the pictures the game exports to its horse_images folder ("86938_Bella_Mystery.png") go to their horses
   secs.push(setSection("pictures", "Horse pictures", "Pictures of your horses exported from the game.", "viewer", [
-    row("Use the game's pictures", "When you export a stable's horse pictures in the game, each one goes into that horse's gallery here, and becomes its profile photo if it has none (or replaces the last one the game gave it). The number in the file name is the horse; its name must match, so pictures from another save are left alone.",
+    row("Use the game's pictures", "When you export a stable's horse pictures in the game, each new one goes into that horse's gallery here and becomes its profile photo (the one on its page and in the paper), taking the place of the picture the game gave it before. Pictures the game saves again unchanged are left alone. The number in the file name is the horse; its name must match, so pictures from another save are left alone.",
       `<label class="switch"><input type="checkbox" id="set-gi"><span></span></label>`),
     `<div id="set-gi-status" class="set-h set-foot">Looking for the game's pictures…</div>`,
+    row("Store pictures smaller", "PNG pictures are packed tighter after they come in. Smaller keeps a picture's 256 commonest colours and moves the odd rare edge pixel to the nearest one, so it looks the same at about half the size (the game's pictures go from about 26 KB to 15 KB). Exact packs every pixel as it is (about a tenth smaller). JPG photos are left as they are.",
+      `<select id="set-sqz"><option value="smaller">Smaller (looks the same)</option><option value="lossless">Exact (every pixel kept)</option><option value="off">Off</option></select>`),
+    `<div id="set-sqz-status" class="set-h set-foot">Adding up the stored pictures…</div>`,
   ].join("")));
   setTimeout(gameImagesStatus, 30);
+  setTimeout(squeezeStatus, 40);
   secs.push(setSection("season", "Racing season", "When your season starts. Jockey season and Concepts use it.", "browser", [
     row("Season starts on", "Choose 1 January for calendar years. Seasons that cross the new year show like 2018/19.",
       (() => { const [m, d] = seasonStart().split("-").map(Number); return `<span class="season-pick"><select id="set-season-d" aria-label="Day">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${i + 1 === d ? "selected" : ""}>${i + 1}</option>`).join("")}</select>
@@ -9627,7 +9656,7 @@ async function updImages() {
   const left = (r.mismatch || []).length + (r.unknown || []).length;
   if (n) {
     await loadHorsePics(true); CARD_CACHE.clear(); render();
-    toast(`✓ ${fNum(n)} picture${n === 1 ? "" : "s"} brought in: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
+    toast(`✓ ${fNum(n)} new picture${n === 1 ? "" : "s"}, now the profile photo${n === 1 ? "" : "s"}: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
   } else toast(`✓ Up to date: ${fNum(r.files)} picture${r.files === 1 ? "" : "s"} in the game's folder, all already in place.` + (left ? ` ${fNum(left)} left alone (name or number doesn't match this save).` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 7000);
 }
 document.addEventListener("click", (e) => {
