@@ -3564,7 +3564,7 @@ function renderRunnerPanel(d, opts = {}) {
   const wPct = car[0] ? car[1] / car[0] : 0, pPct = car[0] ? (car[1] + car[2] + car[3]) / car[0] : 0;
   const cell = (label, value, hl, tip) => `<div class="rc ${hl ? "hl" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}><div class="l">${label}</div><div class="v">${value}</div></div>`;
   // 16.18.4: what 1st up, 2nd up... mean, on hover
-  const sd = sf.spell_days || 40, recTip = "Shown as starts: wins-seconds-thirds.";
+  const sd = sf.spell_days || 60, recTip = "Shown as starts: wins-seconds-thirds.";
   const upTip = (k) => (k === 1 ? `1st up: its first run after a break (more than ${sd} days since its last run), or its first ever start. How the horse goes fresh.`
     : k === 4 ? `4th up and later: its 4th run of a preparation onwards, each within ${sd} days of the one before.`
     : `${k === 2 ? "2nd" : "3rd"} up: its ${k === 2 ? "2nd" : "3rd"} run of a preparation, ${sd} days or less after the one before. A break of more than ${sd} days starts again at 1st up.`) + " " + recTip;

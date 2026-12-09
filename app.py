@@ -8974,7 +8974,7 @@ def api_stable_races(con, sid, q):
 
 SURFACE_COL = {"Outer Oval": "racecourse_outer_oval_track_surface", "Center Oval": "racecourse_center_oval_track_surface",
                "Inner Oval": "racecourse_inner_oval_track_surface", "Straight Track": "racecourse_straight_track_material"}
-SPELL_DAYS = 40   # a gap longer than this starts a new preparation ("1st up"); 60 before 16.18.4
+SPELL_DAYS = 60   # a gap longer than this starts a new preparation ("1st up")
 
 
 def rec_str(rs):

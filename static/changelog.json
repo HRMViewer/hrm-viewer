@@ -2,10 +2,9 @@
   {
     "version": "16.18.4",
     "date": "2026-12-10",
-    "title": "1st up now means more than 40 days off, with an explanation on hover",
+    "title": "1st up, 2nd up and 3rd up explained on hover",
     "changes": [
-      "A run now counts as 1st up when it comes more than 40 days after the horse's last run (it was 60), so 2nd up, 3rd up and 4th up+ start again after a shorter break too.",
-      "Pointing at the 1st Up, 2nd Up, 3rd Up and 4th Up+ boxes (Short form on a horse's Overview and in a runner's form on race pages), or at Days since last start, explains what they mean and how they're counted."
+      "Pointing at the 1st Up, 2nd Up, 3rd Up and 4th Up+ boxes (Short form on a horse's Overview and in a runner's form on race pages), or at Days since last start, explains what they mean and how they're counted: a run is 1st up when it comes more than 60 days after the horse's last run."
     ]
   },
   {
