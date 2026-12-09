@@ -8974,7 +8974,7 @@ def api_stable_races(con, sid, q):
 
 SURFACE_COL = {"Outer Oval": "racecourse_outer_oval_track_surface", "Center Oval": "racecourse_center_oval_track_surface",
                "Inner Oval": "racecourse_inner_oval_track_surface", "Straight Track": "racecourse_straight_track_material"}
-SPELL_DAYS = 60   # a gap longer than this starts a new preparation ("1st up")
+SPELL_DAYS = 40   # a gap longer than this starts a new preparation ("1st up"); 60 before 16.18.4
 
 
 def rec_str(rs):
@@ -9099,7 +9099,7 @@ def api_runner(con, q):
         "surface": {sname: ranks([r for r in runs if r["surface"] == sname]) for sname in ("Turf", "Dirt", "Synthetic", "Clay")},
         "direction": {"CW": ranks([r for r in runs if r["direction"] == "CW"]), "CCW": ranks([r for r in runs if r["direction"] == "CCW"])},
         "jockey_horse": ranks([r for r in runs if jockey_id and r["jockey_id"] == jockey_id]),
-        "first_up_now": up_now, "days_since": int(gap_now) if gap_now is not None else None,
+        "spell_days": SPELL_DAYS, "first_up_now": up_now, "days_since": int(gap_now) if gap_now is not None else None,
     }
 
     def pct_rec(sql, params):
@@ -10972,7 +10972,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.18.3"
+VERSION = "16.18.4"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

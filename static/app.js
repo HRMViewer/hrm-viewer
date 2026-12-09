@@ -3562,7 +3562,12 @@ function renderRunnerPanel(d, opts = {}) {
   const h = d.horse, sf = d.short, race = d.race, car = sf.career || [0, 0, 0, 0];
   const gen = !race.race_id;  // horse page with no upcoming race: career summary, nothing highlighted
   const wPct = car[0] ? car[1] / car[0] : 0, pPct = car[0] ? (car[1] + car[2] + car[3]) / car[0] : 0;
-  const cell = (label, value, hl) => `<div class="rc ${hl ? "hl" : ""}"><div class="l">${label}</div><div class="v">${value}</div></div>`;
+  const cell = (label, value, hl, tip) => `<div class="rc ${hl ? "hl" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}><div class="l">${label}</div><div class="v">${value}</div></div>`;
+  // 16.18.4: what 1st up, 2nd up... mean, on hover
+  const sd = sf.spell_days || 40, recTip = "Shown as starts: wins-seconds-thirds.";
+  const upTip = (k) => (k === 1 ? `1st up: its first run after a break (more than ${sd} days since its last run), or its first ever start. How the horse goes fresh.`
+    : k === 4 ? `4th up and later: its 4th run of a preparation onwards, each within ${sd} days of the one before.`
+    : `${k === 2 ? "2nd" : "3rd"} up: its ${k === 2 ? "2nd" : "3rd"} run of a preparation, ${sd} days or less after the one before. A break of more than ${sd} days starts again at 1st up.`) + " " + recTip;
   const pc = (o) => (o && o.n ? `${o.n}: W ${Math.round((100 * o.w) / o.n)}% P ${Math.round((100 * o.p) / o.n)}%` : "—");
   const styleName = { F: "Leader", P: "On pace", M: "Midfield", B: "Back" };
   const gearNow = (d.gear || {}).now, gearLast = (d.gear || {}).last;
@@ -3574,7 +3579,7 @@ function renderRunnerPanel(d, opts = {}) {
       ${cell("Dam", L.horse(h.dam_id, h.dam))}${cell("Dam's sire", L.horse(h.damsire_id, h.damsire))}${opts.noPeople ? "" : cell("Trainer", L.person(h.trainer_id, h.trainer))}
       ${cell("Stable", L.stable(h.stable_id, h.stable))}${opts.noPeople ? "" : cell("Jockey last 50", d.jockey ? rec(d.jockey.last50) : "—")}
       ${cell("Expected settling", `${esc(d.settle || "—")}${(d.recent_styles || []).length ? ` <span class="muted small">recent: ${compactStyles(d.recent_styles.map((x) => styleName[x] || x))}</span>` : ""}`)}
-      ${cell("Gear", gearTxt)}${cell("Days since last start", isNum(sf.days_since) ? `${sf.days_since} · ${gen ? "next run " : ""}${upText(sf.first_up_now)}` : gen ? "Unraced" : "First start")}
+      ${cell("Gear", gearTxt)}${cell("Days since last start", isNum(sf.days_since) ? `${sf.days_since} · ${gen ? "next run " : ""}${upText(sf.first_up_now)}` : gen ? "Unraced" : "First start", false, `Days since its last run. More than ${sd} days off counts as a break, so the next run is 1st up again.`)}
       ${cell("Preferences", `${esc({ S: "Sprint", M: "Mile", I: "Intermediate", L: "Long", E: "Extended" }[h.dist_pref] || h.dist_pref || "—")} · ${esc(WEATHER_PREF[h.weather_pref] || h.weather_pref || "Any weather")}`)}
     </div><div class="rp-ring">${ring(wPct, pPct)}</div></div>`;
   const W = race.weather, S = race.surface, D = race.direction, up = gen ? 0 : sf.first_up_now;
@@ -3582,7 +3587,7 @@ function renderRunnerPanel(d, opts = {}) {
   const short = `<div class="rp-h">Short form <span class="muted small">· ${gen ? "whole career, by conditions" : `highlighted = ${opts.condLabel || "today's conditions"} (${cond})`}</span></div>
     <div class="rp-short">
       ${gen ? "" : cell("Track", rec(sf.track), true) + cell("Distance", rec(sf.distance), true) + cell("Trk/Dst", rec(sf.track_distance), true)}${cell("Season", rec(sf.season))}
-      ${cell("1st Up", rec(sf.up["1"]), up === 1)}${cell("2nd Up", rec(sf.up["2"]), up === 2)}${cell("3rd Up", rec(sf.up["3"]), up === 3)}${cell("4th Up+", rec(sf.up["4"]), up >= 4)}
+      ${cell("1st Up", rec(sf.up["1"]), up === 1, upTip(1))}${cell("2nd Up", rec(sf.up["2"]), up === 2, upTip(2))}${cell("3rd Up", rec(sf.up["3"]), up === 3, upTip(3))}${cell("4th Up+", rec(sf.up["4"]), up >= 4, upTip(4))}
       ${["Sunny", "Cloudy", "Rainy", "Stormy", "Foggy", "Snowy"].map((w) => cell(w, rec(sf.weather[w]), w === W)).join("")}
       ${["Turf", "Dirt", "Synthetic"].map((x) => cell(x, rec(sf.surface[x]), x === S)).join("")}
       ${cell("Clockwise", rec(sf.direction.CW), D === "CW")}${cell("Anti-clockwise", rec(sf.direction.CCW), D === "CCW")}${opts.noPeople ? "" : cell("Jockey / horse", rec(sf.jockey_horse), !gen)}
