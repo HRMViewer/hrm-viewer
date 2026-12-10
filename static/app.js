@@ -13,13 +13,69 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const isNum = (v) => typeof v === "number" && isFinite(v);
 const GD = () => (STATUS && STATUS.meta && STATUS.meta.game_date) || Date.now() / 1000;
 
-async function api(path) {
-  const r = await fetch("/api/" + path);
-  let j;
-  try { j = await r.json(); } catch (e) { throw new Error("The viewer sent back something unexpected."); }
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
+const API_CACHE = new Map();
+const API_INFLIGHT = new Map();
+const API_CACHE_MAX = 64;
+const API_NO_CACHE = /^(status|import\/progress|auto|dbs|github|image_compress|game_images|horse_pics|horse_images|card\/)(\b|\?|$)/;
+let API_CACHE_GEN = 0;
+let NAV_AC = null, PAGE_AC = null;
+function lruGet(map, key) {
+  if (!map.has(key)) return undefined;
+  const v = map.get(key);
+  map.delete(key);
+  map.set(key, v);
+  return v;
 }
+function lruSet(map, key, val, max) {
+  map.delete(key);
+  map.set(key, val);
+  if (map.size > max) map.delete(map.keys().next().value);
+}
+function arrMin(a) { let m = Infinity; for (let i = 0; i < a.length; i++) if (a[i] < m) m = a[i]; return m; }
+function arrMax(a) { let m = -Infinity; for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i]; return m; }
+function apiCacheClear() { API_CACHE_GEN++; API_CACHE.clear(); API_INFLIGHT.clear(); }
+function clearDataCaches() {
+  apiCacheClear();
+  CARD_CACHE.clear();
+  DYN_CACHE.clear();
+  TABLES_CACHE = null;
+  LANGS = null;
+  CT = null;
+}
+
+async function api(path, opts) {
+  const cacheable = !API_NO_CACHE.test(path);
+  if (cacheable) {
+    const hit = lruGet(API_CACHE, path);
+    if (hit !== undefined) return hit;
+  }
+  const inflight = API_INFLIGHT.get(path);
+  if (inflight && (!inflight.signal || !inflight.signal.aborted)) return inflight.p;
+  const signal = opts && opts.noAbort ? undefined : (opts && opts.signal) || (NAV_AC ? NAV_AC.signal : undefined);
+  const gen = API_CACHE_GEN;
+  const p = (async () => {
+    const r = await fetch("/api/" + path, signal ? { signal } : undefined);
+    let j;
+    try { j = await r.json(); } catch (e) { throw new Error("The viewer sent back something unexpected."); }
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    if (cacheable && gen === API_CACHE_GEN) lruSet(API_CACHE, path, j, API_CACHE_MAX);
+    return j;
+  })();
+  API_INFLIGHT.set(path, { p, signal });
+  try { return await p; }
+  finally {
+    const cur = API_INFLIGHT.get(path);
+    if (cur && cur.p === p) API_INFLIGHT.delete(path);
+  }
+}
+
+const DTF_NZ_DT = new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const DTF_NZ_DT12 = new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const DTF_NZ_DATE_UTC = new Intl.DateTimeFormat("en-NZ", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const DTF_NZ_STD = new Intl.DateTimeFormat("en-NZ", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+const DTF_GB_LONG = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const DTF_GB_MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+const DTF_DEF_DATE = new Intl.DateTimeFormat();
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // ------------------------------------------------------------------ numbers, dates & units (16.7.13)
@@ -34,7 +90,27 @@ const FX_DEFAULT = { USD: 1, NZD: 1.68, AUD: 1.52, GBP: 0.75, EUR: 0.88, JPY: 15
   AED: 3.67, SAR: 3.75, QAR: 3.64, KWD: 0.31, BHD: 0.38, OMR: 0.38, INR: 85, KRW: 1380, SEK: 10.3, NOK: 10.6, DKK: 6.6, PLN: 3.8, CZK: 22,
   HUF: 360, BRL: 5.5, MXN: 18.5, ARS: 1150, CLP: 950, PEN: 3.7, UYU: 40, COP: 4100, MYR: 4.4, THB: 33, PHP: 57, IDR: 16300, TRY: 38, RUB: 85,
   ILS: 3.6, EGP: 49, MAD: 9.3, NGN: 1550, KES: 129, MUR: 46, TWD: 31, VND: 26000, PKR: 280, BDT: 122, LKR: 300, ISK: 135, RON: 4.5, BGN: 1.72 };
-let FMT = { ...FMT_DEFAULT }, GAMEFMT = null, CURRENCIES = [];
+let FMT = { ...FMT_DEFAULT }, GAMEFMT = null, CURRENCIES = [], CURRENCY_MAP = new Map();
+const NUMFMT = [];
+const decComma = () => FMT.number === "COMMA_SHORT" || FMT.number === "COMMA_FULL";
+const numFmt = (dp) => NUMFMT[dp] || (NUMFMT[dp] = new Intl.NumberFormat(decComma() ? "de-DE" : "en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }));
+let FMT_FX = 1, FMT_SYM = "$", FMT_DEC = ".", FMT_GRP = ",";
+let FMT_AXIS_TRIM_RE = /\.?0+$/, FMT_CL_NUM_RE = null, FMT_CL_LIKE_RE = null, FMT_CL_DEC_END_RE = null;
+let NUM_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+const reEsc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function rebuildFmtCaches() {
+  NUMFMT.length = 0;
+  FMT_FX = FMT.rates && isNum(+FMT.rates[FMT.currency]) && +FMT.rates[FMT.currency] > 0 ? +FMT.rates[FMT.currency] : FX_DEFAULT[FMT.currency] || 1;
+  FMT_SYM = CURRENCY_MAP.get(FMT.currency) || (FMT.currency === "USD" ? "$" : FMT.currency);
+  FMT_DEC = numFmt(1).format(1.5).replace(/\d/g, "")[0] || ".";
+  FMT_GRP = numFmt(0).format(12345).replace(/\d/g, "")[0] || ",";
+  const d = reEsc(FMT_DEC), g = reEsc(FMT_GRP);
+  FMT_AXIS_TRIM_RE = new RegExp(d + "?0+$");
+  FMT_CL_NUM_RE = new RegExp(`^([+\\-−]?)[^\\d+\\-−]{0,4}?([+\\-−]?)(\\d[\\d${g}\\s\\u00a0\\u202f]*(?:${d}\\d+)?)\\s*(?:([KMB])(?![A-Za-z]))?`);
+  FMT_CL_LIKE_RE = new RegExp(`^([+\\-−]?)([^\\d+\\-−]{0,4}?)([+\\-−]?)(\\d[\\d${g}${d}\\u00a0\\u202f]*\\d|\\d)(\\s*)(?:([KMB])(?![A-Za-z]))?(.*)$`);
+  FMT_CL_DEC_END_RE = new RegExp(`${d}$`);
+  NUM_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+}
 const fmtStored = () => { try { return { ...FMT_DEFAULT, ...JSON.parse(localStorage.getItem("hrm.fmt") || "{}") }; } catch (e) { return { ...FMT_DEFAULT }; } };
 // the game's Localization section, in this viewer's terms (values it doesn't recognise keep the viewer's own)
 function fmtFromGame(loc) {
@@ -72,40 +148,41 @@ function fmtFromGame(loc) {
 function applyFmt() {
   const mine = fmtStored();
   FMT = mine.follow && GAMEFMT && GAMEFMT.found ? { ...mine, ...fmtFromGame(GAMEFMT.loc || {}), follow: true, rates: mine.rates || {} } : mine;
-  NUMFMT.length = 0;
+  rebuildFmtCaches();
 }
+rebuildFmtCaches();
 const saveFmt = (changes) => { const m = { ...fmtStored(), ...changes }; try { localStorage.setItem("hrm.fmt", JSON.stringify(m)); } catch (e) { /* this session only */ } applyFmt(); };
 async function loadGameFmt() {
   try { GAMEFMT = await (await fetch("/api/game_display")).json(); CURRENCIES = GAMEFMT.currencies || []; } catch (e) { GAMEFMT = null; }
+  CURRENCY_MAP = new Map(CURRENCIES.map((x) => [x.code, x.symbol]));
   applyFmt();
 }
-const fxRate = (code = FMT.currency) => (FMT.rates && isNum(+FMT.rates[code]) && +FMT.rates[code] > 0 ? +FMT.rates[code] : FX_DEFAULT[code] || 1);
-const curSymbol = (code = FMT.currency) => { const c = CURRENCIES.find((x) => x.code === code); return c ? c.symbol : code === "USD" ? "$" : code; };
-const decComma = () => FMT.number === "COMMA_SHORT" || FMT.number === "COMMA_FULL";
-function fDate(ts) {
-  if (!isNum(ts)) return ts == null || ts === "" ? "—" : esc(ts);
-  const d = new Date(ts * 1000), dd = String(d.getUTCDate()).padStart(2, "0"), mm = String(d.getUTCMonth() + 1).padStart(2, "0"), y = d.getUTCFullYear(), sp = FMT.sep;
+const fxRate = (code) => (code === undefined || code === FMT.currency ? FMT_FX : FMT.rates && isNum(+FMT.rates[code]) && +FMT.rates[code] > 0 ? +FMT.rates[code] : FX_DEFAULT[code] || 1);
+const curSymbol = (code) => (code === undefined || code === FMT.currency ? FMT_SYM : CURRENCY_MAP.get(code) || (code === "USD" ? "$" : code));
+function fDateObj(d) {
+  const dd = String(d.getUTCDate()).padStart(2, "0"), mm = String(d.getUTCMonth() + 1).padStart(2, "0"), y = d.getUTCFullYear(), sp = FMT.sep;
   if (FMT.date === "DD-MM-YYYY") return `${dd}${sp}${mm}${sp}${y}`;
   if (FMT.date === "MM-DD-YYYY") return `${mm}${sp}${dd}${sp}${y}`;
   if (FMT.date === "YYYY-MM-DD") return `${y}${sp}${mm}${sp}${dd}`;
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${y}`;
 }
+function fDate(ts) {
+  if (!isNum(ts)) return ts == null || ts === "" ? "—" : esc(ts);
+  return fDateObj(new Date(ts * 1000));
+}
 const fClock = (h, m) => (FMT.time === "12" ? `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}` : `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
 function fDateTime(ts) {
   if (!isNum(ts)) return fDate(ts);
   const d = new Date(ts * 1000);
-  return `${fDate(ts)} ${fClock(d.getUTCHours(), d.getUTCMinutes())}`;
+  return `${fDateObj(d)} ${fClock(d.getUTCHours(), d.getUTCMinutes())}`;
 }
-// number formatters are made once and reused (toLocaleString builds a new one on every call, which is slow on big tables)
-const NUMFMT = [];
-const numFmt = (dp) => NUMFMT[dp] || (NUMFMT[dp] = new Intl.NumberFormat(decComma() ? "de-DE" : "en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }));
 function fNum(v, dp = 0) {
   if (!isNum(v)) return v == null || v === "" ? "—" : esc(v);
   return numFmt(dp).format(v);
 }
 // the currency symbol around an amount, as chosen (before or after, with or without a space, or none)
 function withSym(neg, body) {
-  const sym = curSymbol(), p = FMT.symbolPos, m = neg ? "-" : "";
+  const sym = FMT_SYM, p = FMT.symbolPos, m = neg ? "-" : "";
   if (p === "NONE") return m + body;
   if (p === "RIGHT") return `${m}${body}${sym}`;
   if (p === "RIGHT_SPACE") return `${m}${body} ${sym}`;
@@ -114,19 +191,19 @@ function withSym(neg, body) {
 }
 function fMoney(v) {
   if (!isNum(v)) return "—";
-  const c = v * fxRate();
+  const c = v * FMT_FX;
   return withSym(c < 0, numFmt(0).format(Math.round(Math.abs(c))));
 }
 // money with pence or cents (share prices)
 function fMoneyDp(v, dp = 2) {
   if (!isNum(v)) return "—";
-  const c = v * fxRate();
+  const c = v * FMT_FX;
   return withSym(c < 0, numFmt(dp).format(Math.abs(c)));
 }
 function fMoneyShort(v) {
   if (!isNum(v)) return "—";
   if (FMT.number === "POINT_FULL" || FMT.number === "COMMA_FULL") return fMoney(v);
-  const c = v * fxRate(), a = Math.abs(c), dp = FMT.moneyDp;
+  const c = v * FMT_FX, a = Math.abs(c), dp = FMT.moneyDp;
   if (a >= 1e9) return withSym(c < 0, numFmt(dp).format(a / 1e9) + "B");
   if (a >= 1e6) return withSym(c < 0, numFmt(dp).format(a / 1e6) + "M");
   if (a >= 1e4) return withSym(c < 0, numFmt(0).format(a / 1e3) + "K");
@@ -135,7 +212,7 @@ function fMoneyShort(v) {
 // money on a chart axis (16.8.3): $1B, $750M, $12.5M, $250K, $0, with only the decimals the gridline gap needs
 function axisMoney(v, step) {
   if (!isNum(v)) return "";
-  const c = v * fxRate(), a = Math.abs(c);
+  const c = v * FMT_FX, a = Math.abs(c);
   if (a < 0.5) return withSym(false, "0");
   const u = a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
   // the fewest decimals (up to 2) that show this gridline's value exactly: $1.25B stays $1.25B, $1.00B becomes $1B
@@ -143,7 +220,7 @@ function axisMoney(v, step) {
   let dp = [0, 1, 2].find((d) => Math.abs(Math.round(x * 10 ** d) - x * 10 ** d) < 1e-6 * 10 ** d);
   if (dp === undefined) dp = 2;
   let t = numFmt(dp).format(x);
-  if (dp) { const dec = numFmt(1).format(1.5).replace(/[0-9]/g, "")[0] || "."; t = t.replace(new RegExp("\\" + dec + "?0+$"), ""); }
+  if (dp) t = t.replace(FMT_AXIS_TRIM_RE, "");
   return withSym(c < 0, t + u[1]);
 }
 function fTime(sec) {
@@ -394,11 +471,18 @@ async function refreshPage() {
   const b = $("#nav-reload"), y = window.scrollY;
   if (b) b.classList.add("spinning");
   try {
-    CARD_CACHE.clear(); TABLES_CACHE = null; DYN_CACHE.clear();
+    clearDataCaches();
+    const picsP = loadHorsePics(true);
     await refreshStatus();
-    await loadHorsePics(true);
     await render();
+    const picsVerRendered = HORSE_PICS_VER;
     window.scrollTo(0, y);
+    picsP.then(() => {
+      if (HORSE_PICS_VER !== picsVerRendered) {
+        APP.dataset.keep = "1";
+        render().then(() => window.scrollTo(0, window.scrollY));
+      }
+    }).catch(() => {});
   } finally {
     REFRESHING = false;
     if (b) b.classList.remove("spinning");
@@ -544,11 +628,22 @@ function normHash(h) {
   const q = [...new URLSearchParams(qs || "")].filter(([, v]) => v !== "").sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return "#" + (p || "/") + (q.length ? "?" + new URLSearchParams(q).toString() : "");
 }
+let FAVS_CACHE = null;
 function getFavs() {
-  try { const v = JSON.parse(localStorage.getItem("hrm.favs:" + dbKeyId()) || "[]"); return Array.isArray(v) ? v.filter((f) => f && f.h) : []; } catch (e) { return []; }
+  const db = dbKeyId();
+  if (FAVS_CACHE && FAVS_CACHE.db === db) return FAVS_CACHE.list;
+  let list;
+  try { const v = JSON.parse(localStorage.getItem("hrm.favs:" + db) || "[]"); list = Array.isArray(v) ? v.filter((f) => f && f.h) : []; } catch (e) { list = []; }
+  FAVS_CACHE = { db, list };
+  return list;
+}
+function writeFavs(list) {
+  const db = dbKeyId();
+  FAVS_CACHE = { db, list };
+  try { localStorage.setItem("hrm.favs:" + db, JSON.stringify(list)); } catch (e) { /* this session only */ }
 }
 function setFavs(list) {
-  try { localStorage.setItem("hrm.favs:" + dbKeyId(), JSON.stringify(list)); } catch (e) { /* this session only */ }
+  writeFavs(list);
   renderSidebar(); favSync();
   if ((parseHash().parts[0] || "") === "shortcuts") drawShortcutLists();
 }
@@ -704,18 +799,26 @@ function reservedWhy(combo) {
   if (has("Alt") && has("Meta") && key === "H") return "Hide others (Mac)";
   return "";
 }
-function getKeys() { try { const v = JSON.parse(localStorage.getItem("hrm.keys") || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
-function setKeys(k) { try { localStorage.setItem("hrm.keys", JSON.stringify(k)); } catch (e) { /* this session only */ } }
+let KEYS_CACHE = null;
+function getKeys() {
+  if (KEYS_CACHE !== null) return KEYS_CACHE;
+  try { const v = JSON.parse(localStorage.getItem("hrm.keys") || "{}"); KEYS_CACHE = v && typeof v === "object" ? v : {}; } catch (e) { KEYS_CACHE = {}; }
+  return KEYS_CACHE;
+}
+function setKeys(k) {
+  KEYS_CACHE = k;
+  try { localStorage.setItem("hrm.keys", JSON.stringify(k)); } catch (e) { /* this session only */ }
+}
 const keyFor = (id) => (id.startsWith("fav:") ? (findFav(id.slice(4)) || {}).k : getKeys()[id]) || "";
 function setKeyFor(id, combo) {
   if (id.startsWith("fav:")) {
     const l = getFavs(), f = l.find((x) => normHash(x.h) === normHash(id.slice(4)));
     if (!f) return;
     if (combo) f.k = combo; else delete f.k;
-    try { localStorage.setItem("hrm.favs:" + dbKeyId(), JSON.stringify(l)); } catch (e) { /* this session only */ }
+    writeFavs(l);
     renderSidebar();
   } else {
-    const k = getKeys();
+    const k = { ...getKeys() };
     if (combo) k[id] = combo; else delete k[id];
     setKeys(k);
   }
@@ -881,7 +984,7 @@ shortcutsPage.after = () => {
     if (!ca.dataset.sure) { ca.dataset.sure = "1"; ca.textContent = "Click again to remove them all"; ca.classList.add("danger"); return; }
     setKeys({});
     const l = getFavs(); l.forEach((f) => delete f.k);
-    try { localStorage.setItem("hrm.favs:" + dbKeyId(), JSON.stringify(l)); } catch (e) { /* this session only */ }
+    writeFavs(l);
     ca.classList.remove("danger"); renderSidebar(); favSync(); drawShortcutLists("All shortcuts removed.");
   };
 };
@@ -924,6 +1027,13 @@ const PAGES = {
 
 async function render() {
   const seq = ++RENDER_SEQ;
+  if (NAV_AC) NAV_AC.abort();
+  NAV_AC = new AbortController();
+  if (PAGE_AC) PAGE_AC.abort();
+  PAGE_AC = new AbortController();
+  for (const k in CHARTS) if (!CHARTS[k].opts || !CHARTS[k].opts.big) delete CHARTS[k];
+  VZ.clear(); vzHide();
+  hideChartHover(); CHART_TIP._geo = null; CHART_RECT = null; CHART_RECT_SVG = null;
   const route = parseHash();
   const key = route.parts[0] || "";
   const sec = sectionOf(key);
@@ -937,9 +1047,11 @@ async function render() {
   if (!APP.dataset.keep) APP.innerHTML = `<div class="loading">Loading…</div>`;
   delete APP.dataset.keep;
   try {
-    await loadHorsePics();
+    const db = (STATUS && STATUS.db && STATUS.db.id) || "";
+    const picsP = !HORSE_PICS || HORSE_PICS_DB !== db ? loadHorsePics() : null;
     const html = await fn(route);
     if (seq !== RENDER_SEQ) return;
+    const renderedWithoutPics = !HORSE_PICS || HORSE_PICS_DB !== db;
     if (typeof html === "string") {
       const tabKey = { courses: "racing", horses: "horses", "horse-table": "horses", pedigrees: "horses", "foal-sim": "horses", stables: "stables", "stable-table": "stables", "stable-rankings": "stables",
         auctions: "auctions", "auction-houses": "auctions" }[key];
@@ -947,8 +1059,16 @@ async function render() {
     }
     if (fn.after) fn.after(route);
     afterRender(route);
+    if (renderedWithoutPics && picsP) {
+      picsP.then(() => {
+        if (seq === RENDER_SEQ && HORSE_PICS && Object.keys(HORSE_PICS).length) {
+          APP.dataset.keep = "1";
+          render();
+        }
+      }).catch(() => {});
+    }
   } catch (e) {
-    if (seq !== RENDER_SEQ) return;
+    if (seq !== RENDER_SEQ || (e && e.name === "AbortError")) return;
     APP.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
   } finally {
     if (seq === RENDER_SEQ) APP.classList.remove("busy");
@@ -1118,17 +1238,38 @@ function autoScale(series) {
 const smooth3 = (pts) => pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 1), i + 2); const q = p.slice(); q[1] = w.reduce((a, x) => a + x[1], 0) / w.length; return q; });
 // your racing season (Settings → Display): the day it starts, and whether race series keep their own season
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-function seasonStart() { try { const v = localStorage.getItem("hrm.season"); return /^\d{2}-\d{2}$/.test(v || "") ? v : "08-01"; } catch (e) { return "08-01"; } }
-function seriesOwnSeason() { try { return localStorage.getItem("hrm.seasonSeries") === "1"; } catch (e) { return false; } }
+let SEASON_CACHE = null, SEASON_SERIES_CACHE = null, CHART_RANGE_CACHE = null;
+function seasonStart() {
+  if (SEASON_CACHE !== null) return SEASON_CACHE;
+  try { const v = localStorage.getItem("hrm.season"); SEASON_CACHE = /^\d{2}-\d{2}$/.test(v || "") ? v : "08-01"; } catch (e) { SEASON_CACHE = "08-01"; }
+  return SEASON_CACHE;
+}
+function seriesOwnSeason() {
+  if (SEASON_SERIES_CACHE !== null) return SEASON_SERIES_CACHE;
+  try { SEASON_SERIES_CACHE = localStorage.getItem("hrm.seasonSeries") === "1"; } catch (e) { SEASON_SERIES_CACHE = false; }
+  return SEASON_SERIES_CACHE;
+}
 const seasonQS = (series) => "ss=" + (series && seriesOwnSeason() ? "auto" : seasonStart());
 function seasonText() { const [m, d] = seasonStart().split("-").map(Number); return m === 1 && d === 1 ? "calendar years" : `seasons starting ${d} ${MONTHS_LONG[m - 1]}`; }
-function chartDefaultRange() { try { return localStorage.getItem("hrm.chartRange") || "all"; } catch (e) { return "all"; } }
+function chartDefaultRange() {
+  if (CHART_RANGE_CACHE !== null) return CHART_RANGE_CACHE;
+  try { CHART_RANGE_CACHE = localStorage.getItem("hrm.chartRange") || "all"; } catch (e) { CHART_RANGE_CACHE = "all"; }
+  return CHART_RANGE_CACHE;
+}
 const RANGES = [["all", "All", 0], ["10y", "10 years", 3652], ["5y", "5 years", 1826], ["3y", "3 years", 1096], ["2y", "2 years", 730], ["1y", "1 year", 365],
   ["9m", "9 months", 274], ["6m", "6 months", 183], ["3m", "3 months", 91], ["1m", "1 month", 30]];
 function chartInner(id) {
   const C = CHARTS[id], o = C.opts;
-  const allPts = C.series.flatMap((s) => s.points.filter((p) => isNum(p[1])));
-  const tMax = Math.max(...allPts.map((p) => p[0])), tMin = Math.min(...allPts.map((p) => p[0]));
+  let tMin = Infinity, tMax = -Infinity;
+  for (let i = 0; i < C.series.length; i++) {
+    const pts = C.series[i].points;
+    for (let j = 0; j < pts.length; j++) {
+      const p = pts[j];
+      if (!isNum(p[1])) continue;
+      if (p[0] < tMin) tMin = p[0];
+      if (p[0] > tMax) tMax = p[0];
+    }
+  }
   let rg = RANGES.find((r) => r[0] === C.range) || RANGES[0];
   if (rg[2] && rg[2] * 86400 >= tMax - tMin) rg = RANGES[0];
   const from = rg[2] ? tMax - rg[2] * 86400 : -Infinity;
@@ -1139,9 +1280,28 @@ function chartInner(id) {
     return { ...s, i, color: seriesCol(s, i), pts: sm && !s.dots && pts.length >= 3 ? smooth3(pts) : pts }; })
     .filter((s) => !C.hidden.has(s.i) && s.pts.length);
   const all = series.flatMap((s) => s.pts);
+  let rawX0 = Infinity, rawX1 = -Infinity, rawY0 = Infinity, rawY1 = -Infinity, allNonNeg = true;
+  for (let i = 0; i < all.length; i++) {
+    const p = all[i], px = p[0], py = p[1];
+    if (px < rawX0) rawX0 = px;
+    if (px > rawX1) rawX1 = px;
+    if (py < rawY0) rawY0 = py;
+    if (py > rawY1) rawY1 = py;
+    if (py < 0) allNonNeg = false;
+  }
   const W = o.width, H = o.height, l = 64, r = 12, t = 10, b = 30;
   // only ranges that leave at least 4 points on the busiest line (1M is no use on a monthly chart)
-  const inRange = (days) => Math.max(...C.series.map((s) => s.points.filter((p) => isNum(p[1]) && p[0] >= tMax - days * 86400).length));
+  const inRange = (days) => {
+    const cut = tMax - days * 86400;
+    let best = 0;
+    for (let i = 0; i < C.series.length; i++) {
+      let c = 0;
+      const pts = C.series[i].points;
+      for (let j = 0; j < pts.length; j++) if (isNum(pts[j][1]) && pts[j][0] >= cut) c++;
+      if (c > best) best = c;
+    }
+    return best;
+  };
   const ranges = o.ranges !== false && (tMax - tMin) / 86400 > 31 ? `<div class="ch-ranges">${RANGES.filter((x) => !x[2] || (x[2] * 86400 < tMax - tMin && (x[0] === rg[0] || inRange(x[2]) >= 4))).map((x) =>
     `<button class="${x[0] === rg[0] ? "on" : ""}" data-chrange="${x[0]}" title="Show ${x[2] ? "the last " + x[1] : "everything"}">${x[2] ? x[0].toUpperCase() : "All"}</button>`).join("")}</div>` : "";
   // the chart's tool row: linear/log switch (not for positions), time range, enlarge, picture and data downloads
@@ -1153,27 +1313,27 @@ function chartInner(id) {
   // legend: click to hide/show a line, double-click to show only that line; each entry shows the latest value in view
   const fmtOf = (s) => s.fmt || o.tipFmt || o.yFmt;
   const latestOf = (i) => { const sv = series.find((x) => x.i === i); return sv && sv.pts.length ? sv.pts[sv.pts.length - 1] : null; };
-  const lastYr = o.years && all.length ? yearOf(Math.max(...all.map((p) => p[0]))) : null;
+  const lastYr = o.years && all.length ? yearOf(rawX1) : null;
   const lead = lastYr ? `<span class="lg-lead">${lastYr}${(o.partialYears || {})[lastYr] ? ` <span class="muted">(${o.partialYears[lastYr]} of 12 months)</span>` : ""}</span>` : "";
   const legend = C.series.length > 1 ? `<div class="legend ch-legend">${lead}${C.series.map((s, i) => { const lp = latestOf(i);
     return `<span class="lg ${C.hidden.has(i) ? "off" : ""}" data-lg="${i}" title="Click to ${C.hidden.has(i) ? "show" : "hide"} this line · double-click to show only this line">
       <i style="background:${seriesCol(s, i)}"></i>${esc(s.name)}${lp && !C.hidden.has(i) ? ` <b class="lg-v">${(o.years ? s.fmt || o.yFmt : fmtOf(s))(lp[1])}</b>` : ""}</span>`; }).join("")}</div>`
     : (() => { const sv = series[0]; if (!sv || sv.pts.length < 2) return "";
-      const vals = sv.pts.map((p) => p[1]), hi = sv.pts.reduce((a, p) => (p[1] > a[1] ? p : a)), lo = sv.pts.reduce((a, p) => (p[1] < a[1] ? p : a)), f = fmtOf(sv);
-      const first = vals[0], last = vals[vals.length - 1], ch = first ? ((last - first) / Math.abs(first)) * 100 : null;
+      let hi = sv.pts[0], lo = sv.pts[0];
+      for (let i = 1; i < sv.pts.length; i++) { const p = sv.pts[i]; if (p[1] > hi[1]) hi = p; if (p[1] < lo[1]) lo = p; }
+      const f = fmtOf(sv), first = sv.pts[0][1], last = sv.pts[sv.pts.length - 1][1], ch = first ? ((last - first) / Math.abs(first)) * 100 : null;
       const when = o.years ? (ts) => yearOf(ts) : fDate;
       return `<div class="ch-stats"><span>Latest <b>${f(last)}</b></span><span>High <b>${f(hi[1])}</b> <span class="muted">${when(hi[0])}</span></span><span>Low <b>${f(lo[1])}</b> <span class="muted">${when(lo[0])}</span></span>${
         isNum(ch) && !o.invert ? `<span>Change in view <b class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "+" : ""}${fNum(ch, 0)}%</b></span>` : ""}</div>`; })();
   // same size as the chart, so the legend doesn't jump while lines are switched off and on
   if (all.length < 1) return rangeBtns + `<div class="empty ch-empty" style="aspect-ratio:${W}/${H}">Nothing to show — all lines are hidden. Click a name below to show it.</div>` + legend;
-  let x0 = Math.min(...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0]));
-  let y0 = Math.min(...all.map((p) => p[1])), y1 = Math.max(...all.map((p) => p[1]));
+  let x0 = rawX0, x1 = rawX1, y0 = rawY0, y1 = rawY1;
   if (o.years) { x0 -= YEAR_S / 2; x1 += YEAR_S / 2; }
   else if (x0 === x1) { x0 -= 86400 * 15; x1 += 86400 * 15; }
   if (y0 === y1) { y0 -= 1; y1 += 1; }
   if (o.yMin === null && o.yMax === null) {
     const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad;
-    if (all.every((p) => p[1] >= 0) && y0 < 0) y0 = 0;
+    if (allNonNeg && y0 < 0) y0 = 0;
   }
   if (o.yMin !== null) y0 = o.yMin;
   if (o.yMax !== null) y1 = Math.max(o.yMax, y0 + 1);
@@ -1183,20 +1343,19 @@ function chartInner(id) {
   const f = LOG ? (v) => symlog(v, lc) : (v) => v;
   let f0 = f(y0), f1 = f(y1);
   if (LOG) {
-    const lo = Math.min(...all.map((p) => p[1])), hi = Math.max(...all.map((p) => p[1]));
-    f0 = symlog(lo, lc); f1 = symlog(hi, lc);
+    f0 = symlog(rawY0, lc); f1 = symlog(rawY1, lc);
     if (f0 === f1) { f0 -= 1; f1 += 1; }
     const pad = (f1 - f0) * 0.08; f0 -= pad; f1 += pad;
-    if (lo >= 0 && f0 < 0) f0 = 0;
+    if (rawY0 >= 0 && f0 < 0) f0 = 0;
   }
   const Y = o.invert ? (v) => t + ((f(v) - f0) / (f1 - f0)) * (H - t - b) : (v) => t + (1 - (f(v) - f0) / (f1 - f0)) * (H - t - b);
-  C.geo = { x0, x1, l, r, W, H, t, b, X, Y, series, sm };
+  C.geo = { x0, x1, l, r, W, H, t, b, X, Y, series, sm, maxY: lastYr };
   let g = "";
   let yt = niceTicks(y0, y1, 6);
   if (o.yInt) { const step = Math.max(1, Math.ceil((y1 - y0) / 5)); yt = []; for (let v = Math.ceil(y0); v <= y1; v += step) yt.push(v); if (!yt.includes(1) && y0 <= 1) yt.unshift(1); }
   if (LOG) {
     // drop a gridline that would sit within 13px of one already kept (0 and the biggest values are kept first) so labels never overlap
-    const lo_ = Math.min(...all.map((p) => p[1])), hi_ = Math.max(...all.map((p) => p[1]));
+    const lo_ = rawY0, hi_ = rawY1;
     let cand = symlogTicks(lo_, hi_, lc).filter((v) => v >= lo_ - Math.abs(lo_) * 0.1 && v <= hi_ * 1.1 || v === 0);
     // a narrow range has few powers of ten in it: use round numbers between instead
     if (cand.filter((v) => v !== 0).length < 3) cand = niceTicks(lo_, hi_, 5);
@@ -1265,55 +1424,137 @@ function chartInner(id) {
   return rangeBtns + `<svg class="chart${LOG ? " is-log" : ""}" viewBox="0 0 ${W} ${H}" role="img">${g}${logTag}${lines}<g class="ch-hover"></g>
     <rect class="ch-hit" x="${l}" y="${t}" width="${W - l - r}" height="${H - t - b}" fill="transparent"/></svg>` + legend;
 }
-function chartNearest(id, clientX, svg) {
+function nearestPt(pts, target) {
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (pts[m][0] < target) lo = m; else hi = m;
+  }
+  return Math.abs(pts[lo][0] - target) <= Math.abs(pts[hi][0] - target) ? pts[lo] : pts[hi];
+}
+function chartNearest(id, clientX, svg, cachedRect) {
   const C = CHARTS[id], G = C && C.geo;
   if (!G) return null;
-  const rect = svg.getBoundingClientRect();
+  const rect = cachedRect || svg.getBoundingClientRect();
   const xs = ((clientX - rect.left) * G.W) / rect.width;
   const tx = G.x0 + ((xs - G.l) / (G.W - G.l - G.r)) * (G.x1 - G.x0);
   let best = null;
   for (const s of G.series) {
-    let lo = 0, hi = s.pts.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (s.pts[m][0] < tx) lo = m; else hi = m; }
-    const p = Math.abs(s.pts[lo][0] - tx) <= Math.abs(s.pts[hi][0] - tx) ? s.pts[lo] : s.pts[hi];
+    const p = nearestPt(s.pts, tx);
     if (!best || Math.abs(p[0] - tx) < Math.abs(best[0] - tx)) best = p;
   }
   if (!best) return null;
-  // every visible line's value at (or nearest to) that date
   const at = best[0];
   const rows = G.series.map((s) => {
-    let q = null;
-    for (const p of s.pts) if (!q || Math.abs(p[0] - at) < Math.abs(q[0] - at)) q = p;
+    const q = nearestPt(s.pts, at);
     return { s, p: q, exact: q && Math.abs(q[0] - at) < 86400 * 2 };
   }).filter((x) => x.p);
   return { at, rows, best };
 }
 const CHART_TIP = document.createElement("div");
 CHART_TIP.className = "ch-tip"; CHART_TIP.hidden = true; document.body.appendChild(CHART_TIP);
-document.addEventListener("mousemove", (e) => {
-  const svg = e.target.closest && e.target.closest(".chartbox svg");
-  if (!svg) { if (!CHART_TIP.hidden) { CHART_TIP.hidden = true; $$(".chartbox .ch-hover").forEach((h) => (h.innerHTML = "")); } return; }
-  const id = svg.closest(".chartbox").id, C = CHARTS[id], G = C && C.geo;
-  const n = chartNearest(id, e.clientX, svg);
+let CHART_RECT_SVG = null, CHART_RECT = null, CHART_RAF = 0, CHART_EV = null, CHART_ACTIVE_HOVER = null;
+function hideChartHover() {
+  if (!CHART_TIP.hidden) CHART_TIP.hidden = true;
+  if (CHART_ACTIVE_HOVER) {
+    if (CHART_ACTIVE_HOVER._line) CHART_ACTIVE_HOVER._line.style.display = "none";
+    if (CHART_ACTIVE_HOVER._dots) for (const d of CHART_ACTIVE_HOVER._dots) d.style.display = "none";
+    CHART_ACTIVE_HOVER = null;
+  }
+}
+function chartHoverDraw() {
+  CHART_RAF = 0;
+  const ev = CHART_EV;
+  if (!ev) return;
+  const { svg, clientX, clientY } = ev;
+  if (!svg || !svg.isConnected) { hideChartHover(); return; }
+  const box = svg.closest(".chartbox");
+  if (!box) { hideChartHover(); return; }
+  const id = box.id, C = CHARTS[id], G = C && C.geo;
+  if (!G) { hideChartHover(); return; }
+  if (CHART_RECT_SVG !== svg || !CHART_RECT) {
+    CHART_RECT = svg.getBoundingClientRect();
+    CHART_RECT_SVG = svg;
+  }
+  const n = chartNearest(id, clientX, svg, CHART_RECT);
   if (!n) return;
   const tipFmt = C.opts.tipFmt || C.opts.yFmt;
   const hx = G.X(n.at);
-  svg.querySelector(".ch-hover").innerHTML = `<line x1="${hx}" x2="${hx}" y1="${G.t}" y2="${G.H - G.b}" stroke="#18202f" stroke-opacity=".35" stroke-dasharray="3 3"/>` +
-    n.rows.filter((r) => r.exact).map((r) => `<circle cx="${G.X(r.p[0])}" cy="${G.Y(r.p[1])}" r="5" fill="${r.p[3] || r.s.color}" stroke="#fff" stroke-width="2"/>`).join("");
-  const yo = C.opts.years, ty = yo && yearOf(n.at), pm = yo && (C.opts.partialYears || {})[ty];
-  const isLast = yo && ty === Math.max(...G.series.flatMap((s) => s.pts.map((p) => yearOf(p[0]))));
-  const head = yo ? `${ty}${pm ? ` <span class="muted">· ${pm} of 12 months${isLast ? " so far" : " on record"}</span>` : ""}` : fDate(n.at);
-  CHART_TIP.innerHTML = `<div class="d">${head}${G.sm ? ' <span class="muted">· smoothed</span>' : ""}</div>` + n.rows.filter((r) => r.exact).map((r) =>
-    `<div class="r"><i style="background:${r.p[3] || r.s.color}"></i><span>${esc(r.s.name)}</span><b>${(r.s.fmt || tipFmt)(r.p[1])}</b></div>${r.p[2] ? `<div class="x">${esc(r.p[2])}</div>` : ""}`).join("") +
-    (n.best[4] ? `<div class="h">Click to open the race</div>` : "");
-  CHART_TIP.hidden = false;
-  const w = CHART_TIP.offsetWidth, h = CHART_TIP.offsetHeight;
-  let x = e.clientX + 16, y = e.clientY + 14;
-  if (x + w > window.innerWidth - 8) x = e.clientX - w - 16;
-  if (y + h > window.innerHeight - 8) y = e.clientY - h - 14;
+  const hover = svg.querySelector(".ch-hover");
+  if (CHART_ACTIVE_HOVER && CHART_ACTIVE_HOVER !== hover) {
+    if (CHART_ACTIVE_HOVER._line) CHART_ACTIVE_HOVER._line.style.display = "none";
+    if (CHART_ACTIVE_HOVER._dots) for (const d of CHART_ACTIVE_HOVER._dots) d.style.display = "none";
+  }
+  CHART_ACTIVE_HOVER = hover;
+  const exactRows = n.rows.filter((r) => r.exact);
+  if (hover) {
+    const NS = "http://www.w3.org/2000/svg";
+    let ln = hover._line;
+    if (!ln) {
+      ln = document.createElementNS(NS, "line");
+      ln.setAttribute("stroke", "#18202f");
+      ln.setAttribute("stroke-opacity", ".35");
+      ln.setAttribute("stroke-dasharray", "3 3");
+      hover.appendChild(ln);
+      hover._line = ln;
+      hover._dots = [];
+    }
+    ln.setAttribute("x1", hx); ln.setAttribute("x2", hx);
+    ln.setAttribute("y1", G.t); ln.setAttribute("y2", G.H - G.b);
+    ln.style.display = "";
+    const dots = hover._dots;
+    while (dots.length < exactRows.length) {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("r", "5"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "2");
+      hover.appendChild(c);
+      dots.push(c);
+    }
+    for (let k = 0; k < dots.length; k++) {
+      const c = dots[k];
+      if (k < exactRows.length) {
+        const r = exactRows[k];
+        c.setAttribute("cx", G.X(r.p[0]));
+        c.setAttribute("cy", G.Y(r.p[1]));
+        c.setAttribute("fill", r.p[3] || r.s.color);
+        c.style.display = "";
+      } else c.style.display = "none";
+    }
+  }
+  if (CHART_TIP._geo !== G || CHART_TIP._at !== n.at) {
+    CHART_TIP._geo = G; CHART_TIP._at = n.at;
+    const yo = C.opts.years, ty = yo && yearOf(n.at), pm = yo && (C.opts.partialYears || {})[ty];
+    const isLast = yo && ty === G.maxY;
+    const head = yo ? `${ty}${pm ? ` <span class="muted">· ${pm} of 12 months${isLast ? " so far" : " on record"}</span>` : ""}` : fDate(n.at);
+    CHART_TIP.innerHTML = `<div class="d">${head}${G.sm ? ' <span class="muted">· smoothed</span>' : ""}</div>` + exactRows.map((r) =>
+      `<div class="r"><i style="background:${r.p[3] || r.s.color}"></i><span>${esc(r.s.name)}</span><b>${(r.s.fmt || tipFmt)(r.p[1])}</b></div>${r.p[2] ? `<div class="x">${esc(r.p[2])}</div>` : ""}`).join("") +
+      (n.best[4] ? `<div class="h">Click to open the race</div>` : "");
+    CHART_TIP.hidden = false;
+    CHART_TIP._w = CHART_TIP.offsetWidth;
+    CHART_TIP._h = CHART_TIP.offsetHeight;
+  } else if (CHART_TIP.hidden) {
+    CHART_TIP.hidden = false;
+    CHART_TIP._w = CHART_TIP.offsetWidth;
+    CHART_TIP._h = CHART_TIP.offsetHeight;
+  }
+  const w = CHART_TIP._w || 0, h = CHART_TIP._h || 0;
+  let x = clientX + 16, y = clientY + 14;
+  if (x + w > window.innerWidth - 8) x = clientX - w - 16;
+  if (y + h > window.innerHeight - 8) y = clientY - h - 14;
   CHART_TIP.style.left = x + "px"; CHART_TIP.style.top = y + "px";
   svg.style.cursor = n.best[4] ? "pointer" : "crosshair";
+}
+document.addEventListener("mousemove", (e) => {
+  const svg = e.target.closest && e.target.closest(".chartbox svg");
+  if (!svg) {
+    CHART_EV = null;
+    if (CHART_RAF) { cancelAnimationFrame(CHART_RAF); CHART_RAF = 0; }
+    hideChartHover();
+    return;
+  }
+  CHART_EV = { svg, clientX: e.clientX, clientY: e.clientY };
+  if (!CHART_RAF) CHART_RAF = requestAnimationFrame(chartHoverDraw);
 });
+window.addEventListener("resize", () => { CHART_RECT = null; CHART_RECT_SVG = null; });
 document.addEventListener("click", (e) => {
   const lg = e.target.closest(".chartbox [data-lg]"), rg = e.target.closest(".chartbox [data-chrange]");
   const box = e.target.closest(".chartbox");
@@ -1505,8 +1746,8 @@ document.addEventListener("mouseover", (e) => {
   const key = m[1] + "/" + m[2], x = e.clientX, y = e.clientY;
   CARD_TIMER = setTimeout(async () => {
     try {
-      let d = CARD_CACHE.get(key);
-      if (d === undefined) { d = await api("card/" + key); CARD_CACHE.set(key, d); }
+      let d = lruGet(CARD_CACHE, key);
+      if (d === undefined) { d = await api("card/" + key); lruSet(CARD_CACHE, key, d, 200); }
       if (CARD_FOR !== a || !d) return;
       CARD.innerHTML = cardHtml(m[1], d) + `<div class="hint">Click to open · <a href="#" data-cards-off>turn off hover cards</a></div>`;
       CARD.hidden = false; placePop(CARD, x, y);
@@ -1532,21 +1773,35 @@ CARD.addEventListener("click", (e) => {
     hideCard(); if ((parseHash().parts[0] || "") === "settings") render();
   }
 });
-window.addEventListener("scroll", () => { TIP.hidden = true; TIP_FOR = null; hideCard(); }, true);
-window.addEventListener("hashchange", () => { TIP.hidden = true; hideCard(); CHART_TIP.hidden = true; });
+window.addEventListener("scroll", () => { TIP.hidden = true; TIP_FOR = null; hideCard(); CHART_RECT = null; CHART_RECT_SVG = null; }, { capture: true, passive: true });
+window.addEventListener("hashchange", () => { TIP.hidden = true; hideCard(); hideChartHover(); vzHide(); });
 document.addEventListener("mousedown", () => { TIP.hidden = true; TIP_FOR = null; clearTimeout(TIP_TIMER); });
 
 // ------------------------------------------------------------------ horse photos: a gallery per horse; the main one shows at the top of its page and small in lists
 const ICON_PHOTO = `<svg class="ic-ph" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="6.5" r="1.3" fill="currentColor"/><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
-let HORSE_PICS = null, HORSE_PICS_DB = null;
-async function loadHorsePics(force) {
+let HORSE_PICS = null, HORSE_PICS_DB = null, HORSE_PICS_PROM = null, HORSE_PICS_VER = 0, HORSE_PICS_SIG = "", STATUS_VER = 0;
+function loadHorsePics(force, pendingDb) {
   const db = (STATUS && STATUS.db && STATUS.db.id) || "";
-  if (!force && HORSE_PICS && HORSE_PICS_DB === db) return;
-  try { HORSE_PICS = await (await fetch("/api/horse_pics")).json(); } catch (e) { HORSE_PICS = {}; }
-  HORSE_PICS_DB = db;
+  if (!force && HORSE_PICS && HORSE_PICS_DB === db) return Promise.resolve(HORSE_PICS);
+  if (!force && HORSE_PICS_PROM) return HORSE_PICS_PROM;
+  const verAtStart = STATUS_VER;
+  const p = fetch("/api/horse_pics")
+    .then((r) => r.json())
+    .catch(() => ({}))
+    .then((data) => {
+      const next = data || {};
+      const sig = JSON.stringify(next);
+      if (sig !== HORSE_PICS_SIG) { HORSE_PICS_SIG = sig; HORSE_PICS_VER++; }
+      HORSE_PICS = next;
+      HORSE_PICS_DB = pendingDb && STATUS_VER === verAtStart ? null : ((STATUS && STATUS.db && STATUS.db.id) || "");
+      if (HORSE_PICS_PROM === p) HORSE_PICS_PROM = null;
+      return HORSE_PICS;
+    });
+  HORSE_PICS_PROM = p;
+  return p;
 }
 // (16.18) every minute: pictures the game has exported since come in (the viewer brings them in when asked for the list)
-setInterval(() => { if (!document.hidden && HORSE_PICS) loadHorsePics(true).catch(() => {}); }, 60000);
+setInterval(() => { if (document.hidden) return; if (HORSE_PICS) loadHorsePics(true).catch(() => {}); }, 60000);
 // {main, banner} per horse (older versions stored just the profile photo's address)
 const horsePicRec = (id) => { const v = HORSE_PICS && HORSE_PICS[String(id)]; return !v ? null : typeof v === "string" ? { main: v, banner: null } : v; };
 const horsePic = (id) => (horsePicRec(id) || {}).main || null;
@@ -1616,7 +1871,7 @@ async function galleryDraw(ov, g) {
     const navs = $$(".gal-nav", body);
     const sync = () => { const over = strip.scrollWidth > strip.clientWidth + 2;
       navs.forEach((n) => { n.hidden = !over; }); if (over) { navs[0].disabled = strip.scrollLeft <= 2; navs[1].disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2; } };
-    strip.addEventListener("scroll", sync);
+    strip.addEventListener("scroll", sync, { passive: true });
     strip.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && strip.scrollWidth > strip.clientWidth) { e.preventDefault(); strip.scrollLeft += e.deltaY; } }, { passive: false });
     requestAnimationFrame(sync);
     $$("img", strip).forEach((im) => im.addEventListener("load", sync));
@@ -1700,7 +1955,7 @@ function bvSave(box, v) {
     if (!r.ok) { $(".bv-saved", box).textContent = "Couldn't save"; return; }
     $(".bv-saved", box).textContent = "✓ Saved";
     await loadHorsePics(true);
-    CARD_CACHE.clear();
+    apiCacheClear(); CARD_CACHE.clear();
     if (kind === "main") {      // the profile photo shows on the page behind: redraw it where it is
       APP.dataset.keep = "1";
       const y = window.scrollY;
@@ -1748,7 +2003,7 @@ document.addEventListener("pointerdown", (e) => {
 async function galleryChanged(ov, g) {
   await galleryDraw(ov, g || undefined);
   await loadHorsePics(true);
-  CARD_CACHE.clear();
+  apiCacheClear(); CARD_CACHE.clear();
   APP.dataset.keep = "1";
   const y = window.scrollY;
   await render();
@@ -1869,7 +2124,7 @@ async function githubVersions() {
   if (j.error) { list.innerHTML = `<div class="err">${esc(j.error)}</div>`; return; }
   if (!j.releases.length) { list.innerHTML = `<p class="muted">No versions published yet.</p>`; return; }
   list.innerHTML = j.releases.map((r) => `<div class="gh-v${r.current ? " is-cur" : ""}">
-      <div class="gh-vh"><div><b>${esc(r.version)}</b> <span class="muted small">${r.published ? esc(new Date(r.published).toLocaleDateString()) : ""}</span>
+      <div class="gh-vh"><div><b>${esc(r.version)}</b> <span class="muted small">${r.published ? esc(DTF_DEF_DATE.format(new Date(r.published))) : ""}</span>
         <div class="small">${esc(String(r.name || "").replace(/^HRM Viewer [\d.]+ — /, ""))}</div></div>
         <div>${r.current ? '<span class="gh-cur">You have this</span>' : `<button class="btn sm${r.newer ? " primary" : ""}" data-gh-pick="${esc(r.version)}" data-older="${r.newer ? "" : "1"}">${r.newer ? "Update to this" : "Go back to this"}</button>`}
         <button class="btn sm" data-gh-fold>Changes</button></div></div>
@@ -1925,7 +2180,7 @@ document.addEventListener("click", async (e) => {
 });
 // check when the viewer opens, then every 6 hours while it's open
 setTimeout(() => githubCheck(false), 2500);
-setInterval(() => githubCheck(false), 6 * 3600 * 1000);
+setInterval(() => { if (!document.hidden) githubCheck(false); }, 6 * 3600 * 1000);
 
 // the Quick Guide (PDF) in a large pop-up inside the viewer
 document.addEventListener("click", (e) => {
@@ -1997,7 +2252,7 @@ function clientSort(th, force) {
     if (groups.length && (tr.cells.length === 1 && first && first.colSpan > 1)) groups[groups.length - 1].push(tr);
     else groups.push([tr]);
   }
-  const cellKey = (td) => (!td ? sortKey("") : td.dataset.sv !== undefined ? (td.dataset.sv === "" ? { k: null } : { k: +td.dataset.sv, num: true }) : sortKey(td.innerText || td.textContent));      // textContent: a table not on screen yet
+  const cellKey = (td) => (!td ? sortKey("") : td.dataset.sv !== undefined ? (td.dataset.sv === "" ? { k: null } : { k: +td.dataset.sv, num: true }) : sortKey(td.textContent || ""));
   const keyed = groups.map((g, i) => ({ g, i, key: cellKey(g[0].cells[col]) }));
   const nonEmpty = keyed.filter((x) => x.key.k !== null), numeric = nonEmpty.length && nonEmpty.filter((x) => x.key.num).length >= nonEmpty.length * 0.6;
   const prev = th.dataset.cdir;
@@ -2013,10 +2268,12 @@ function clientSort(th, force) {
     if (va === null && vb === null) return a.i - b.i;
     if (va === null) return 1;
     if (vb === null) return -1;
-    const c = numeric ? va - vb : va.localeCompare(vb, undefined, { numeric: true });
+    const c = numeric ? va - vb : NUM_COLLATOR.compare(va, vb);
     return (dir === "asc" ? c : -c) || a.i - b.i;
   });
-  keyed.forEach((x) => x.g.forEach((tr) => tbody.appendChild(tr)));
+  const frag = document.createDocumentFragment();
+  for (const x of keyed) for (const tr of x.g) frag.appendChild(tr);
+  tbody.appendChild(frag);
   // "show latest" lists: the first few rows stay visible after sorting
   const box = table.closest(".expand");
   if (box) { const shown = [...tbody.rows].filter((r) => !r.classList.contains("more-row")).length; [...tbody.rows].forEach((r, i) => r.classList.toggle("more-row", i >= shown)); }
@@ -2042,7 +2299,7 @@ document.addEventListener("click", (e) => {
 // ------------------------------------------------------------------ list pages (shared)
 async function listPage(cfg, route) {
   const q = route.q;
-  const data = await api(cfg.endpoint + "?" + new URLSearchParams(withSize(q)));
+  const data = cfg.data || await api(cfg.endpoint + "?" + new URLSearchParams(withSize(q)));
   const sort = q.sort || cfg.defaultSort, dir = q.dir || (cfg.ascDefault && cfg.ascDefault.includes(sort) ? "asc" : "desc");
   const expUrl = cfg.exportName ? `/api/export/${cfg.exportName}` : ["horses", "races", "stables", "people", "courses", "meetings"].includes(cfg.endpoint) ? `/api/export/list/${cfg.endpoint}` : null;
   const exp = expUrl ? `<a class="btn btn-csv" href="${expUrl}?${new URLSearchParams(q)}" download data-tip="Download every matching row (all pages, with your filters and sort) as a spreadsheet (CSV) file">${ICON_DL}Export CSV</a>` : "";
@@ -2301,12 +2558,12 @@ async function homePage() {
   html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>Stored database</h2></div><div class="grid cols-2"><div>${kv([
     ["Save", esc(m.player_name || "—")],
     ["Last loaded from", esc(m.source_path || m.source || "—")],
-    ["Last loaded on", m.loaded_at ? new Date(m.loaded_at * 1000).toLocaleString("en-NZ") : "—"],
+    ["Last loaded on", m.loaded_at ? DTF_NZ_STD.format(new Date(m.loaded_at * 1000)) : "—"],
     ["Size", isNum(m.file_size) ? (m.file_size / 1048576).toFixed(0) + " MB" : "—"],
     ["Contents", `${fNum(Object.keys(counts).length)} tables, ${fNum(totalRows)} rows · <a href="#/tables">browse all tables</a>`],
     remText ? ["Kept after the game removed them", remText] : null,
   ])}</div><div>${hist.length ? table([
-    { h: "Loaded on", cls: "nowrap", f: (r) => new Date(r.loaded_at * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) },
+    { h: "Loaded on", cls: "nowrap", f: (r) => DTF_NZ_DT.format(new Date(r.loaded_at * 1000)) },
     { h: "Game date of file", cls: "nowrap", f: (r) => fDate(r.file_game_date) },
     { h: "How", f: (r) => esc(modeLabel[r.mode] || r.mode) },
     { h: "Older records kept", cls: "num", f: (r) => (r.mode === "fresh" ? "—" : fNum(r.kept)) },
@@ -2319,7 +2576,7 @@ async function homePage() {
 // Kept with each database by the viewer (not in the game), so they survive loading a newer save into it.
 let NOTES = { tags: [], items: {} };
 async function loadNotes() {
-  try { const d = await api("notes"); NOTES = { tags: d.tags || [], items: d.items || {} }; } catch (e) { NOTES = { tags: [], items: {} }; }
+  try { const d = await api("notes", { noAbort: true }); NOTES = { tags: d.tags || [], items: d.items || {} }; } catch (e) { NOTES = { tags: [], items: {} }; }
   return NOTES;
 }
 const noteOf = (id) => NOTES.items["horse:" + id] || null;
@@ -2357,6 +2614,7 @@ async function notesPost(path, body) {
   let j = {};
   try { j = await r.json(); } catch (e) { /* below */ }
   if (!r.ok) throw new Error(j.error || "Couldn't save it.");
+  apiCacheClear();
   return j;
 }
 async function saveHorseNote(id, patch) {
@@ -2414,7 +2672,7 @@ const pickedColour = (root) => { const on = root && $(".tc-pick .nt-c.on", root)
 // ------------------------------------------------------------------ a horse's tags and notes log (right-hand side of its Fans, sponsors & notes tab)
 const noteLog = (it) => ((it && it.log) || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0));
 const latestNote = (it) => noteLog(it)[0] || null;
-const fWhen = (t) => (isNum(t) ? new Date(t * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const fWhen = (t) => (isNum(t) ? DTF_NZ_DT12.format(new Date(t * 1000)) : "");
 function horseTagsPanel(id) {
   const it = noteOf(id) || {}, on = new Set(it.tags || []);
   const chips = NOTES.tags.map((t) => `<button class="tg-tog ${tagCol(t)}${on.has(t.id) ? " on" : ""}" data-hn-tag="${esc(t.id)}" aria-pressed="${on.has(t.id)}">${tagIc(t.icon || "tag")}${esc(t.name)}</button>`).join("");
@@ -2668,7 +2926,7 @@ async function horseTrainingPage(id) {
   html += panel("Yearly schedule", sc ? `<b>${esc(sc.name)}</b><div class="small muted" style="margin-top:4px">${esc(sc.about || "")}</div>
       ${tiles([["Preparation", `${fNum(sc.pre)} days`, "before a race"], ["Recovery", `${fNum(sc.recovery)} days`, "after a race"]])}` : '<div class="empty">No yearly schedule.</div>');
   html += panel("Race plan", p ? `<div style="margin-bottom:8px"><b>${esc(p.name)}</b>${p.since ? ` <span class="muted small">since ${fDate(p.since)}</span>` : ""}</div>` + table([
-      { h: "#", cls: "num", f: (r) => fNum(r.n) }, { h: "Month", f: (r) => (r.month ? new Date(2000, r.month - 1, 1).toLocaleString("en-NZ", { month: "long" }) : "—") },
+      { h: "#", cls: "num", f: (r) => fNum(r.n) }, { h: "Month", f: (r) => (r.month ? MONTHS_LONG[r.month - 1] || "—" : "—") },
       { h: "Races", f: (r) => [r.grades ? esc(r.grades) : "", r.surface ? esc(r.surface) : "", r.dmin || r.dmax ? `${r.dmin ? fDist(r.dmin) : ""}–${r.dmax ? fDist(r.dmax) : ""}` : "", r.purse ? `purse ${fMoneyShort(r.purse)}+` : "", r.countries ? esc(r.countries) : ""].filter(Boolean).join(" · ") || "Any" },
       { h: "How", f: (r) => esc(nice(r.kind)) },
     ], p.legs || [], { empty: "No steps." }) : '<div class="empty">This horse has no race plan.</div>', p && p.legs ? `${p.legs.length} step${p.legs.length === 1 ? "" : "s"}` : "");
@@ -2772,7 +3030,7 @@ async function jockeySeasonPage(route) {
     const mx = Math.max(...s.months.map((m) => m.rides), 1);
     html += `<div style="margin-top:16px">${panel("Month by month", `<div class="ms-bars">${s.months.map((m) => `<div class="ms-m" data-tip="${fNum(m.rides)} rides · ${fNum(m.wins)} wins">
       <div class="ms-col"><i class="r" style="height:${100 * m.rides / mx}%"></i><i class="w" style="height:${100 * m.wins / mx}%"></i></div>
-      <span>${new Date(2000, m.month - 1, 1).toLocaleString("en-NZ", { month: "short" })}</span></div>`).join("")}</div>
+      <span>${MONTHS[m.month - 1] || ""}</span></div>`).join("")}</div>
       <div class="small muted" style="margin-top:6px"><span class="ms-key r"></span> rides <span class="ms-key w"></span> wins</div>`)}</div>`;
   }
   html += `<div class="grid cols-2" style="margin-top:16px">${panel(`Booked rides <span class="muted small">${fNum((s.upcoming || []).length)}</span>`, table([
@@ -2947,6 +3205,7 @@ document.addEventListener("change", async (e) => {
     const r = await fetch("/api/notes/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data, mode: $("#nb-replace").checked ? "replace" : "merge" }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Couldn't bring that back.");
+    apiCacheClear();
     await loadNotes();
     st.textContent = `Done: ${fNum(j.notes_added)} note${j.notes_added === 1 ? "" : "s"} added from ${fNum(j.horses)} horse${j.horses === 1 ? "" : "s"}.`;
   } catch (er) { st.textContent = er instanceof SyntaxError ? "That isn't an HRM Viewer notes backup." : er.message; }
@@ -3025,6 +3284,7 @@ function horsePed3(d) {
   return panel("Pedigree", chart, `<a href="#/horse/${h.horse_horse_id}/pedigree">Full pedigree</a>`, "compact");
 }
 async function horsePage(id) {
+  const runnerBaseP = api(`runner?horse=${id}`).catch((err) => ({ _err: err }));
   const d = await api("horse/" + id);      // (16.9.1: no longer asks for horse_more, which this tab doesn't show)
   const h = d.horse;
   const res = d.results || [];
@@ -3082,10 +3342,19 @@ async function horsePage(id) {
   const next = ent[0];
   let fg = "";
   try {
-    const f = await api(`runner?horse=${h.horse_horse_id}` + (next ? `&race=${next.race_id}` : ""));
+    let f;
+    if (!next && String(h.horse_horse_id) === String(id)) {
+      f = await runnerBaseP;
+      if (f && f._err) throw f._err;
+    } else {
+      f = await api(`runner?horse=${h.horse_horse_id}` + (next ? `&race=${next.race_id}` : ""));
+    }
     if (f) fg = panel("Form guide", `<div class="rpanel hp">${renderRunnerPanel(f, { noRuns: true, noPeople: true, condLabel: "next start's conditions", byDistance: res })}</div>`,
       next ? `For next start: ${L.race(next.race_id, next.race_name)} · ${fDate(next.race_time)}` : "Career summary");
-  } catch (err) { fg = panel("Form guide", `<div class="err-box">${esc(err.message)}</div>`); }
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+    fg = panel("Form guide", `<div class="err-box">${esc(err.message)}</div>`);
+  }
   if (fg) html += `<div style="margin-top:16px">${fg}</div>`;
 
   // the last five starts; every start, and the horse's trials, are on the Races & trials tab (16.7.11)
@@ -3655,7 +3924,7 @@ function bindRunnerToggles(root) {
       panel.dataset.loaded = "1";
       panel.innerHTML = '<div class="muted" style="padding:8px">Loading form…</div>';
       try { panel.innerHTML = renderRunnerPanel(await api(`runner?race=${panel.dataset.race}&horse=${panel.dataset.horse}`)); }
-      catch (err) { panel.innerHTML = `<div class="err-box">${esc(err.message)}</div>`; panel.dataset.loaded = ""; }
+      catch (err) { if (err && err.name === "AbortError") { panel.dataset.loaded = ""; return; } panel.innerHTML = `<div class="err-box">${esc(err.message)}</div>`; panel.dataset.loaded = ""; }
     }
   });
 }
@@ -4901,9 +5170,11 @@ function tcInit() {
   });
   // drag to pan
   let drag = null;
+  if (!PAGE_AC) PAGE_AC = new AbortController();
+  const sig = { signal: PAGE_AC.signal };
   wrap.addEventListener("pointerdown", (e) => { if (e.target.closest("a, button")) return; drag = { x: e.clientX, y: e.clientY, l: wrap.scrollLeft, t: wrap.scrollTop }; wrap.classList.add("dragging"); });
-  window.addEventListener("pointermove", (e) => { if (!drag) return; wrap.scrollLeft = drag.l - (e.clientX - drag.x); wrap.scrollTop = drag.t - (e.clientY - drag.y); });
-  window.addEventListener("pointerup", () => { drag = null; wrap.classList.remove("dragging"); });
+  window.addEventListener("pointermove", (e) => { if (!drag) return; wrap.scrollLeft = drag.l - (e.clientX - drag.x); wrap.scrollTop = drag.t - (e.clientY - drag.y); }, sig);
+  window.addEventListener("pointerup", () => { drag = null; wrap.classList.remove("dragging"); }, sig);
 }
 
 document.addEventListener("click", (e) => {
@@ -4954,8 +5225,11 @@ const famAge = (b, d) => (isNum(b) ? Math.floor(((d || (STATUS && STATUS.meta &&
 const DYN_CACHE = new Map();
 function dynastyData(id) {
   const key = id + ":" + ((STATUS && STATUS.meta && STATUS.meta.loaded_at) || "");
-  if (!DYN_CACHE.has(key)) DYN_CACHE.set(key, api("dynasty/" + id).catch((e) => { DYN_CACHE.delete(key); throw e; }));
-  return DYN_CACHE.get(key);
+  const hit = lruGet(DYN_CACHE, key);
+  if (hit !== undefined) return hit;
+  const p = api("dynasty/" + id).catch((e) => { DYN_CACHE.delete(key); throw e; });
+  lruSet(DYN_CACHE, key, p, 200);
+  return p;
 }
 
 // ------------------------------------------------------------------ Lifespans tab: the person and their ancestors on one time line
@@ -5266,9 +5540,11 @@ function dtInit() {
     setZ(v === 0 ? Math.min(1, (wrap.clientWidth - 8) / inner.offsetWidth) : z * (v > 0 ? 1.2 : 1 / 1.2));
   });
   let drag = null;
+  if (!PAGE_AC) PAGE_AC = new AbortController();
+  const sig = { signal: PAGE_AC.signal };
   wrap.addEventListener("pointerdown", (e) => { if (e.target.closest("a, button")) return; drag = { x: e.clientX, y: e.clientY, l: wrap.scrollLeft, t: wrap.scrollTop }; wrap.classList.add("dragging"); });
-  window.addEventListener("pointermove", (e) => { if (!drag) return; wrap.scrollLeft = drag.l - (e.clientX - drag.x); wrap.scrollTop = drag.t - (e.clientY - drag.y); });
-  window.addEventListener("pointerup", () => { drag = null; wrap.classList.remove("dragging"); });
+  window.addEventListener("pointermove", (e) => { if (!drag) return; wrap.scrollLeft = drag.l - (e.clientX - drag.x); wrap.scrollTop = drag.t - (e.clientY - drag.y); }, sig);
+  window.addEventListener("pointerup", () => { drag = null; wrap.classList.remove("dragging"); }, sig);
 }
 
 // ------------------------------------------------------------------ horse / person awards tab
@@ -5475,14 +5751,19 @@ document.addEventListener("click", (e) => {
   const s = e.target.closest("[data-hm-show]");
   if (s) { const p = s.closest(".panel"); p.querySelectorAll("[data-hm-show]").forEach((x) => x.classList.toggle("on", x === s)); hmApply(p); }
 });
-document.addEventListener("input", (e) => { const f = e.target.closest(".hm-filter"); if (f) hmApply(f.closest(".panel")); });
+const hmApplyDebounced = debounce(hmApply, 100);
+document.addEventListener("input", (e) => { const f = e.target.closest(".hm-filter"); if (f) hmApplyDebounced(f.closest(".panel")); });
 
 // ------------------------------------------------------------------ people
 let LANGS = null;
 async function peoplePage(route) {
-  if (!LANGS) LANGS = (await api("people?meta=1&lang=__none__").catch(() => ({}))).languages || [];
+  const [langsRes, data] = await Promise.all([
+    LANGS ? Promise.resolve(null) : api("people?meta=1&lang=__none__").catch(() => ({})),
+    api("people?" + new URLSearchParams(withSize(route.q))),
+  ]);
+  if (!LANGS) LANGS = (langsRes && langsRes.languages) || [];
   return listPage({
-    title: "People", noun: "people", endpoint: "people", defaultSort: "fame", ascDefault: ["name"],
+    title: "People", noun: "people", endpoint: "people", defaultSort: "fame", ascDefault: ["name"], data,
     filters: (q) => searchBox(q, "Search people") + statusSeg("person", q, "alive") +
       select("role", q, [["", "Any role"], ["Jockey", "Jockeys"], ["Trainer", "Trainers"], ["Head trainer", "Head trainers"], ["Manager", "Managers"], ["Assistant manager", "Assistant managers"], ["Scout", "Scouts"], ["Stablehand", "Stablehands"]]) +
       (LANGS && LANGS.length ? select("lang", q, [["", "Any language"]].concat(LANGS.map((l) => [l, "Speaks " + l]))) : ""),
@@ -5773,19 +6054,47 @@ document.addEventListener("click", (e) => {
 const NEWS_KICK = { HORSE_SALE: "Sale", AUCTION_WIN: "Auction", STABLE_DEAL: "Deal", HIRE_STAFF: "Hired", FIRE_STAFF: "Let go", STAFF_RESIGNATION: "Resigned",
   HORSE_DEATH: "Death", HORSE_INJURY: "Injury", HORSE_ILLNESS: "Illness", DISASTER: "Disaster", HORSE_BIRTH: "Foal", AWARD_RECEIVED: "Award", TRADE_OFFER_ACCEPTED: "Trade" };
 // a story's words with the people, horses and stables it names turned into links
+const NEWS_BARE_RE = /^(?:†\s*|\([A-Z]{1,3}\)\s*)+/;
+const newsBare = (n) => n.replace(NEWS_BARE_RE, "").trim();
+const NEWS_IDX = new WeakMap();
+function newsNameIndex(N) {
+  let idx = NEWS_IDX.get(N);
+  if (idx) return idx;
+  idx = {};
+  for (const kind of Object.keys(N)) {
+    const exact = new Map(), bare = new Map();
+    const tbl = N[kind];
+    if (tbl && typeof tbl === "object") {
+      for (const [id, name] of Object.entries(tbl)) {
+        const numId = +id;
+        if (!exact.has(name)) exact.set(name, numId);
+        const b = newsBare(name);
+        if (!bare.has(b)) bare.set(b, numId);
+      }
+    }
+    idx[kind] = { exact, bare };
+  }
+  NEWS_IDX.set(N, idx);
+  return idx;
+}
+function newsFindId(N, kind, name) {
+  const m = newsNameIndex(N)[kind];
+  if (!m) return null;
+  const id = m.exact.get(name);
+  if (id !== undefined) return id;
+  const b = m.bare.get(name);
+  return b !== undefined ? b : null;
+}
 function newsText(e, N) {
   let t = e.text || "";
   const found = [];
   const add = (kind, id) => { const n = id && N[kind] && N[kind][String(id)]; if (n && !found.some((f) => f[0] === n)) found.push([n, kind, id]); };
   add(e.at, e.a); add(e.bt, e.b);
-  // a horse's name in the story is the one it had then: without the marks the game adds later (†, (I), (F)…)
-  const bare = (n) => n.replace(/^(?:†\s*|\([A-Z]{1,3}\)\s*)+/, "").trim();
-  // horses and stables the story names only in its words
   for (const [kind, name] of e.refs || []) {
-    const hit = Object.entries(N[kind] || {}).find(([, n]) => n === name) || Object.entries(N[kind] || {}).find(([, n]) => bare(n) === name);
-    if (hit) add(kind, +hit[0]);
+    const id = newsFindId(N, kind, name);
+    if (id !== null) add(kind, id);
   }
-  const inText = (n) => (t.includes(n) ? n : t.includes(bare(n)) ? bare(n) : null);
+  const inText = (n) => (t.includes(n) ? n : t.includes(newsBare(n)) ? newsBare(n) : null);
   // the people in a short story ("Went drinking together") are named before it
   if (found.length && !found.some(([n]) => inText(n))) t = found.map((f) => f[0]).join(" and ") + ": " + t.charAt(0).toLowerCase() + t.slice(1);
   found.sort((a, b) => b[0].length - a[0].length);
@@ -5836,7 +6145,7 @@ async function newsPage(route) {
   const nm = (kind, id) => (name(kind, id) ? L[kind](id, name(kind, id)) : "");
   const base = "#/news" + (tab === "headlines" ? "" : "/" + tab);
   const qs = (o, b = base) => { const u = new URLSearchParams(o).toString(); return b + (u ? "?" + u : ""); };
-  const long = new Date(d.to * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const long = DTF_GB_LONG.format(new Date(d.to * 1000));
   const yr = new Date(d.to * 1000).getUTCFullYear(), no = Math.floor((d.to - Date.UTC(yr, 0, 1) / 1000) / 86400) + 1;
   const edition = { day: "Daily edition", week: "Weekly edition", month: "Monthly edition", year: "Yearly review", days: "Special edition", custom: "Special edition" }[d.span] || "";
   const tabs = [["headlines", "Front page", "#/news"], ["lists", "Results & lists", "#/news/lists"], ["stats", "Stats", "#/news/stats"], ["following", "Following", "#/news/following"], ["sires", "Stallions", "#/news/sires"]];
@@ -5860,7 +6169,7 @@ const NEWS_SPAN = { day: ["Day", "Previous day", "Next day"], week: ["Week", "Pr
 function newsPeriodLabel(d) {
   const to = fDate(d.to), from = fDate(d.from + 1), dt = new Date(d.to * 1000);
   const so = d.partial ? " (so far)" : "";
-  const month = dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const month = DTF_GB_MONTH.format(dt);
   return { day: to, week: `Week ending ${to}`, month: month + so, year: dt.getUTCFullYear() + so,
     days: d.latest ? `Last ${fNum(d.n)} day${d.n === 1 ? "" : "s"} (${from} – ${to})` : `${fNum(d.n)} day${d.n === 1 ? "" : "s"}: ${from} – ${to}`, custom: `${from} – ${to}` }[d.span] || to;
 }
@@ -6125,7 +6434,16 @@ function newsHeadlines(d, N, name, nm, listsHref) {
         `${r.purse ? ` The race was worth ${fMoney(r.purse)}.` : ""}` };
   };
   const ev = (e, o) => ({ key: e.type + e.date + (e.text || ""), date: e.date, lede: newsText(e, N) + ".", ...o });
-  const horseId = (e) => (e.at === "horse" ? e.a : null) || (e.refs || []).filter(([k]) => k === "horse").map(([, n]) => +((Object.entries(N.horse || {}).find(([, x]) => x === n || x.replace(/^(?:†\s*|\([A-Z]{1,3}\)\s*)+/, "") === n) || [])[0] || 0))[0] || null;
+  const horseId = (e) => {
+    if (e.at === "horse" && e.a) return e.a;
+    for (const [k, n] of e.refs || []) {
+      if (k === "horse") {
+        const id = newsFindId(N, "horse", n);
+        if (id) return id;
+      }
+    }
+    return null;
+  };
   // the lead: the richest Group race (or the dearest sale in a quiet week)
   const lead = R[0] ? race(R[0], true) : null;
   if (lead) used.add(lead.key);
@@ -6251,7 +6569,7 @@ document.addEventListener("scroll", (e) => {
   car.querySelectorAll(".gz-car-dots button").forEach((b, k) => b.classList.toggle("on", k === i));
   const lab = car.querySelector(".gz-car-n");
   if (lab) lab.textContent = `${i + 1} / ${tr.children.length}`;
-}, true);
+}, { capture: true, passive: true });
 ["wheel", "touchstart", "pointerdown"].forEach((t) => document.addEventListener(t, (e) => {
   const car = e.target.closest && e.target.closest(".gz-car");
   if (car && (t !== "wheel" || Math.abs(e.deltaX) > Math.abs(e.deltaY))) car.dataset.stop = "1";
@@ -6358,6 +6676,7 @@ function courseHead(d, on) {
 }
 async function courseTabPage(route) {
   const id = route.parts[1], on = route.parts[2];
+  if (!on) return coursePage(id);
   if (on === "upcoming" || on === "results") return courseRacesPage(route);
   if (on === "finances") return courseFinancePage(route);
   if (on === "trials") return courseTrialsPage(route);
@@ -6368,10 +6687,13 @@ async function courseTabPage(route) {
 }
 async function courseRacesPage(route) {
   const id = route.parts[1], upcoming = route.parts[2] === "upcoming";
-  const d = await api("course/" + id);
   const q = { ...route.q, course: id, when: upcoming ? "upcoming" : "past" };
+  const [d, data] = await Promise.all([
+    api("course/" + id),
+    api("races?" + new URLSearchParams(withSize(q))),
+  ]);
   return listPage({
-    title: upcoming ? "Upcoming races" : "Results", noun: "races", endpoint: "races", defaultSort: "date", ascDefault: ["name"], noHead: true, head: courseHead(d, upcoming ? "upcoming" : "results"),
+    title: upcoming ? "Upcoming races" : "Results", noun: "races", endpoint: "races", defaultSort: "date", ascDefault: ["name"], noHead: true, head: courseHead(d, upcoming ? "upcoming" : "results"), data,
     filters: (q) => searchBox(q, "Search races") +
       select("type", q, [["", "Any type"], ["G1", "Group 1"], ["G2", "Group 2"], ["G3", "Group 3"], ["listed", "Listed"], ["stakes", "Stakes"], ["open", "Open"], ["allowance", "Allowance"], ["juvenile", "Juvenile"], ["maiden", "Maiden"]]),
     cols: [
@@ -6475,30 +6797,56 @@ function vzTipHtml(d, i) {
   if (d.total) h += `<div class="r t"><i></i><span>${esc(d.total)}</span><b>${esc(d.tip(total))}</b></div>`;
   return h;
 }
+let VZ_TIP = null, VZ_RAF = 0, VZ_EV = null, VZ_LAST_EL = null, VZ_W = 0, VZ_H = 0;
 function vzTip() {
-  let t = document.querySelector(".vz-tip");
-  if (!t) { t = document.createElement("div"); t.className = "vz-tip"; document.body.appendChild(t); }
-  return t;
+  if (!VZ_TIP) {
+    VZ_TIP = document.createElement("div");
+    VZ_TIP.className = "vz-tip";
+    document.body.appendChild(VZ_TIP);
+  }
+  return VZ_TIP;
+}
+function vzHide() {
+  if (VZ_RAF) { cancelAnimationFrame(VZ_RAF); VZ_RAF = 0; }
+  VZ_EV = null;
+  if (VZ_TIP && VZ_TIP.style.display !== "none") {
+    VZ_TIP.style.display = "none";
+    VZ_LAST_EL = null;
+  }
 }
 function vzShow(el, x, y) {
   const d = VZ.get(el.dataset.vz);
   if (!d) return;
   const t = vzTip();
-  t.innerHTML = vzTipHtml(d, +el.dataset.i);
-  t.style.display = "block";
-  const r = t.getBoundingClientRect();
-  t.style.left = Math.min(window.innerWidth - r.width - 8, x + 14) + "px";
-  t.style.top = Math.max(8, Math.min(window.innerHeight - r.height - 8, y - r.height / 2)) + "px";
+  if (VZ_LAST_EL !== el || t.style.display === "none") {
+    VZ_LAST_EL = el;
+    t.innerHTML = vzTipHtml(d, +el.dataset.i);
+    t.style.display = "block";
+    const r = t.getBoundingClientRect();
+    VZ_W = r.width;
+    VZ_H = r.height;
+  }
+  t.style.left = Math.min(window.innerWidth - VZ_W - 8, x + 14) + "px";
+  t.style.top = Math.max(8, Math.min(window.innerHeight - VZ_H - 8, y - VZ_H / 2)) + "px";
 }
 document.addEventListener("pointermove", (e) => {
+  if (!VZ.size) return;
   const el = e.target.closest && e.target.closest("[data-vz]");
-  if (el) vzShow(el, e.clientX, e.clientY); else { const t = document.querySelector(".vz-tip"); if (t) t.style.display = "none"; }
+  if (!el) { vzHide(); return; }
+  VZ_EV = { el, x: e.clientX, y: e.clientY };
+  if (!VZ_RAF) {
+    VZ_RAF = requestAnimationFrame(() => {
+      VZ_RAF = 0;
+      if (VZ_EV && VZ_EV.el.isConnected) vzShow(VZ_EV.el, VZ_EV.x, VZ_EV.y);
+      else vzHide();
+    });
+  }
 });
 document.addEventListener("focusin", (e) => {
   const el = e.target.closest && e.target.closest("[data-vz]");
   if (el) { const r = el.getBoundingClientRect(); vzShow(el, r.right, r.top + r.height / 2); }
 });
-document.addEventListener("focusout", () => { const t = document.querySelector(".vz-tip"); if (t) t.style.display = "none"; });
+document.addEventListener("focusout", vzHide);
 // ranked bars, one hue: name, bar, amount and share (largest first)
 function meterList(rows, o = {}) {
   const list = rows.filter((r) => isNum(r.value) && r.value).sort((a, b) => b.value - a.value);
@@ -6920,7 +7268,10 @@ async function courseFinancePage(route) {
 }
 
 async function coursePage(id, preloaded) {
-  const d = preloaded || await api("course/" + id);
+  const [d, f] = await Promise.all([
+    preloaded ? Promise.resolve(preloaded) : api("course/" + id),
+    api("course_finances/" + id).catch(() => null),
+  ]);
   const c = d.course;
   const tracks = ["outer_oval", "center_oval", "inner_oval"].filter((t) => c[`racecourse_${t}_track_surface`])
     .map((t) => [esc(t.replace("_", " ").replace(/^./, (x) => x.toUpperCase())), `${esc(c[`racecourse_${t}_track_surface`])} · ${fDist(c[`racecourse_${t}_track_distance`])}`]);
@@ -6931,8 +7282,6 @@ async function coursePage(id, preloaded) {
     ["Track condition", fNum(c.racecourse_condition_of_track, 0) + "%"], ["Facilities", fNum(c.racecourse_condition_of_facilities, 0) + "%"],
     ["Awareness", fNum(c.racecourse_awareness, 0)], ["Built", fDate(c.racecourse_build_date)],
   ]);
-  // the business at a glance (16.7.9): the last 12 months, its place among racecourses, and profit month by month
-  const f = await api("course_finances/" + id).catch(() => null);
   if (f && f.last12) {
     const l = f.last12, MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], ms = f.months12 || [];
     const tickets = (c.racecourse_last_month_vip_sold || 0) + (c.racecourse_last_month_normal_sold || 0) + (c.racecourse_last_month_standing_sold || 0);
@@ -7036,9 +7385,18 @@ function filterToApi(text) {
 }
 let DATES_ON = true;
 async function tablesPage(route) {
-  if (!TABLES_CACHE) TABLES_CACHE = (await api("tables")).tables;
   const name = route.parts[1] || "";
   const q = route.q;
+  let params = null;
+  if (name) {
+    params = { page: q.page || 1, size: q.size || prefPageSize() || 100, sort: q.sort || "", dir: q.dir || "", q: q.q || "" };
+    Object.entries(q).forEach(([k, v]) => { if (k.startsWith("f.") && v) params[k] = filterToApi(v); });
+  }
+  const [tablesRes, d] = await Promise.all([
+    TABLES_CACHE ? Promise.resolve(null) : api("tables"),
+    name ? api("table/" + encodeURIComponent(name) + "?" + new URLSearchParams(params)) : Promise.resolve(null),
+  ]);
+  if (!TABLES_CACHE) TABLES_CACHE = tablesRes.tables;
   const list = `<section class="panel list"><input type="search" id="tfilter" placeholder="Search ${TABLES_CACHE.length} tables">
     ${TABLES_CACHE.map((t) => `<a href="${hashFor(["tables", t.name])}" class="${t.name === name ? "on" : ""} ${t.rows === 0 ? "zero" : ""}" data-name="${esc(t.name)}"><span>${esc(t.name)}</span><span class="n">${fNum(t.rows)}</span></a>`).join("")}</section>`;
   if (!name) {
@@ -7048,9 +7406,6 @@ async function tablesPage(route) {
       <li>Type in the box under a column and press Enter to filter: plain text finds rows that contain it; <code>=5</code>, <code>&gt;100</code>, <code>&lt;=2018</code>, <code>!=0</code> compare; <code>null</code> / <code>!null</code> find empty or filled cells.</li>
       <li>IDs that point to a horse, person, stable, race or racecourse are links. Click any row to see all of its fields.</li></ul></section></div>`;
   }
-  const params = { page: q.page || 1, size: q.size || prefPageSize() || 100, sort: q.sort || "", dir: q.dir || "", q: q.q || "" };
-  Object.entries(q).forEach(([k, v]) => { if (k.startsWith("f.") && v) params[k] = filterToApi(v); });
-  const d = await api("table/" + encodeURIComponent(name) + "?" + new URLSearchParams(params));
   const head = d.columns.map((c) => `<th data-col="${esc(c)}" title="${esc(c)}">${esc(c)}${q.sort === c ? (q.dir === "desc" ? " ▼" : " ▲") : ""}</th>`).join("");
   const flt = d.columns.map((c) => `<th><input data-f="${esc(c)}" value="${esc(q["f." + c] || "")}" placeholder="Search"></th>`).join("");
   const body = d.rows.map((r, i) => `<tr data-i="${i}">${r.map((v, j) => `<td class="${v === null ? "null" : ""}">${fieldValue(d.columns[j], v, DATES_ON)}</td>`).join("")}</tr>`).join("");
@@ -7195,20 +7550,20 @@ function gensText(gens) {
 let PED_TAB = false;
 const pedHref = (hid) => (PED_TAB ? `#/horse/${hid}/pedigree` : `#/pedigree/${hid}`);
 async function horsePedigreePage(route) {
-  const id = route.parts[1];
-  const head = await api("horse/" + id);
+  const id = route.parts[1], depth = pedGens(route.q || {});
+  const [head, ped] = await Promise.all([api("horse/" + id), api(`pedigree/${id}?gens=${depth}`)]);
   // the family tree, then the horse's offspring (16.7.11)
-  return (await pedigreePage(id, route.q, head)) + `<div style="margin-top:16px">${horseOffspringPanel(head)}</div>`;
+  return (await pedigreePage(id, route.q, head, ped)) + `<div style="margin-top:16px">${horseOffspringPanel(head)}</div>`;
 }
 horsePedigreePage.after = (route) => pedigreePage.after(route);
 // (16.19) "Foal Simulation" from a horse's family tree, with this horse as the sire or dam (not for geldings)
 const fsBtn = (me) => (me.gender === "Gelding" ? "" : `<a class="btn btn-ic" href="#/foal-sim?${me.sex === "Female" ? "dam" : "sire"}=${me.id}" data-tip="Pair this horse with a ${me.sex === "Female" ? "sire" : "dam"} and see the family tree their foal would have">${icon("foal")}<span>Foal Simulation</span></a>`);
-async function pedigreePage(id, q, horse) {
+async function pedigreePage(id, q, horse, preloaded) {
   PED_TAB = !!horse;
   const depth = pedGens(q || {});
-  const d = await api(`pedigree/${id}?gens=${depth}`);
+  const d = preloaded || await api(`pedigree/${id}?gens=${depth}`);
   const keepSel = PED && PED.horse && d.horse && PED.horse.id === d.horse.id && PED.sel ? PED.sel : null;
-  PED = d;
+  PED = { ...d };
   if (keepSel) PED.sel = keepSel;
   const me = d.horse;
   const genBtns = `<div class="seg" title="How many generations to go back">${PED_GENS.map((g) =>
@@ -7355,7 +7710,7 @@ async function foalSimPage(route) {
   await Promise.all([["sire", "s"], ["dam", "d"]].map(async ([k, side]) => {
     const id = parseInt(q[k], 10);
     if (id && (!FS.sel[side] || FS.sel[side].id !== id)) {
-      try { const p = await api(`pedigree/${id}?gens=4`); FS.sel[side] = { id, name: p.horse.name }; } catch (e) { FS.sel[side] = null; }
+      try { const p = await api(`pedigree/${id}?gens=4`); FS.sel[side] = { id, name: p.horse.name }; } catch (e) { if (e && e.name === "AbortError") throw e; FS.sel[side] = null; }
     }
   }));
   const sidePanel = (side) => `<section class="panel fs-panel" data-fs="${side}">
@@ -7394,7 +7749,7 @@ async function fsLoad(side) {
   box.classList.add("busy");
   let d;
   try { d = await api("pedigrees?" + new URLSearchParams(fsParams(side))); }
-  catch (e) { if (seq === FS.seq[side]) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
+  catch (e) { if (e && e.name === "AbortError") return; if (seq === FS.seq[side]) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
   if (seq !== FS.seq[side] || !$("#fs-body-" + side)) return;
   const owned = ownedStableIds(), q = st.q;
   const sort = q.sort || "earnings", dir = q.dir || (sort === "name" ? "asc" : "desc");
@@ -7445,13 +7800,14 @@ async function fsResult() {
     return;
   }
   box.classList.add("busy");
+  const coiP = api(`foal_sim_coi?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`).catch(() => null);
   let r;
   try { r = await api(`foal_sim?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`); }
-  catch (e) { if (seq === FS.seq.r) { box.classList.remove("busy"); box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
+  catch (e) { if (e && e.name === "AbortError") return; if (seq === FS.seq.r) { box.classList.remove("busy"); box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
   if (seq !== FS.seq.r || !$("#fs-result")) return;
   if (r.error) { box.classList.remove("busy"); box.innerHTML = `<div class="err-box">${esc(r.error)}</div>`; return; }
   const keepSel = PED && PED.fsKey === `${s.id}-${d.id}` && PED.sel ? PED.sel : null;
-  PED = r; PED.fsKey = `${s.id}-${d.id}`;
+  PED = { ...r, fsKey: `${s.id}-${d.id}` };
   if (keepSel) PED.sel = keepSel;
   PED_TAB = false;
   const genBtns = `<div class="seg" title="How many generations to go back">${PED_GENS.map((g) =>
@@ -7460,11 +7816,11 @@ async function fsResult() {
       <span class="muted small">Their foal's family tree: the sire and dam are generation 1</span><span class="grow"></span>${genBtns}</div>` + pedigreeBody(r, FS.gens, true);
   box.classList.remove("busy");
   blLoad(`sire=${s.id}&dam=${d.id}`);
-  fetch(`/api/foal_sim_coi?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`).then((x) => x.json()).then((j) => {
+  coiP.then((j) => {
     if (seq !== FS.seq.r) return;
     const el = $("#coi-val");
-    if (el) el.textContent = isNum(j.coi) ? (100 * j.coi).toFixed(j.coi < 0.001 && j.coi > 0 ? 3 : 2) + "%" : "—";
-  }).catch(() => { const el = $("#coi-val"); if (el) el.textContent = "—"; });
+    if (el) el.textContent = j && isNum(j.coi) ? (100 * j.coi).toFixed(j.coi < 0.001 && j.coi > 0 ? 3 : 2) + "%" : "—";
+  });
   if (PED.deep) {
     drawAncestorList();
     $$("[data-anc]", box).forEach((b) => b.addEventListener("click", () => {
@@ -7520,7 +7876,7 @@ async function blLoad(params) {
   const seq = ++BL_SEQ;
   let d;
   try { d = await api("bloodlines?" + params); }
-  catch (e) { if (seq === BL_SEQ) { const b = $("#bl-box"); if (b) b.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
+  catch (e) { if (e && e.name === "AbortError") return; if (seq === BL_SEQ) { const b = $("#bl-box"); if (b) b.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
   const box = $("#bl-box");
   if (seq !== BL_SEQ || !box || !d) return;
   box.innerHTML = blRender(d);
@@ -7829,17 +8185,19 @@ pedigreePage.after = (route) => {
 
 // ------------------------------------------------------------------ v2: Horse table tab
 async function horseTablePage(route) {
-  const q = route.q;
+  const q = route.q, pid = q.sire || q.dam;
+  const [pedRes, data] = await Promise.all([
+    pid ? api("pedigree/" + pid).catch(() => null) : Promise.resolve(null),
+    api("horse_table?" + new URLSearchParams(withSize(q))),
+  ]);
   let chip = "";
-  if (q.sire || q.dam) {
-    const pid = q.sire || q.dam;
-    let nm = "#" + pid;
-    try { nm = (await api("pedigree/" + pid)).horse.name; } catch (e) { /* keep id */ }
+  if (pid) {
+    const nm = (pedRes && pedRes.horse && pedRes.horse.name) || ("#" + pid);
     chip = `<span class="chip">${q.sire ? "Sire" : "Dam"}: ${esc(nm)} <a href="${hashFor(["horse-table"], { ...q, sire: "", dam: "" })}" title="Remove">✕</a></span>`;
   }
   if (q.stable) chip += `<span class="chip">Stable #${esc(q.stable)} <a href="${hashFor(["horse-table"], { ...q, stable: "" })}">✕</a></span>`;
   return listPage({
-    title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings",
+    title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings", data,
     // 16.9.6: these start hidden; tick them in Table ▾ → Columns to show them
     hideCols: ["Peak", "2nd", "3rd", "Last run", "Distance", "Condition", "Breeding ability", "Fans", "Fan level", "Sponsor", "Colour"],
     ascDefault: ["name", "gender", "stable", "sire", "dam", "earn_pct"], exportName: "horse_table", wide: true, rankCol: true,
@@ -8455,7 +8813,8 @@ function openLoad(resume) {
     const res = s.result || {};
     const how = res.mode === "fresh" ? "Loaded as a fresh start." : res.mode === "merge_old" ? "Added the records the stored data was missing." : "Updated with the newer save.";
     setP(100, `Done. ${how}${res.kept ? ` Kept ${fNum(res.kept)} older records the new file no longer has.` : ""}`);
-    TABLES_CACHE = null;
+    clearDataCaches();
+    HORSE_PICS = null; HORSE_PICS_DB = null; HORSE_PICS_PROM = null;
     await refreshStatus();
     setTimeout(() => { ov.remove(); if (location.hash === "#/databases") location.hash = "#/"; else render(); }, res.kept ? 2600 : 900);
   };
@@ -8585,7 +8944,7 @@ function drawUpdate(box, rollback, backupName) {
   };
   if (rollback) {
     if (!back) { body.innerHTML = '<div class="empty">There is no earlier version to go back to.</div>'; return; }
-    body.innerHTML = `<div class="upd-info">Go back to version <b>${esc(back.version)}</b>, backed up ${new Date(back.made * 1000).toLocaleString("en-NZ")}.
+    body.innerHTML = `<div class="upd-info">Go back to version <b>${esc(back.version)}</b>, backed up ${DTF_NZ_STD.format(new Date(back.made * 1000))}.
       Your current version (${esc(a.version)}) is saved first, so you can come back to it from the Versions page.</div>
       <button class="btn primary upd-go">Go back to version ${esc(back.version)}</button>`;
     $(".upd-go", body).onclick = async () => {
@@ -8634,12 +8993,12 @@ async function versionsPage() {
   const lu = a.last_update;
   const cur = version_tuple(a.version);
   let html = settingsTabs("versions") + `<div class="page-head"><div><h1>Versions</h1><div class="sub">You have HRM Viewer version <b>${esc(a.version || "?")}</b>
-    ${lu && lu.ok ? ` · last change ${new Date(lu.at * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}</div></div>
+    ${lu && lu.ok ? ` · last change ${DTF_NZ_DT.format(new Date(lu.at * 1000))}` : ""}</div></div>
     <button class="btn primary" data-open-update>Install an update</button></div>`;
   html += settingsBlock("App", "New versions of HRM Viewer and how they're installed. Earlier versions and every change are listed below.", appSettings());
   html += panel("Go back to an earlier version", backups.length ? table([
     { h: "Version", f: (b) => `<b>${esc(b.version)}</b>` },
-    { h: "Saved", cls: "nowrap", f: (b) => new Date(b.made * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) },
+    { h: "Saved", cls: "nowrap", f: (b) => DTF_NZ_DT.format(new Date(b.made * 1000)) },
     { h: "", f: (b) => `<button class="btn" data-back="${esc(b.name)}">Go back to version ${esc(b.version)}</button>` },
   ], backups) : '<div class="empty">No earlier versions are saved yet. One is saved automatically each time you install an update.</div>',
     "Earlier versions saved when you installed updates · your data isn't affected");
@@ -8647,7 +9006,7 @@ async function versionsPage() {
     const vt = version_tuple(v.version);
     const tag = cmpVer(vt, cur) === 0 ? '<span class="badge good">Installed</span>' : cmpVer(vt, cur) > 0 ? '<span class="badge listed">Newer</span>' : "";
     return `<div class="cl-item ${cmpVer(vt, cur) === 0 ? "cl-cur" : ""}"><div class="cl-head"><b>Version ${esc(v.version)}</b> <span>${esc(v.title || "")}</span> ${tag}
-      <span class="muted small">${esc(v.date ? new Date(v.date + "T00:00:00Z").toLocaleDateString("en-NZ", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "")}</span></div>
+      <span class="muted small">${esc(v.date ? DTF_NZ_DATE_UTC.format(new Date(v.date + "T00:00:00Z")) : "")}</span></div>
       <ul>${(v.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
   }).join("")}</div>` : '<div class="empty">No change list found.</div>') + `</div>`;
   return html;
@@ -8664,6 +9023,7 @@ let AUTO_LAST = null, AUTO_TIMER = null;
 let LOAD_ASKED = null;   // the automatic load whose question was already shown (closing it doesn't bring it back)
 async function autoPoll(soon) {
   clearTimeout(AUTO_TIMER);
+  if (document.hidden) return;
   let a = null;
   try { a = await (await fetch("/api/auto")).json(); } catch (e) { /* viewer not reachable */ }
   if (a) {
@@ -8676,8 +9036,8 @@ async function autoPoll(soon) {
       ind.innerHTML = a.state === "updating" || a.job === "running" && a.running ? '<span class="spin"></span> Updating' : "● Auto";
     }
     if (AUTO_LAST && a.db === AUTO_LAST.db && a.loaded_at && a.loaded_at !== AUTO_LAST.loaded_at && !$("#load-ov") && !window.UPD_BUSY) {
+      clearDataCaches();
       await refreshStatus();
-      CARD_CACHE.clear(); TABLES_CACHE = null;
       $("#db-banner").insertAdjacentHTML("afterbegin", `<div class="banner" id="auto-banner"><span>✓ Updated from your save — game date <b>${fDate(a.game_date)}</b>.</span>
         <span><button class="btn primary" onclick="document.getElementById('auto-banner').remove();render()">Show the new data</button>
         <button class="btn" onclick="this.closest('.banner').remove()">Later</button></span></div>`);
@@ -8690,6 +9050,7 @@ async function autoPoll(soon) {
   const fast = a && (a.state === "updating" || a.state === "waiting" || a.running);
   AUTO_TIMER = setTimeout(autoPoll, soon || fast ? 2500 : 10000);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && STATUS) autoPoll(); });
 document.addEventListener("click", (e) => { if (e.target.closest("#auto-ind")) location.hash = "#/databases"; });
 
 // ------------------------------------------------------------------ export any table to CSV
@@ -8779,18 +9140,44 @@ function markSortable(root) {
 document.addEventListener("keydown", (e) => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("table.data > thead th[tabindex]")) { e.preventDefault(); e.target.click(); }
 });
-new MutationObserver(() => {
-  addCsvButtons(APP); markSortable(APP); clEnhance(APP); clCatchUp(APP);
-  APP.querySelectorAll(".tr-filter:not([data-on])").forEach((b) => { b.dataset.on = "1"; trFilterApply(b); });      // a horse's remembered trial distances
-}).observe(APP, { childList: true, subtree: true });
+let APP_ENH_PENDING = false;
+const APP_MO = new MutationObserver((records) => {
+  for (const rec of records) {
+    const t = rec.target;
+    if (!t || t instanceof SVGElement || (t.closest && t.closest("svg, .ch-hover, .vz-tip"))) continue;
+    for (const n of rec.addedNodes) {
+      if (n.nodeType === 1 && !(n instanceof SVGElement) && !n.classList.contains("vz-tip") && !n.classList.contains("ch-hover")) {
+        if (!APP_ENH_PENDING) {
+          APP_ENH_PENDING = true;
+          queueMicrotask(() => {
+            APP_ENH_PENDING = false;
+            addCsvButtons(APP); markSortable(APP); clEnhance(APP); clCatchUp(APP);
+            APP.querySelectorAll(".tr-filter:not([data-on])").forEach((b) => { b.dataset.on = "1"; trFilterApply(b); });
+            APP_MO.takeRecords();
+          });
+        }
+        return;
+      }
+    }
+  }
+});
+APP_MO.observe(APP, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ 16.8: move and resize the columns of any table
 // Drag a column heading sideways to move the column; drag the edge of a heading to make it wider or narrower (double-click
 // the edge for its natural width). Each table remembers its own layout, and the sort you last picked, in this browser:
 // the same table on every horse, race or racecourse shares one layout. "Reset columns" by the table puts it back.
 const CL_STORE = "hrm.colLayouts";
-function clAll() { try { return JSON.parse(localStorage.getItem(CL_STORE) || "{}") || {}; } catch (e) { return {}; } }
-function clWrite(all) { try { localStorage.setItem(CL_STORE, JSON.stringify(all)); } catch (e) { /* this visit only */ } }
+let CL_CACHE = null;
+function clAll() {
+  if (CL_CACHE !== null) return CL_CACHE;
+  try { CL_CACHE = JSON.parse(localStorage.getItem(CL_STORE) || "{}") || {}; } catch (e) { CL_CACHE = {}; }
+  return CL_CACHE;
+}
+function clWrite(all) {
+  CL_CACHE = all;
+  try { localStorage.setItem(CL_STORE, JSON.stringify(all)); } catch (e) { /* this visit only */ }
+}
 function clHeadRow(tbl) { return tbl.tHead && tbl.tHead.rows.length ? tbl.tHead.rows[tbl.tHead.rows.length - 1] : null; }
 function clLabel(th) {
   const c = th.cloneNode(true);
@@ -9045,19 +9432,26 @@ function filterTable(inp) {
   const tbl = inp._tbl, q = inp.value.trim().toLowerCase();
   if (!tbl || !tbl.tBodies[0]) return;
   if (tbl.dataset.clk && !clPaged(tbl)) { tbl._q = q; tbl._qInp = inp; clRefresh(tbl); return; }
+  const rows = [...tbl.tBodies[0].rows];
+  const ops = [];
   let shown = 0, total = 0, keep = true;
-  for (const tr of tbl.tBodies[0].rows) {
+  for (const tr of rows) {
     const fold = tr.cells.length === 1 && tr.cells[0].colSpan > 1;
-    if (fold) { if (!keep) tr.hidden = true; continue; }
+    if (fold) { if (!keep) ops.push([tr, true, true]); continue; }
     total++;
-    keep = !q || tr.innerText.toLowerCase().includes(q);
-    tr.classList.toggle("tf-out", !keep);
+    keep = !q || (tr.textContent || "").toLowerCase().includes(q);
+    ops.push([tr, false, !keep]);
     if (keep) shown++;
+  }
+  for (const [tr, fold, hide] of ops) {
+    if (fold) tr.hidden = true;
+    else tr.classList.toggle("tf-out", hide);
   }
   tbl.classList.toggle("filtering", !!q);
   inp.parentNode.querySelector(".tf-n").textContent = q ? `${fNum(shown)} of ${fNum(total)}` : "";
 }
-document.addEventListener("input", (e) => { if (e.target.classList && e.target.classList.contains("tbl-filter")) filterTable(e.target); });
+const filterTableDebounced = debounce(filterTable, 100);
+document.addEventListener("input", (e) => { if (e.target.classList && e.target.classList.contains("tbl-filter")) filterTableDebounced(e.target); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.classList && e.target.classList.contains("tbl-filter")) { e.target.value = ""; filterTable(e.target); } });
 
 // ------------------------------------------------------------------ awards (season awards; Group and Listed race wins are left out)
@@ -9193,10 +9587,12 @@ function buildDarkCss() {
   st.id = "dark-css"; st.textContent = css;
   document.head.appendChild(st);
 }
-buildDarkCss();
 function themeMode() { try { return localStorage.getItem("hrm.theme") || "light"; } catch (e) { return "light"; } }
 function applyTheme(mode) {
   const dark = mode === "dark" || (mode === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+  if (dark) buildDarkCss();
+  const darkSt = $("#dark-css");
+  if (darkSt) darkSt.disabled = !dark;
   document.documentElement.classList.toggle("dark", dark);
   if (window.hrmColours) window.hrmColours();   // each mode has its own custom colours
   if ($("#colour-box")) drawColours();
@@ -9224,22 +9620,46 @@ function setColours(mode, c) {
   if (window.hrmColours) window.hrmColours();
 }
 // the colour now in use, as #rrggbb (for the colour pickers)
-function cssHex(v) {
-  const probe = document.createElement("span");
-  probe.style.color = `var(${v})`; document.body.appendChild(probe);
-  const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g) || [0, 0, 0];
-  probe.remove();
-  return "#" + m.slice(0, 3).map((x) => Math.round(+x).toString(16).padStart(2, "0")).join("");
+function cssHexMap(vars) {
+  const rootCs = getComputedStyle(document.documentElement);
+  const out = {}, unresolved = [];
+  const toHex = (s) => {
+    s = s.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) return "#" + s.slice(1).split("").map((c) => c + c).join("").toLowerCase();
+    const m = s.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/);
+    if (m) return "#" + m.slice(1, 4).map((x) => Math.round(+x).toString(16).padStart(2, "0")).join("");
+    return null;
+  };
+  for (const v of vars) {
+    let val = rootCs.getPropertyValue(v).trim(), guard = 4;
+    while (guard-- > 0 && /^var\(\s*(--[^),\s]+)/.test(val)) val = rootCs.getPropertyValue(RegExp.$1).trim();
+    const hex = toHex(val);
+    if (hex) out[v] = hex; else unresolved.push(v);
+  }
+  if (unresolved.length) {
+    const frag = document.createDocumentFragment();
+    const probes = unresolved.map((v) => { const sp = document.createElement("span"); sp.style.display = "none"; sp.style.color = `var(${v})`; frag.appendChild(sp); return [v, sp]; });
+    document.body.appendChild(frag);
+    for (const [v, sp] of probes) {
+      const m = getComputedStyle(sp).color.match(/\d+(\.\d+)?/g) || [0, 0, 0];
+      out[v] = "#" + m.slice(0, 3).map((x) => Math.round(+x).toString(16).padStart(2, "0")).join("");
+    }
+    for (const [, sp] of probes) sp.remove();
+  }
+  return out;
 }
 function drawColours() {
   const box = $("#colour-box");
   if (!box) return;
   const mode = colourMode(), mine = getColours()[mode] || {};
+  const needVars = COLOUR_KEYS.filter(([k]) => !mine[k]).map(([, , , v]) => v);
+  const hexes = needVars.length ? cssHexMap(needVars) : {};
   box.innerHTML = `<div class="muted small">Changing the colours for <span class="colour-mode">${mode === "dark" ? "dark" : "light"} mode</span>${mode === "dark" ? " · switch to Light above to change those" : " · switch to Dark above to change those"}. Changes show straight away.</div>
     <div class="colour-presets">${COLOUR_PRESETS[mode].map(([name, p], i) => {
       const sw = ["accent", "header", "heading"].map((k) => p[k] || (k === "accent" ? (mode === "dark" ? "#4d8dff" : "#1d63d6") : k === "header" ? "#0a1a3b" : mode === "dark" ? "#d6e4ff" : "#0a1a3b"));
       return `<button data-colpreset="${i}" data-tip="Use the ${esc(name)} colours"><span class="sw">${sw.map((c) => `<i style="background:${c}"></i>`).join("")}</span>${esc(name)}</button>`; }).join("")}</div>
-    <div class="colour-grid">${COLOUR_KEYS.map(([k, label, hint, v]) => `<label class="${mine[k] ? "set" : ""}" data-tip="${esc(hint)}"><input type="color" data-colour="${k}" value="${mine[k] || cssHex(v)}"><span class="cn">${label}</span><button class="cx" data-colreset="${k}" title="Back to standard">✕</button></label>`).join("")}</div>
+    <div class="colour-grid">${COLOUR_KEYS.map(([k, label, hint, v]) => `<label class="${mine[k] ? "set" : ""}" data-tip="${esc(hint)}"><input type="color" data-colour="${k}" value="${mine[k] || hexes[v]}"><span class="cn">${label}</span><button class="cx" data-colreset="${k}" title="Back to standard">✕</button></label>`).join("")}</div>
     <div style="margin-top:8px"><button class="btn sm" data-colreset="all">Reset ${mode} colours</button></div>`;
 }
 document.addEventListener("input", (e) => {
@@ -9285,25 +9705,51 @@ function setFont(name, cat) {
 
 // ------------------------------------------------------------------ dropdown with styled items (fonts and colours)
 function ddRender(box, cfg) {
+  if (box._ddIo) { box._ddIo.disconnect(); box._ddIo = null; }
   const cur = cfg.current();
   const curItem = cfg.groups.flatMap((g) => g.items).find((x) => x.value === cur) || cfg.groups[0].items[0];
-  box.innerHTML = `<button type="button" class="dd-btn"><span class="dd-cur" style="${curItem.style || ""}">${curItem.swatch || ""}${esc(curItem.label)}</span><span class="dd-car">▾</span></button>
+  const curStyle = curItem.style || (curItem.lazyFont ? `font-family:${esc(curItem.lazyFont)}` : "");
+  box.innerHTML = `<button type="button" class="dd-btn"><span class="dd-cur" style="${curStyle}">${curItem.swatch || ""}${esc(curItem.label)}</span><span class="dd-car">▾</span></button>
     <div class="dd-pop" hidden>${cfg.search ? `<input type="search" class="dd-q" placeholder="${esc(cfg.search)}">` : ""}<div class="dd-list"></div></div>`;
   const pop = box.querySelector(".dd-pop"), list = box.querySelector(".dd-list"), q = box.querySelector(".dd-q");
+  let drawn = false;
+  const observeFonts = () => {
+    if (box._ddIo) { box._ddIo.disconnect(); box._ddIo = null; }
+    const items = list.querySelectorAll("[data-font-preview]");
+    if (!items.length) return;
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        const el = en.target;
+        el.style.fontFamily = el.dataset.fontPreview;
+        el.removeAttribute("data-font-preview");
+        io.unobserve(el);
+      }
+    }, { root: list, rootMargin: "120px 0px" });
+    for (const el of items) io.observe(el);
+    box._ddIo = io;
+  };
   const draw = () => {
+    drawn = true;
     const f = q ? q.value.trim().toLowerCase() : "";
     list.innerHTML = cfg.groups.map((g) => {
       const items = g.items.filter((x) => !f || x.label.toLowerCase().includes(f));
-      return items.length ? `${g.title ? `<div class="dd-h">${esc(g.title)}</div>` : ""}${items.map((x) => `<button type="button" class="dd-item ${x.value === cur ? "on" : ""}" data-v="${esc(x.value)}" style="${x.style || ""}">
+      return items.length ? `${g.title ? `<div class="dd-h">${esc(g.title)}</div>` : ""}${items.map((x) => `<button type="button" class="dd-item ${x.value === cur ? "on" : ""}" data-v="${esc(x.value)}"${x.style ? ` style="${x.style}"` : ""}${x.lazyFont ? ` data-font-preview="${esc(x.lazyFont)}"` : ""}>
         ${x.swatch || ""}<span>${esc(x.label)}</span>${x.sub ? `<span class="dd-sub">${esc(x.sub)}</span>` : ""}</button>`).join("")}` : "";
     }).join("") || '<div class="empty">Nothing matches.</div>';
+    if (!pop.hidden) observeFonts();
   };
-  draw();
   if (q) q.oninput = draw;
   box.querySelector(".dd-btn").onclick = () => {
     $$(".dd-pop").forEach((p) => { if (p !== pop) p.hidden = true; });
     pop.hidden = !pop.hidden;
-    if (!pop.hidden) { if (q) q.focus(); const on = list.querySelector(".on"); if (on) on.scrollIntoView({ block: "center" }); }
+    if (!pop.hidden) {
+      if (!drawn) draw();
+      else observeFonts();
+      if (q) q.focus();
+      const on = list.querySelector(".on");
+      if (on) on.scrollIntoView({ block: "center" });
+    }
   };
   list.onclick = (e) => { const it = e.target.closest(".dd-item"); if (!it) return; cfg.onPick(it.dataset.v); ddRender(box, cfg); };
 }
@@ -9326,8 +9772,8 @@ applyInk(inkColour());
 async function drawFontDropdowns() {
   const fb = $("#font-dd"), ib = $("#ink-dd");
   if (!FONT_LIST) { try { FONT_LIST = await (await fetch("/fonts.json")).json(); } catch (e) { FONT_LIST = []; } }
-  const fontItem = (x) => ({ value: x.name, label: x.name, style: `font-family:${esc(fontStack(x.name, x.cat))}`, sub: x.cat === "system" ? "on your computer" : "" });
-  const groups = [{ title: "", items: [{ value: "Segoe UI", label: "Standard (Segoe UI)", style: `font-family:${esc(FONT_DEFAULT)}` }] }].concat(
+  const fontItem = (x) => ({ value: x.name, label: x.name, lazyFont: fontStack(x.name, x.cat), sub: x.cat === "system" ? "on your computer" : "" });
+  const groups = [{ title: "", items: [{ value: "Segoe UI", label: "Standard (Segoe UI)", lazyFont: FONT_DEFAULT }] }].concat(
     Object.entries(FONT_CATS).map(([k, t]) => ({ title: t, items: (k === "system" ? SYSTEM_FONTS.filter((n) => n !== "Segoe UI").map((n) => ({ name: n, cat: "system" })) : FONT_LIST.filter((x) => x.cat === k)).map(fontItem) })));
   if (fb) ddRender(fb, { current: currentFontName, groups, search: `Search ${FONT_LIST.length + SYSTEM_FONTS.length} fonts`,
     onPick: (v) => { const f = FONT_LIST.find((x) => x.name === v); setFont(v, f ? f.cat : "system"); } });
@@ -9405,7 +9851,7 @@ function wireNumbersSection() {
 }
 const setRow = (title, help, control, more) => `<div class="set-row"><div class="set-txt"><div class="set-t">${title}</div><div class="set-h">${help}</div>${more
   ? `<details class="set-more"><summary>More about this</summary><div class="set-h">${more}</div></details>` : ""}</div><div class="set-c">${control}</div></div>`;
-const setSection = (k, title, about, where, body) => `<section class="panel set-sec" id="set-${k}"><div class="set-sec-head"><div><h2>${title}</h2><div class="set-about">${about}</div></div>
+const setSection = (k, title, about, where, body, cls = "") => `<section class="panel set-sec${cls ? " " + cls : ""}" id="set-${k}"><div class="set-sec-head"><div><h2>${title}</h2><div class="set-about">${about}</div></div>
   <span class="set-where" data-tip="${where === "browser" ? "Kept in this browser on this computer" : "Kept by the viewer, whichever browser or window you use"}">${where === "browser" ? "This browser" : "Whole viewer"}</span></div>${body}</section>`;
 // 16.7.11: the save-file, stored-data and app settings live at the top of the Databases and Versions & changes tabs,
 // in a block headed "Settings" so it's clear they're settings and not part of the list below
@@ -9494,12 +9940,13 @@ document.addEventListener("click", async (e) => {
   if (!e.target.closest("#set-gi-run")) return;
   const r = await (await fetch("/api/game_images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: true }) })).json();
   await loadHorsePics(true);
+  apiCacheClear(); CARD_CACHE.clear();
   gameImagesShow(r, true);
 });
 document.addEventListener("change", async (e) => {
   if (e.target.id !== "set-gi") return;
   const r = await (await fetch("/api/game_images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: e.target.checked }) })).json();
-  if (e.target.checked) await loadHorsePics(true);
+  if (e.target.checked) { await loadHorsePics(true); apiCacheClear(); CARD_CACHE.clear(); }
   gameImagesShow(r, e.target.checked);
 });
 // 16.18: Settings → Horse pictures → Store pictures smaller
@@ -9548,7 +9995,7 @@ function settingsPage() {
     row("Font colour", "The colour of the main text. Dark mode uses a lighter version of it.", `<div id="ink-dd" class="dd"></div>`),
     `<div class="set-row set-colours"><div class="set-txt"><div class="set-t">Colours</div><div class="set-h">Pick a colour theme, or your own colours. Light and dark mode each keep their own.</div></div>
       <details class="set-fold"><summary class="btn">Change colours</summary><div id="colour-box" class="colour-box"></div></details></div>`,
-  ].join("")));
+  ].join(""), "has-dd"));
   secs.push(numbersSection());
   secs.push(setSection("pages", "Pages & tables", "How menus, tables, charts and hover cards behave.", "browser", [
     row("Side menu", "Full, icons only, or hidden. The ☰ button at the top left does the same.",
@@ -9644,7 +10091,7 @@ function lastLoadHtml(l, compressing) {
   // the sizes at the end (16.7.6): the save file that was loaded, and the stored copy it made (and its space on disk if compressed)
   const sizes = [isNum(l.save_size) ? `save file ${fSize(l.save_size)}` : "",
     isNum(l.size) ? `stored data ${fSize(l.size)}${isNum(l.disk_size) && l.disk_size < l.size * 0.97 ? ` (${fSize(l.disk_size)} on disk)` : ""}` : ""].filter(Boolean).join(" · ");
-  return `<br>${kind}: ${new Date(l.at * 1000).toLocaleString("en-NZ")} · <b>took ${fSecs(l.took)}</b>${comp}${sizes ? ` · ${sizes}` : ""}
+  return `<br>${kind}: ${DTF_NZ_STD.format(new Date(l.at * 1000))} · <b>took ${fSecs(l.took)}</b>${comp}${sizes ? ` · ${sizes}` : ""}
     ${steps.length ? `<details class="small"><summary>Time per step</summary>${steps.map(([n, t]) => `${esc(n)}: ${fSecs(t)}`).join("<br>")}</details>` : ""}`;
 }
 async function drawAutoBox() {
@@ -9658,7 +10105,7 @@ async function drawAutoBox() {
   box.innerHTML = setRow("Load new saves automatically", "When the game saves, the viewer loads the new save by itself. Only for this same save, never an older file or a different career.",
       `<label class="switch"><input type="checkbox" id="auto-on" ${st.enabled ? "checked" : ""}><span></span></label>`,
       "It watches the <b>database.db</b> this database was loaded from, waits until the game has finished writing it, then loads it the normal way (newest wins, history kept).") +
-    `<div class="set-row set-wide"><div class="set-txt" style="flex:1"><div class="set-t">Save file to follow</div><div class="set-h">${a.path ? `<code>${esc(a.path)}</code>${a.exists ? (a.file_mtime ? ` · last changed ${new Date(a.file_mtime * 1000).toLocaleString("en-NZ")}` : "") : ' · <b class="bad-t">not found</b>'}` : "None yet. Enter the path to the game's database.db below."}</div>
+    `<div class="set-row set-wide"><div class="set-txt" style="flex:1"><div class="set-t">Save file to follow</div><div class="set-h">${a.path ? `<code>${esc(a.path)}</code>${a.exists ? (a.file_mtime ? ` · last changed ${DTF_NZ_STD.format(new Date(a.file_mtime * 1000))}` : "") : ' · <b class="bad-t">not found</b>'}` : "None yet. Enter the path to the game's database.db below."}</div>
         <div class="row-f"><input type="text" id="auto-path" value="${esc(a.path || "")}" placeholder="${pathHint("database.db")}" style="flex:1;min-width:280px">
           <button class="btn primary" id="auto-path-go">Follow this file</button><button class="btn" id="auto-check" ${a.path && a.exists ? "" : "disabled"}>Check now</button></div>
         <div class="set-h">The full path to the game's <code>database.db</code>, or the folder it's in. In File Explorer, hold Shift, right-click the file and choose “Copy as path”.</div>
@@ -9668,7 +10115,7 @@ async function drawAutoBox() {
     setRow("At most one update every", "Spaces updates out if the game saves very often.",
       `<select id="auto-gap">${opt(st.min_gap, [[60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"], [1800, "30 minutes"], [3600, "1 hour"]])}</select>`) +
     setRow("Status", `<span class="auto-pill ${esc(a.state)}">${stateTxt}</span> ${esc(a.message || "")}
-      ${a.last_result && a.last_result.ok ? `<br>Last automatic update: ${new Date(a.last_result.at * 1000).toLocaleString("en-NZ")} · game date ${fDate(a.last_result.game_date)}` : ""}
+      ${a.last_result && a.last_result.ok ? `<br>Last automatic update: ${DTF_NZ_STD.format(new Date(a.last_result.at * 1000))} · game date ${fDate(a.last_result.game_date)}` : ""}
       ${lastLoadHtml(a.last_load, a.compressing)}`, "");
   const post = async (url, body) => { await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }); setTimeout(drawAutoBox, 600); autoPoll(true); };
   $("#auto-on").onchange = (e) => post("/api/auto", { enabled: e.target.checked });
@@ -9697,7 +10144,8 @@ settingsPage.after = (route) => {
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) on = SET_SECTIONS[SET_SECTIONS.length - 1][0];
     navLinks.forEach((l) => l.classList.toggle("on", l.dataset.setJump === on));
   };
-  window.addEventListener("scroll", mark, { passive: true }); mark();
+  if (!PAGE_AC) PAGE_AC = new AbortController();
+  window.addEventListener("scroll", mark, { passive: true, signal: PAGE_AC.signal }); mark();
   if (route && route.q && route.q.s) setTimeout(() => jump(route.q.s), 60);
   wireNumbersSection();
   drawColours();
@@ -9707,11 +10155,11 @@ settingsPage.after = (route) => {
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* this session only */ } };
   $("#set-cards").onchange = (e) => { HOVER_CARDS = e.target.checked; save("hrm.hoverCards", HOVER_CARDS ? "1" : "0"); hideCard(); };
   $("#set-pedcol").onchange = (e) => { ANC_COLOURS = e.target.checked; save("hrm.ancColours", ANC_COLOURS ? "1" : "0"); };
-  $("#set-range").onchange = (e) => save("hrm.chartRange", e.target.value);
-  const saveSeason = () => save("hrm.season", String($("#set-season-m").value).padStart(2, "0") + "-" + String($("#set-season-d").value).padStart(2, "0"));
+  $("#set-range").onchange = (e) => { CHART_RANGE_CACHE = e.target.value; save("hrm.chartRange", e.target.value); };
+  const saveSeason = () => { const v = String($("#set-season-m").value).padStart(2, "0") + "-" + String($("#set-season-d").value).padStart(2, "0"); SEASON_CACHE = v; save("hrm.season", v); };
   $("#set-season-m").onchange = saveSeason;
   $("#set-season-d").onchange = saveSeason;
-  $("#set-season-series").onchange = (e) => save("hrm.seasonSeries", e.target.checked ? "1" : "0");
+  $("#set-season-series").onchange = (e) => { SEASON_SERIES_CACHE = e.target.checked; save("hrm.seasonSeries", e.target.checked ? "1" : "0"); };
   $("#set-side").value = sideMenuMode();
   $("#set-cl-reset").onclick = () => { clWrite({}); $("#set-cl-n").textContent = "All tables as standard"; $("#set-cl-reset").disabled = true; toast("✓ Every table is back to standard (saved views are kept)."); };
   $("#set-rows").onchange = (e) => { if (e.target.value) save("hrm.pageSize", e.target.value); else { try { localStorage.removeItem("hrm.pageSize"); } catch (er) { /* none */ } } };
@@ -9720,6 +10168,7 @@ settingsPage.after = (route) => {
   if (st) st.onchange = () => { setMyStable(st.value); renderSidebar(); };
   $("#set-reset").onclick = () => {
     try { Object.keys(localStorage).filter((k) => k.startsWith("hrm.") && !k.startsWith("hrm.favs:") && k !== "hrm.keys").forEach((k) => localStorage.removeItem(k)); } catch (e) { /* nothing stored */ }
+    CL_CACHE = null; SEASON_CACHE = null; SEASON_SERIES_CACHE = null; CHART_RANGE_CACHE = null;
     applyFmt(); CARD_CACHE.clear();
     HOVER_CARDS = true; ANC_COLOURS = true; setTableSize(TS_DEFAULT); setSideMenu("full"); setTheme("light"); setFont("Segoe UI", "system"); setInk(""); renderSidebar(); render();
   };
@@ -9784,9 +10233,13 @@ async function dbPost(action, body) {
   return j;
 }
 async function afterDbChange(goHome) {
-  TABLES_CACHE = null;
+  clearDataCaches();
+  HORSE_PICS = null; HORSE_PICS_DB = null; HORSE_PICS_PROM = null;
+  FAVS_CACHE = null;
+  const picsP = loadHorsePics(true, true);
   await refreshStatus();
   if (goHome) location.hash = "#/"; else render();
+  picsP.catch(() => {});
 }
 databasesPage.after = () => {
   wireSaveFileSettings();
@@ -9797,7 +10250,7 @@ databasesPage.after = () => {
     try {
       const favs = (() => { try { return localStorage.getItem("hrm.favs:" + dbKeyId()); } catch (e) { return null; } })();
       await dbPost("migrate", { name: $("#mig-name").value.trim() }); await afterDbChange(false);
-      if (favs && dbKeyId() !== "_legacy") { try { if (!localStorage.getItem("hrm.favs:" + dbKeyId())) localStorage.setItem("hrm.favs:" + dbKeyId(), favs); } catch (e) { /* not kept */ } renderSidebar(); favSync(); }
+      if (favs && dbKeyId() !== "_legacy") { try { if (!localStorage.getItem("hrm.favs:" + dbKeyId())) { localStorage.setItem("hrm.favs:" + dbKeyId(), favs); FAVS_CACHE = null; } } catch (e) { /* not kept */ } renderSidebar(); favSync(); }
     }
     catch (e) { $("#mig-msg").innerHTML = `<span class="bad-t">${esc(e.message)}</span>`; mig.disabled = false; }
   };
@@ -9833,9 +10286,15 @@ databasesPage.after = () => {
 // ------------------------------------------------------------------ start
 bindRunnerToggles(APP);
 async function refreshStatus() {
-  try { STATUS = await api("status"); } catch (e) { STATUS = null; }
-  if (STATUS) await loadGameFmt();      // the game's currency, number, date and unit settings (16.7.13)
-  if (STATUS && STATUS.loaded) await loadNotes(); else NOTES = { tags: [], items: {} };
+  const [st] = await Promise.all([
+    api("status", { noAbort: true }).catch(() => null),
+    loadGameFmt(),
+    loadNotes(),
+  ]);
+  STATUS = st;
+  STATUS_VER++;
+  if (HORSE_PICS && HORSE_PICS_DB === null) HORSE_PICS_DB = (STATUS && STATUS.db && STATUS.db.id) || "";
+  if (!STATUS || !STATUS.loaded) NOTES = { tags: [], items: {} };
   const m = (STATUS && STATUS.meta) || {};
   const dbn = STATUS && STATUS.db ? STATUS.db.name : "";
   $("#gamedate").innerHTML = STATUS ? `<span class="dbn">${esc(dbn || "Database")} ▾</span><b>${STATUS.loaded ? "Game date " + fDate(m.game_date) : "Empty"}</b>` : "";
@@ -9890,6 +10349,7 @@ function missingDetails(m) {
 window.addEventListener("hashchange", () => { render(); drawDbBanner(); });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 (async () => {
+  loadHorsePics(true, true).catch(() => {});
   await refreshStatus();
   autoPoll();
   if (!STATUS) { APP.innerHTML = `<div class="err-box">Can't reach the viewer. Make sure its window is still open, then refresh this page.</div>`; return; }
@@ -10019,7 +10479,8 @@ async function updData() {
   done();
   if (a.state === "error") return toast(esc(a.message || "The update failed."), ["Database", () => (location.hash = "#/databases")], 9000);
   AUTO_LAST = a;      // so the automatic watcher doesn't show its own "updated" bar as well
-  await refreshStatus(); CARD_CACHE.clear(); TABLES_CACHE = null;
+  clearDataCaches();
+  await refreshStatus();
   render();
   toast(a.loaded_at !== before ? `✓ Updated from your save: game date <b>${fDate(a.game_date)}</b>.` : "✓ Up to date.");
 }
@@ -10048,7 +10509,7 @@ async function updImages() {
   const names = (xs) => xs.slice(0, 4).map((x) => esc(x.name)).join(", ") + (xs.length > 4 ? ` and ${fNum(xs.length - 4)} more` : "");
   const left = (r.mismatch || []).length + (r.unknown || []).length;
   if (n) {
-    await loadHorsePics(true); CARD_CACHE.clear(); render();
+    await loadHorsePics(true); apiCacheClear(); CARD_CACHE.clear(); render();
     toast(`✓ ${fNum(n)} new picture${n === 1 ? "" : "s"} added to the gallery: ${names((r.added || []).concat(r.updated || []))}.` + (left ? ` ${fNum(left)} left alone.` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 8000);
   } else toast(`✓ Up to date: ${fNum(r.files)} picture${r.files === 1 ? "" : "s"} in the game's folder, all already in place.` + (left ? ` ${fNum(left)} left alone (name or number doesn't match this save).` : ""), left ? ["Details", () => (location.hash = "#/settings?s=pictures")] : null, 7000);
 }
@@ -10072,6 +10533,7 @@ async function ctStore(tables) {
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || "Couldn't save.");
   CT.tables = j.tables;
+  apiCacheClear();
   return j.tables;
 }
 const ctSrc = (k) => (CT && CT.sources.find((s) => s.key === k)) || null;
@@ -10111,9 +10573,9 @@ function ctTable(res, sortable) {
     h: esc(c.label), cls: CT_NUMERIC.includes(c.kind) || c.kind === "date" || c.kind === "bool" ? "num" : "", sort: sortable ? c.key : undefined,
     f: (r) => ctCell(c.kind, r.v[i]),
   }));
+  const si = res.cols.findIndex((c) => c.kind === "stable");
   const rows = res.rows.map((v) => {
     const r = { v };
-    const si = res.cols.findIndex((c) => c.kind === "stable");
     if (si >= 0 && Array.isArray(v[si])) r.stable_id = v[si][1];
     return r;
   });
@@ -10151,7 +10613,7 @@ function ctForServer(def) {
   });
 }
 async function customTablesPage(route) {
-  await ctLoad(true);
+  await ctLoad(false);
   const id = route.parts[1], sub = route.parts[2];
   if (id === "new" || sub === "edit") return ctBuilderPage(route);
   if (id) return ctViewPage(route);
@@ -10277,6 +10739,7 @@ async function ctPreview() {
     box.innerHTML = res.error ? `<div class="err-box">${esc(res.error)}</div>` : ctTable(res, false);
     $("#ct-count").textContent = res.error ? "" : `${fNum(res.total)} row${res.total === 1 ? "" : "s"}${res.total > res.rows.length ? ` · first ${fNum(res.rows.length)} shown` : ""}`;
   } catch (e) {
+    if (e && e.name === "AbortError") return;
     if (seq === CT_PREV_SEQ && box.isConnected) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
   }
   box.classList.remove("dim");
@@ -10304,12 +10767,27 @@ function clSorts(L) { return !L.s ? [] : Array.isArray(L.s) ? L.s : [L.s]; }
 function clLabelOf(tbl, id) { const th = [...clHeadRow(tbl).cells].find((x) => x.dataset.cid === id); return th ? clLabel(th) || "this column" : id; }
 
 // ---- numbers in cells: what you see (the first line of the cell), in the units shown
-const CL_DEC = () => { const t = numFmt(1).format(1.5); return t.replace(/\d/g, "")[0] || "."; };
-const CL_GRP = () => { const t = numFmt(0).format(12345); return t.replace(/\d/g, "")[0] || ","; };
+const CL_DEC = () => FMT_DEC;
+const CL_GRP = () => FMT_GRP;
 function clFirstLine(td) {
   if (!td) return "";
-  const t = td.innerText || td.textContent || "";
-  return (t.split("\n").find((x) => x.trim()) || "").replace(/[▲▼▸▾]/g, "").trim();
+  let t = "";
+  if (td.childElementCount) {
+    for (let n = td.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && (n.tagName === "DIV" || n.tagName === "BR" || n.tagName === "P" || n.tagName === "UL" || n.tagName === "OL" || n.tagName === "TABLE")) {
+        if (t.trim()) break;
+        if (n.tagName === "BR") continue;
+        t = n.textContent || "";
+        if (t.trim()) break;
+        continue;
+      }
+      t += n.textContent || "";
+    }
+  } else {
+    t = td.textContent || "";
+  }
+  if (t.indexOf("\n") >= 0) t = t.split("\n").find((x) => x.trim()) || "";
+  return t.replace(/[▲▼▸▾]/g, "").trim();
 }
 // a number from text: dates (as ms), race times (seconds), money and amounts with K/M/B, percentages, distances…
 function clNum(text) {
@@ -10322,12 +10800,10 @@ function clNum(text) {
   m = t.match(/^(\d+):(\d{2}(?:\.\d+)?)/);
   if (m) return { v: +m[1] * 60 + +m[2], time: true };
   if (/^\d+\s?[-–]\s?\d/.test(t)) return null;      // a record or a range (3-1-0, 1,000–1,200 m), not one number
-  const dec = CL_DEC(), grp = CL_GRP();
-  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  m = t.match(new RegExp(`^([+\\-−]?)[^\\d+\\-−]{0,4}?([+\\-−]?)(\\d[\\d${esc(grp)}\\s\\u00a0\\u202f]*(?:${esc(dec)}\\d+)?)\\s*(?:([KMB])(?![A-Za-z]))?`));
+  m = t.match(FMT_CL_NUM_RE);
   if (!m) return null;
   const neg = /[-−]/.test(m[1] + m[2]);
-  const n = parseFloat(m[3].split(grp).join("").replace(/[\s  ]/g, "").replace(dec, "."));
+  const n = parseFloat(m[3].split(FMT_GRP).join("").replace(/[\s  ]/g, "").replace(FMT_DEC, "."));
   if (!isFinite(n)) return null;
   return { v: (neg ? -1 : 1) * n * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[4] || "").toUpperCase()] || 1) };
 }
@@ -10342,20 +10818,19 @@ function clFmtLike(samples, v, avg) {
     const mm = Math.floor(v / 60), ss = v - mm * 60;
     return `${mm}:${ss.toFixed(dp).padStart(dp ? dp + 3 : 2, "0")}`;
   }
-  const dec = CL_DEC(), grp = CL_GRP();
-  const reNum = new RegExp(`^([+\\-−]?)([^\\d+\\-−]{0,4}?)([+\\-−]?)(\\d[\\d\\${grp}\\${dec}\\u00a0\\u202f]*\\d|\\d)(\\s*)(?:([KMB])(?![A-Za-z]))?(.*)$`);
+  const dec = FMT_DEC, reNum = FMT_CL_LIKE_RE;
   const m = s.match(reNum);
   const pre = m ? m[2] : "", short = samples.some((x) => { const y = x.match(reNum); return y && y[6]; });
   let suf = m ? (m[6] ? "" : m[5]) + m[7].replace(/\s*·.*$/, "") : "";
   if (/^(st|nd|rd|th)\b/.test(suf)) suf = "";      // places: an average place is just a number
   const dps = samples.map((x) => { const y = x.match(reNum); if (!y || y[6]) return 0; const q = y[4].split(dec)[1]; return q ? q.replace(/\D/g, "").length : 0; });
-  const trim = (t) => (t.includes(dec) ? t.replace(/0+$/, "").replace(new RegExp(`\\${dec}$`), "") : t);
+  const trim = (t) => (t.includes(dec) ? t.replace(/0+$/, "").replace(FMT_CL_DEC_END_RE, "") : t);
   let body;
   if (short) {
     const a = Math.abs(v), u = a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
     body = trim(numFmt(u[0] === 1 ? 0 : 2).format(a / u[0])) + u[1];
   } else {
-    const dp = Math.min(3, Math.max(...dps, avg && !pre ? 1 : 0));
+    const dp = Math.min(3, Math.max(arrMax(dps), avg && !pre ? 1 : 0));
     body = numFmt(dp).format(Math.abs(v));
   }
   return `${v < 0 ? "−" : ""}${pre}${body}${suf.length < 14 ? suf : ""}`;
@@ -10378,8 +10853,8 @@ function clStat(nums, how) {
   if (!nums.length) return null;
   if (how === "sum") return nums.reduce((a, b) => a + b, 0);
   if (how === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
-  if (how === "min") return Math.min(...nums);
-  return Math.max(...nums);
+  if (how === "min") return arrMin(nums);
+  return arrMax(nums);
 }
 // a row's key, to pin it: the first link in it (a horse, a race…) or its first cell
 function clRowKey(tr) {
@@ -10404,7 +10879,7 @@ function clRefresh(tbl) {
   const col = (id) => ids.indexOf(id);
   const F = paged ? {} : L.f || {}, q = (tbl._q || "").toLowerCase();
   const pass = (e) => {
-    if (q && !e.tr.innerText.toLowerCase().includes(q)) return false;
+    if (q && !(e.tr.textContent || "").toLowerCase().includes(q)) return false;
     for (const [id, f] of Object.entries(F)) {
       const i = col(id);
       if (i < 0) continue;
@@ -10441,7 +10916,7 @@ function clRefresh(tbl) {
       if (va === null && vb === null) return 0;
       if (va === null) return 1;
       if (vb === null) return -1;
-      const c = numeric ? va - vb : va.localeCompare(vb, undefined, { numeric: true });
+      const c = numeric ? va - vb : NUM_COLLATOR.compare(va, vb);
       return dir === "asc" ? c : -c;
     };
   };
@@ -10542,7 +11017,7 @@ function clRefresh(tbl) {
     const vals = shown.map((e) => { const x = clNum(clFirstLine(e.tr.cells[i])); return x ? x.v : null; });
     const ok = vals.filter(isNum);
     if (ok.length < 2) continue;
-    const lo = Math.min(...ok), hi = Math.max(...ok);
+    const lo = arrMin(ok), hi = arrMax(ok);
     if (hi === lo) continue;
     shown.forEach((e, k) => {
       if (!isNum(vals[k])) return;
@@ -10599,7 +11074,14 @@ function clStyleApply(tbl) {
   }
   tbl.classList.toggle("cl-compact", !!L.dens);
 }
-window.addEventListener("resize", () => { for (const st of CL_STYLE.values()) if (st._tbl.isConnected && (clGet(st._tbl).pin || []).length) clStyleApply(st._tbl); });
+let CL_RESIZE_RAF = 0;
+window.addEventListener("resize", () => {
+  if (CL_RESIZE_RAF) return;
+  CL_RESIZE_RAF = requestAnimationFrame(() => {
+    CL_RESIZE_RAF = 0;
+    for (const st of CL_STYLE.values()) if (st._tbl.isConnected && (clGet(st._tbl).pin || []).length) clStyleApply(st._tbl);
+  });
+});
 // after anything changes: save it, then lay the table out again
 function clSet(tbl, patch, opts) {
   clRemember(tbl, patch);
@@ -10657,7 +11139,7 @@ function clColMenu(btn) {
   } else {
     const counts = new Map();
     info.texts.forEach((t) => counts.set(t || "—", (counts.get(t || "—") || 0) + 1));
-    const vals = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+    const vals = [...counts.entries()].sort((a, b) => NUM_COLLATOR.compare(a[0], b[0]));
     const pick = f && f.t === "v" ? new Set(f.vals) : null;
     if (vals.length <= 300) {
       html += `<input type="search" class="cl-fq" placeholder="Find a value" aria-label="Find a value">

@@ -167,16 +167,17 @@ func main() {
 		os.Setenv("HRMV_WINDOW_PROBLEM", problem)
 	}
 	var server *viewer
-	ready := startViewer(importArg(), &server)
+	ready := startViewer(importArg(), func(v *viewer) { server = v })
 	if err := <-ready; err != nil {
 		notify(failureText(err))
 		os.Exit(1)
 	}
-	openURL(base)
+	u := currentBase()
+	openURL(u)
 	if server == nil {
 		return // it was already running
 	}
-	os.Stdout.WriteString("HRM Viewer is running at " + base + " - leave this open while you use it (Ctrl+C to stop).\n")
+	os.Stdout.WriteString("HRM Viewer is running at " + u + " - leave this open while you use it (Ctrl+C to stop).\n")
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	select {

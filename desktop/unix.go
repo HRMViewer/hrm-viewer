@@ -13,6 +13,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +28,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -40,10 +43,21 @@ const (
 )
 
 var (
-	port     = firstPort
-	base     = fmt.Sprintf("http://127.0.0.1:%d/", firstPort)
+	portMu         sync.RWMutex
+	port           = firstPort
+	base           = fmt.Sprintf("http://127.0.0.1:%d/", firstPort)
+	probeTransport = &http.Transport{Proxy: nil}
+	probeClient    = &http.Client{Timeout: 1500 * time.Millisecond, Transport: probeTransport}
+	pollClient     = &http.Client{
+		Timeout: 250 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy:       nil,
+			DialContext: (&net.Dialer{Timeout: 100 * time.Millisecond}).DialContext,
+		},
+	}
 	appDir   string // app.py and data/
 	exeDir   string // where this program is
+	logMu    sync.Mutex
 	logFile  *os.File
 	windowed bool // shown in our own window (so downloads and outside links go through the viewer)
 	// kept open for as long as this program runs (see startServer)
@@ -51,9 +65,11 @@ var (
 )
 
 func logf(format string, a ...interface{}) {
+	logMu.Lock()
 	if logFile != nil {
 		fmt.Fprintf(logFile, "%s  "+format+"\n", append([]interface{}{time.Now().Format("2006-01-02 15:04:05")}, a...)...)
 	}
+	logMu.Unlock()
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -136,14 +152,63 @@ func copyTree(src, dst string) error {
 	})
 }
 
-// Mac: put the viewer and its Python in Application Support (see the top of this file).
-// The viewer's own files are only replaced by a newer version, so an update installed from
-// inside the viewer isn't undone by opening the app; Python is refreshed whenever the app changes.
+func bundledVersion(res string) string {
+	if b, err := os.ReadFile(filepath.Join(res, "app", "update.json")); err == nil {
+		var m struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(b, &m) == nil && m.Version != "" {
+			return m.Version
+		}
+	}
+	return appVersion(filepath.Join(res, "app", "app.py"))
+}
+
+func pythonStamp(arch, pyDir string) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00", arch)
+	err := filepath.WalkDir(pyDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(pyDir, p)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%o\x00%d\x00", rel, info.Mode(), info.Size())
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "%s\x00", link)
+			return nil
+		}
+		if !info.IsDir() && (strings.HasPrefix(rel, "bin/") || strings.HasSuffix(rel, ".dylib") || strings.HasSuffix(rel, ".so")) {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			_, cerr := io.Copy(h, f)
+			f.Close()
+			if cerr != nil {
+				return cerr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func syncMacHome(res, home string) error {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return err
 	}
-	bundled := appVersion(filepath.Join(res, "app", "app.py"))
+	bundled := bundledVersion(res)
 	stampFile := filepath.Join(home, ".app-version")
 	stamp, _ := os.ReadFile(stampFile)
 	arch := "x86_64"
@@ -151,7 +216,7 @@ func syncMacHome(res, home string) error {
 		arch = "arm64"
 	}
 	py := filepath.Join(home, "python")
-	if string(stamp) == bundled && exists(filepath.Join(home, "app.py")) && exists(filepath.Join(py, "bin", "python3")) {
+	if bundled != "" && string(stamp) == bundled && exists(filepath.Join(home, "app.py")) && exists(filepath.Join(py, "bin", "python3")) {
 		return nil
 	}
 	installed := appVersion(filepath.Join(home, "app.py"))
@@ -161,15 +226,24 @@ func syncMacHome(res, home string) error {
 			return fmt.Errorf("copying the viewer: %w", err)
 		}
 	}
-	logf("putting Python (%s) in place", arch)
-	tmp := py + ".new"
-	os.RemoveAll(tmp)
-	if err := copyTree(filepath.Join(res, "python-"+arch), tmp); err != nil {
-		return fmt.Errorf("copying Python: %w", err)
-	}
-	os.RemoveAll(py)
-	if err := os.Rename(tmp, py); err != nil {
-		return err
+	srcPy := filepath.Join(res, "python-"+arch)
+	pyStampFile := filepath.Join(home, ".python-stamp")
+	pySig := pythonStamp(arch, srcPy)
+	oldPySig, _ := os.ReadFile(pyStampFile)
+	if pySig == "" || string(oldPySig) != pySig || !exists(filepath.Join(py, "bin", "python3")) {
+		logf("putting Python (%s) in place", arch)
+		tmp := py + ".new"
+		os.RemoveAll(tmp)
+		if err := copyTree(srcPy, tmp); err != nil {
+			return fmt.Errorf("copying Python: %w", err)
+		}
+		os.RemoveAll(py)
+		if err := os.Rename(tmp, py); err != nil {
+			return err
+		}
+		if pySig != "" {
+			os.WriteFile(pyStampFile, []byte(pySig), 0o644)
+		}
 	}
 	return os.WriteFile(stampFile, []byte(bundled), 0o644)
 }
@@ -211,12 +285,15 @@ func setup() error {
 
 func openLog() {
 	os.MkdirAll(filepath.Join(appDir, "data"), 0o755)
-	logFile, _ = os.OpenFile(filepath.Join(appDir, "data", "desktop.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if logFile != nil {
-		if fi, err := logFile.Stat(); err == nil && fi.Size() > 5<<20 {
-			logFile.Truncate(0)
+	f, _ := os.OpenFile(filepath.Join(appDir, "data", "desktop.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if f != nil {
+		if fi, err := f.Stat(); err == nil && fi.Size() > 5<<20 {
+			f.Truncate(0)
 		}
 	}
+	logMu.Lock()
+	logFile = f
+	logMu.Unlock()
 }
 
 // ------------------------------------------------------------------ the port (same rules as on Windows)
@@ -238,19 +315,68 @@ func lastPortUsed() int {
 }
 
 func setPort(p int) {
+	portMu.Lock()
 	port = p
 	base = fmt.Sprintf("http://127.0.0.1:%d/", p)
+	portMu.Unlock()
 }
 
-func serverUp() bool {
-	c := http.Client{Timeout: 1500 * time.Millisecond}
-	r, err := c.Get(base + "api/status")
+func currentPort() int {
+	portMu.RLock()
+	p := port
+	portMu.RUnlock()
+	return p
+}
+
+func currentBase() string {
+	portMu.RLock()
+	b := base
+	portMu.RUnlock()
+	return b
+}
+
+func probeServer(c *http.Client, p int) bool {
+	u := fmt.Sprintf("http://127.0.0.1:%d/", p)
+	r, err := c.Get(u + "api/ping")
 	if err != nil {
 		return false
 	}
-	defer r.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	r.Body.Close()
+	if r.StatusCode == 200 && strings.HasPrefix(r.Header.Get("Server"), "HRMViewer/") && bytes.Contains(b, []byte(`"ok":true`)) {
+		return true
+	}
+	if r.StatusCode != 404 {
+		return false
+	}
+	r, err = probeClient.Get(u + "api/status")
+	if err != nil {
+		return false
+	}
+	b, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	r.Body.Close()
 	return r.StatusCode == 200 && bytes.Contains(b, []byte(`"app"`))
+}
+
+func serverUp(p int) bool   { return probeServer(probeClient, p) }
+func serverPing(p int) bool { return probeServer(pollClient, p) }
+
+func pollDelay(attempt int) time.Duration {
+	switch {
+	case attempt < 20:
+		return 25 * time.Millisecond
+	case attempt < 40:
+		return 50 * time.Millisecond
+	default:
+		return 150 * time.Millisecond
+	}
+}
+
+func exitErr(cmd *exec.Cmd) error {
+	if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
+		return fmt.Errorf("portbusy")
+	}
+	return fmt.Errorf("stopped")
 }
 
 func portFree(p int) bool {
@@ -262,21 +388,35 @@ func portFree(p int) bool {
 	return true
 }
 
-func choosePort() {
-	if last := lastPortUsed(); last > 0 {
-		setPort(last)
-		if serverUp() || portFree(last) {
-			return
+func choosePort() (int, bool) {
+	last := lastPortUsed()
+	if last > 0 {
+		if portFree(last) {
+			return last, false
 		}
+		if serverUp(last) {
+			logf("HRM Viewer is already running on port %d", last)
+			return last, true
+		}
+		logf("port %d is used by another program", last)
 	}
 	for p := firstPort; p <= lastPort; p++ {
-		setPort(p)
-		if serverUp() || portFree(p) {
-			return
+		if p == last {
+			continue
+		}
+		if portFree(p) {
+			if p != firstPort {
+				logf("port %d is used by another program, so port %d is used instead", firstPort, p)
+			}
+			return p, false
+		}
+		if serverUp(p) {
+			logf("HRM Viewer is already running on port %d", p)
+			return p, true
 		}
 		logf("port %d is used by another program", p)
 	}
-	setPort(firstPort)
+	return firstPort, false
 }
 
 // ------------------------------------------------------------------ the viewer itself
@@ -296,12 +436,12 @@ func findPython() string {
 	return ""
 }
 
-func startServer(importPath string) (*exec.Cmd, error) {
+func startServer(p int, importPath string) (*exec.Cmd, error) {
 	py := findPython()
 	if py == "" {
 		return nil, fmt.Errorf("nopython")
 	}
-	args := []string{"app.py", "--no-browser", "--port", fmt.Sprint(port)}
+	args := []string{"app.py", "--no-browser", "--port", fmt.Sprint(p)}
 	if importPath != "" {
 		args = append(args, "--import", importPath)
 	}
@@ -355,8 +495,8 @@ func stopServer(v *viewer) {
 	if v == nil {
 		return
 	}
-	c := http.Client{Timeout: 2 * time.Second}
-	if r, err := c.Post(base+"api/quit", "application/json", strings.NewReader("{}")); err == nil {
+	c := http.Client{Timeout: 2 * time.Second, Transport: probeTransport}
+	if r, err := c.Post(currentBase()+"api/quit", "application/json", strings.NewReader("{}")); err == nil {
 		r.Body.Close()
 	}
 	cmd, done := v.cmd, v.exited
@@ -373,51 +513,59 @@ func stopServer(v *viewer) {
 	logf("viewer closed")
 }
 
-// Find or start the viewer. The channel says when it's answering (nil) or why it couldn't start.
-// server is set to the viewer this program started (it stays nil if one was already running).
-func startViewer(importPath string, server **viewer) (ready chan error) {
+func startViewer(importPath string, onStart func(*viewer)) (ready chan error) {
 	ready = make(chan error, 1)
 	go func() {
-		choosePort()
-		if serverUp() {
+		p, reused := choosePort()
+		setPort(p)
+		if reused {
 			if importPath != "" {
 				body, _ := json.Marshal(map[string]string{"path": importPath})
-				if r, err := http.Post(base+"api/import/path", "application/json", bytes.NewReader(body)); err == nil {
+				c := http.Client{Timeout: 5 * time.Second, Transport: probeTransport}
+				if r, err := c.Post(currentBase()+"api/import/path", "application/json", bytes.NewReader(body)); err == nil {
 					r.Body.Close()
 				}
 			}
 			ready <- nil
 			return
 		}
-		cmd, err := startServer(importPath)
+		cmd, err := startServer(p, importPath)
 		if err != nil {
 			ready <- err
 			return
 		}
 		exited := make(chan struct{})
 		go func() { cmd.Wait(); close(exited) }()
-		*server = &viewer{cmd: cmd, exited: exited}
-		limit := time.Now().Add(15 * time.Minute) // loading a database first can take a while
-		for time.Now().Before(limit) {
+		if onStart != nil {
+			onStart(&viewer{cmd: cmd, exited: exited})
+		}
+		limit := time.Now().Add(15 * time.Minute)
+		timer := time.NewTimer(time.Hour)
+		timer.Stop()
+		defer timer.Stop()
+		for attempt := 0; time.Now().Before(limit); attempt++ {
 			select {
 			case <-exited:
-				if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
-					ready <- fmt.Errorf("portbusy")
-					return
-				}
-				ready <- fmt.Errorf("stopped")
+				ready <- exitErr(cmd)
 				return
 			default:
 			}
-			if p := lastPortUsed(); p > 0 && p != port {
-				logf("the viewer opened on port %d", p)
+			if lp := lastPortUsed(); lp > 0 && lp != p {
+				logf("the viewer opened on port %d", lp)
+				p = lp
 				setPort(p)
 			}
-			if serverUp() {
+			if serverPing(p) {
 				ready <- nil
 				return
 			}
-			time.Sleep(400 * time.Millisecond)
+			timer.Reset(pollDelay(attempt))
+			select {
+			case <-exited:
+				ready <- exitErr(cmd)
+				return
+			case <-timer.C:
+			}
 		}
 		ready <- fmt.Errorf("timeout")
 	}()
@@ -430,7 +578,7 @@ func failureText(err error) string {
 	case "nopython":
 		return "Part of HRM Viewer is missing (its Python). Download HRM Viewer again from https://github.com/HRMViewer/hrm-viewer/releases/latest"
 	case "portbusy":
-		return fmt.Sprintf("Another program on this computer is using the viewer's address (port %d), so it couldn't start. Close that program or restart your computer, then open HRM Viewer again.", port)
+		return fmt.Sprintf("Another program on this computer is using the viewer's address (port %d), so it couldn't start. Close that program or restart your computer, then open HRM Viewer again.", currentPort())
 	case "timeout":
 		return "The viewer is taking too long to start. Details are in data/desktop.log in " + appDir
 	case "stopped":

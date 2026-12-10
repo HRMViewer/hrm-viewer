@@ -243,15 +243,15 @@ code { font-family: var(--mono); font-size: var(--fs-sm); background: #efece4; p
 
 /* v2: wide stats tables */
 .wide-wrap { overflow: auto; max-height: calc(100vh - 290px); border: 1px solid var(--line); border-radius: 8px; }
-table.data.wide { font-size: calc(var(--tf) - .5px); }
+table.data.wide { font-size: calc(var(--tf) - .5px); border-collapse: separate; border-spacing: 0; }
 table.data.wide th { position: sticky; top: 0; z-index: 2; background: #f6f7f9; }
 table.data.wide td, table.data.wide th { white-space: nowrap; }
-table.data.wide td:first-child, table.data.wide th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; box-shadow: 1px 0 0 var(--line); }
+table.data.wide td:first-child, table.data.wide th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; border-right: 1px solid var(--line); }
 table.data.wide th:first-child { z-index: 3; background: #f6f7f9; }
 /* 16.7.11: a "#" column first: it and the name column both stay put when scrolling sideways */
 table.data .rank-col { width: 48px; min-width: 48px; max-width: 48px; box-sizing: border-box; font-variant-numeric: tabular-nums; }
-table.data.wide.ranked td:first-child, table.data.wide.ranked th:first-child { box-shadow: none; }
-table.data.wide.ranked td:nth-child(2), table.data.wide.ranked th:nth-child(2) { position: sticky; left: 48px; background: var(--panel); z-index: 1; box-shadow: 1px 0 0 var(--line); }
+table.data.wide.ranked td:first-child, table.data.wide.ranked th:first-child { border-right: 0; }
+table.data.wide.ranked td:nth-child(2), table.data.wide.ranked th:nth-child(2) { position: sticky; left: 48px; background: var(--panel); z-index: 1; border-right: 1px solid var(--line); }
 table.data.wide.ranked th:nth-child(2) { z-index: 3; background: #f6f7f9; }
 table.data.wide tr:hover td { background: #f8f6ef; }
 table.data.wide th.grp-start, table.data.wide td.grp-start { border-left: 1px solid var(--line); }
@@ -658,7 +658,7 @@ html.dark img, html.dark .logo { filter: none; }
 
 /* 10.0: speed — panels below the visible part of the page are laid out when you scroll to them */
 /* (not panels with a drop-down list, so the list can open past the panel's edge) */
-#app .panel:not(:has(.dd)) { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+#app .panel:not(.has-dd) { content-visibility: auto; contain-intrinsic-size: auto 320px; }
 
 /* 10.2: stable Financials tab */
 td .up, .tile .up, .tile .hint .up { color: #1e7a45; }
@@ -1328,7 +1328,7 @@ table.data.wide .tgs { flex-wrap: nowrap; }
 @media (max-width: 1100px) { .hf-layout { grid-template-columns: 1fr; } .hf-side { position: static; } .hl-log { max-height: 420px; } }
 /* rows in stables you own (Top sires / dams / broodmare sires) */
 table.data tr.own td:first-child { box-shadow: inset 3px 0 0 #d4a72c; }
-table.data.wide tr.own td:first-child { background: #fff6dc; box-shadow: inset 3px 0 0 #d4a72c, 1px 0 0 var(--line); }
+table.data.wide tr.own td:first-child { background: #fff6dc; box-shadow: inset 3px 0 0 #d4a72c; }
 table.data.wide.ranked tr.own td:first-child { box-shadow: inset 3px 0 0 #d4a72c; }
 table.data.wide.ranked tr.own td:nth-child(2) { background: #fff6dc; }
 table.data.wide.ranked tbody tr:hover td:nth-child(2) { background: #f8f6ef; }
@@ -1654,7 +1654,8 @@ table.data.cl-fixed td, table.data.cl-fixed th { overflow: hidden; text-overflow
 .tbl-wrap.fin-scroll { max-height: 430px; overflow: auto; }
 .tbl-wrap.fin-scroll table.data thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 .tbl-wrap.fin-scroll table.data tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--panel); }
-.tbl-wrap.fc-scroll table.fc-table td.fc-name, .tbl-wrap.fc-scroll table.fc-table thead th:first-child, .tbl-wrap.fc-scroll table.fc-table tfoot td:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel); box-shadow: 1px 0 0 var(--line); }
+.tbl-wrap.fc-scroll table.fc-table { border-collapse: separate; border-spacing: 0; }
+.tbl-wrap.fc-scroll table.fc-table td.fc-name, .tbl-wrap.fc-scroll table.fc-table thead th:first-child, .tbl-wrap.fc-scroll table.fc-table tfoot td:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel); border-right: 1px solid var(--line); }
 
 /* 16.8.2: a stable's Financials in sections (Yearly, Monthly), each with its own range */
 .fin-sect { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -1767,7 +1768,6 @@ table.data.cl-compact { font-size: 0.93em; }
 
 /* ---- 16.10.1: News front page (Headlines). 16.10.2: smaller pictures, in the app's own colours (header navy, accent blue,
    red for your stable, gold/silver/bronze for G1/G2/G3, blue for Listed), so they follow Settings → colours */
-  margin-bottom: 22px; border-top: 4px solid var(--acc, var(--blue)); }
 .nw-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .nw-img .nw-pic { display: block; width: 100%; height: 100%; }
 .nw-art { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-align: center; padding: 6px;
