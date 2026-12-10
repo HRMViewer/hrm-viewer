@@ -8553,8 +8553,11 @@ def pedigree_query(con, q):
         outer_where.append("g.id in (%s)" % ",".join(str(int(i)) for i in q["ids"]))
     if q.get("stud") == "1":                # (News → Stallions) standing at stud now: alive with a stud fee
         outer_where.append("p.horse_deceased_date is null and coalesce(p.horse_stud_fee,0)>0")
-    if q.get("mine") == "1":                # only those in stables you own
-        ids = owned_stable_ids(con)
+    if q.get("mine"):                       # (16.19) only those in your stables (the side menu's: owned, managed or shares), or in one of them
+        ids = [s_["id"] for s_ in my_stables(con, META.get("player_id"), META.get("player_stable_id"))]
+        one_id = to_int(q["mine"])
+        if q["mine"] != "1" and one_id in ids:
+            ids = [one_id]
         outer_where.append("p.horse_stable_id in (%s)" % ",".join(str(int(i)) for i in ids) if ids else "0=1")
     if q.get("all") == "1" and kind in ("sires", "dams"):
         # (16.19 Foal Simulation) every stallion or mare, foals or not: those without foals show 0s
@@ -8891,6 +8894,287 @@ def api_foal_sim(con, q):
 def api_foal_sim_coi(con, q):
     root = foal_sim_root(con, q)
     return api_coi(con, FOAL_SIM_ID, q, root) if root else {"coi": None}
+
+# --------------------------------------------------------------------------- 16.19: broodmare sire and female family
+# For a horse, or a Foal Simulation pairing: its broodmare sire (BMS, the dam's sire) and how his daughters' foals do, how
+# the sire has done with his daughters (the "nick"), every broodmare sire through the pedigree, the female family (dam,
+# 2nd dam, 3rd dam… and everything descended from each through her daughters), what these groups tend to produce against
+# all horses, and whether repeated ancestors come through sons or daughters.
+BL_STAKES = ("(coalesce(s.stakes_wins,0)>0 or coalesce(o.horse_g1_wins,0)+coalesce(o.horse_g2_wins,0)+coalesce(o.horse_g3_wins,0)"
+             "+coalesce(o.horse_listed_wins,0)>0)")
+BL_BASE = {}
+BL_DIST = ("S", "M", "I", "L", "E")
+
+
+def bl_metrics(con, ids_sql, params=()):
+    """Figures for a group of horses, given as a query that lists their ids."""
+    cols = {c[1] for c in con.execute("pragma table_info(horses)")}
+    stat = lambda c: "avg(o.%s)" % c if c in cols else "null"
+    r = one(con, """select count(*) as n, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
+        sum(%s) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings,
+        %s as speed, %s as stamina, %s as acceleration, %s as strength, %s
+        from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s)"""
+            % (BL_STAKES, gwins("o", "s", "g1"), stat("horse_speed"), stat("horse_stamina"), stat("horse_acceleration"), stat("horse_strength"),
+               ", ".join("sum(o.horse_distance_preference='%s') as d_%s" % (d, d) for d in BL_DIST) if "horse_distance_preference" in cols else "null as d_S",
+               ids_sql), params) or {}
+    known = sum((r.get("d_" + d) or 0) for d in BL_DIST)
+    r["dist"] = {d: ((r.get("d_" + d) or 0) / known if known else None) for d in BL_DIST}
+    r["dist_n"] = known
+    for d in BL_DIST:
+        r.pop("d_" + d, None)
+    ru = r.get("runners") or 0
+    r["win_pct"] = (r.get("winners") or 0) / ru if ru else None
+    r["stakes_pct"] = (r.get("stakes_winners") or 0) / ru if ru else None
+    r["per_runner"] = (r.get("earnings") or 0) / ru if ru else None
+    return r
+
+
+def bl_baseline(con):
+    k = DB_GEN
+    if k not in BL_BASE:
+        BL_BASE.clear()
+        BL_BASE[k] = bl_metrics(con, "select horse_horse_id from horses")
+    return BL_BASE[k]
+
+
+def bl_notes(g, base):
+    """Plain notes where a group stands out from all horses (only for groups big enough to mean something)."""
+    out = []
+    names = {"S": "Sprint", "M": "Mile", "I": "Intermediate", "L": "Long", "E": "Extended"}
+    if (g.get("dist_n") or 0) >= 15:
+        for d in BL_DIST:
+            a, b = g["dist"].get(d), base["dist"].get(d)
+            if a is not None and b is not None and a - b >= 0.12:
+                out.append("leans to %s distances: %d%% against %d%% of all horses" % (names[d].lower(), round(100 * a), round(100 * b)))
+    if (g.get("n") or 0) >= 15:
+        for k, label in (("speed", "speed"), ("stamina", "stamina"), ("acceleration", "acceleration"), ("strength", "strength")):
+            a, b = g.get(k), base.get(k)
+            if a is not None and b is not None and abs(a - b) >= 4:
+                out.append("%s %s on average (%.0f against %.0f)" % ("more" if a > b else "less", label, a, b))
+    if (g.get("runners") or 0) >= 15:
+        a, b = g.get("win_pct"), base.get("win_pct")
+        if a is not None and b and abs(a - b) >= 0.1:
+            out.append("%s runners win (%d%% against %d%%)" % ("more" if a > b else "fewer", round(100 * a), round(100 * b)))
+        a, b = g.get("stakes_pct"), base.get("stakes_pct")
+        if a is not None and b and (g.get("stakes_winners") or 0) >= 3 and a >= 1.5 * b:
+            out.append("%.1f× the usual rate of stakes winners (%.1f%% of runners against %.1f%%)" % (a / b, 100 * a, 100 * b))
+    return out
+
+
+def bl_family_sql(anchor_col="?"):
+    """Everything descended from a mare through her daughters (her foals, her daughters' foals, and so on)."""
+    return """with recursive fam(id, sex) as (select horse_horse_id, horse_sex from horses where horse_breeding_parent_mare_id=%s
+        union all select h.horse_horse_id, h.horse_sex from horses h join fam f on h.horse_breeding_parent_mare_id=f.id where f.sex='Female')
+        select id from fam""" % anchor_col
+
+
+def bl_pos(path):
+    return path.upper() if path else "—"
+
+
+def api_bloodlines(con, q):
+    root = foal_sim_root(con, q) if q.get("sire") or q.get("dam") else None
+    if root:
+        hid = FOAL_SIM_ID
+    else:
+        hid = to_int(q.get("horse"))
+        root = horse_brief(con, [hid]).get(hid) if hid else None
+    if not root:
+        return None
+    base = bl_baseline(con)
+    # the pedigree by position, six generations back (enough for every broodmare sire to the 4th generation)
+    tree = {"": root}
+    frontier = {"": root}
+    for g in range(1, 7):
+        want = {}
+        for path, h in frontier.items():
+            if h:
+                for l, k in (("s", "sire_id"), ("d", "dam_id")):
+                    if realid(h.get(k)):
+                        want[path + l] = h[k]
+        if not want:
+            break
+        info = horse_brief(con, list(set(want.values())))
+        frontier = {p: info.get(i) for p, i in want.items() if info.get(i)}
+        tree.update(frontier)
+    sire, dam = tree.get("s"), tree.get("d")
+    bms = tree.get("ds")
+    out = {"root": {"id": root["id"], "name": root["name"], "simulated": bool(root.get("simulated"))}, "base": base}
+
+    # ---- the broodmare sire: his daughters' foals, his rank, and the nick with this sire (and the sire's sire line)
+    if bms:
+        g = bl_metrics(con, """select o2.horse_horse_id from horses o2 join horses dm on dm.horse_horse_id=o2.horse_breeding_parent_mare_id
+            where dm.horse_breeding_parent_stallion_id=?""", (bms["id"],))
+        rank = None
+        try:
+            _, sql, count_sql, params = pedigree_query(con, {"kind": "damsires"})
+            sub = sql.split(" order by ")[0]
+            mine = con.execute("select earnings from (%s) where id=?" % sub, params + [bms["id"]]).fetchone()
+            if mine:
+                rank = {"rank": con.execute("select count(*)+1 from (%s) where earnings>?" % sub, params + [mine[0] or 0]).fetchone()[0],
+                        "of": con.execute(count_sql, params).fetchone()[0]}
+        except sqlite3.Error:
+            rank = None
+        daughters = one(con, """select count(*) as n, sum(horse_deceased_date is null) as alive from horses
+            where horse_breeding_parent_stallion_id=? and horse_sex='Female'""", (bms["id"],))
+        nicks = []
+        if sire:
+            nk = bl_metrics(con, """select o2.horse_horse_id from horses o2 join horses dm on dm.horse_horse_id=o2.horse_breeding_parent_mare_id
+                where o2.horse_breeding_parent_stallion_id=? and dm.horse_breeding_parent_stallion_id=?""", (sire["id"], bms["id"]))
+            allk = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
+            nicks.append({"label": "%s with %s's daughters" % (sire["name"], bms["name"]), "kind": "sire", "id": sire["id"], "name": sire["name"],
+                          "cross": nk, "overall": allk})
+            ss = tree.get("ss")
+            if ss:
+                sons_sql = "select horse_horse_id from horses where horse_breeding_parent_stallion_id=? and horse_sex='Male'"
+                nk2 = bl_metrics(con, """select o2.horse_horse_id from horses o2 join horses dm on dm.horse_horse_id=o2.horse_breeding_parent_mare_id
+                    where o2.horse_breeding_parent_stallion_id in (%s) and dm.horse_breeding_parent_stallion_id=?""" % sons_sql, (ss["id"], bms["id"]))
+                all2 = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id in (%s)" % sons_sql, (ss["id"],))
+                nicks.append({"label": "Sons of %s with %s's daughters" % (ss["name"], bms["name"]), "kind": "line", "id": ss["id"], "name": ss["name"],
+                              "cross": nk2, "overall": all2})
+        out["bms"] = {"horse": bms, "grandfoals": g, "rank": rank, "daughters": daughters, "nicks": nicks, "notes": bl_notes(g, base)}
+
+    # ---- every broodmare sire through the pedigree, to the 4th generation
+    paths = [p for p in tree if len(p) <= 4 and tree.get(p + "ds")]
+    paths.sort(key=lambda p: (len(p), p))
+    ids = list({tree[p + "ds"]["id"] for p in paths})
+    gstats = {}
+    if ids:
+        for r in rows(con, """select dm.horse_breeding_parent_stallion_id as id, count(*) as foals, sum(coalesce(s.starts,0)>0) as runners,
+            sum(coalesce(s.wins,0)>0) as winners, sum(%s) as stakes_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings
+            from horses o join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
+            where dm.horse_breeding_parent_stallion_id in (%s) group by 1""" % (BL_STAKES, ",".join("?" * len(ids))), ids):
+            gstats[r["id"]] = r
+    counts = {}
+    for p, h in tree.items():
+        if p and h:
+            counts.setdefault(h["id"], []).append(p)
+    bl = []
+    for p in paths:
+        b = tree[p + "ds"]
+        bl.append({"of_path": bl_pos(p), "of_id": tree[p]["id"], "of_name": tree[p]["name"], "of_sim": p == "" and bool(root.get("simulated")),
+                   "path": bl_pos(p + "ds"), "gen": len(p) + 2, "id": b["id"], "name": b["name"], "birth": b["birth"],
+                   "stats": gstats.get(b["id"]), "appears": len(counts.get(b["id"], [])),
+                   "places": [bl_pos(x) for x in sorted(counts.get(b["id"], []), key=lambda x: (len(x), x))]})
+    rep = {}
+    for r in bl:
+        rep[r["id"]] = rep.get(r["id"], 0) + 1
+    for r in bl:
+        r["bms_times"] = rep[r["id"]]
+    out["bms_list"] = bl
+
+    # ---- female family: the dam, 2nd dam, 3rd dam… with each mare's own foals and her whole family through her daughters
+    line, x = [], root
+    for i in range(20):
+        d = x.get("dam_id") if x else None
+        if not realid(d):
+            break
+        x = tree.get("d" * (i + 1)) or horse_brief(con, [d]).get(d)
+        if not x:
+            break
+        line.append(x)
+    fam = []
+    for i, m in enumerate(line[:10]):
+        own = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_mare_id=?", (m["id"],))
+        whole = bl_metrics(con, bl_family_sql(), (m["id"],))
+        best = one(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_career_earnings as earnings, %s as g1
+            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s)
+            order by o.horse_career_earnings desc limit 1""" % (gwins("o", "s", "g1"), bl_family_sql()), (m["id"],))
+        fam.append({"n": i + 1, "id": m["id"], "name": m["name"], "birth": m["birth"], "starts": m["starts"], "wins": m["wins"],
+                    "earnings": m["earnings"], "g1": m["g1"], "sire_id": m["sire_id"], "own": own, "family": whole, "best": best})
+    sires = name_map(con, "horses", "horse_horse_id", "horse_name", [f["sire_id"] for f in fam])
+    for f in fam:
+        f["sire"] = sires.get(f["sire_id"])
+    # the family used for tendencies: the nearest mare whose family has raced enough to tell (30 runners), else the biggest
+    pick = next((f for f in fam if (f["family"].get("runners") or 0) >= 30), None) or (max(fam, key=lambda f: f["family"].get("n") or 0) if fam else None)
+    top = []
+    if pick:
+        top = rows(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_birth_date as birth, o.horse_sex as sex,
+            o.horse_career_earnings as earnings, %s as g1, coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins,
+            coalesce(s.stakes_wins,0) as stakes_wins, o.horse_breeding_parent_mare_id as dam_id, o.horse_breeding_parent_stallion_id as sire_id
+            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s) and %s
+            order by o.horse_career_earnings desc limit 12""" % (gwins("o", "s", "g1"), bl_family_sql(), BL_STAKES), (pick["id"],))
+        nm = name_map(con, "horses", "horse_horse_id", "horse_name", [r["dam_id"] for r in top] + [r["sire_id"] for r in top])
+        for r in top:
+            r["dam"], r["sire"] = nm.get(r["dam_id"]), nm.get(r["sire_id"])
+    deepest = line[-1] if line else None
+    out["family"] = {"line": fam, "line_total": len(line), "taproot": {"id": deepest["id"], "name": deepest["name"], "birth": deepest["birth"], "gen": len(line)} if deepest else None,
+                     "pick": {"id": pick["id"], "name": pick["name"], "n": pick["n"]} if pick else None, "stakes": top,
+                     "notes": bl_notes(pick["family"], base) if pick else []}
+
+    # ---- what each group tends to produce, against all horses
+    groups = []
+    if sire:
+        sg = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
+        groups.append({"label": "Sire's foals", "who": {"id": sire["id"], "name": sire["name"]}, "m": sg, "notes": bl_notes(sg, base)})
+    if bms:
+        groups.append({"label": "BMS's grand-foals", "who": {"id": bms["id"], "name": bms["name"]}, "m": out["bms"]["grandfoals"], "notes": out["bms"]["notes"]})
+    if pick:
+        groups.append({"label": "Female family", "who": {"id": pick["id"], "name": pick["name"]}, "m": pick["family"], "notes": out["family"]["notes"],
+                       "n": pick["n"]})
+    out["groups"] = groups
+
+    # ---- repeated ancestors (8 generations): through which of their offspring, sons or daughters, on which side
+    gen8 = {"": root}
+    fr = {"": root}
+    for g in range(1, 9):
+        want = {}
+        for path, h in fr.items():
+            for l, k in (("s", "sire_id"), ("d", "dam_id")):
+                if h and realid(h.get(k)):
+                    want[path + l] = h[k]
+        if not want:
+            break
+        known = {p: tree[p] for p in want if p in tree}
+        need = [i for p, i in want.items() if p not in known]
+        info = horse_brief(con, list(set(need))) if need else {}
+        fr = {p: known.get(p) or info.get(i) for p, i in want.items()}
+        fr = {p: h for p, h in fr.items() if h}
+        gen8.update(fr)
+    where = {}
+    for p, h in gen8.items():
+        if p:
+            where.setdefault(h["id"], []).append(p)
+    reps = []
+    for aid, ps in where.items():
+        if len(ps) < 2:
+            continue
+        h = gen8[ps[0]]
+        via = {}
+        for p in ps:
+            child = gen8.get(p[:-1])
+            if p[:-1] == "":
+                key, nm_, sx = root["id"], root["name"], None
+            else:
+                key, nm_, sx = child["id"], child["name"], child["sex"]
+            v = via.setdefault(key, {"id": key, "name": nm_, "sex": sx, "times": 0, "sim": p[:-1] == "" and bool(root.get("simulated"))})
+            v["times"] += 1
+        sides = {"s": sorted(len(p) for p in ps if p[0] == "s"), "d": sorted(len(p) for p in ps if p[0] == "d")}
+        blood = sum(0.5 ** len(p) for p in ps)
+        vl = list(via.values())
+        sons = [v for v in vl if v["sex"] == "Male"]
+        daus = [v for v in vl if v["sex"] == "Female"]
+        note = ""
+        if len(vl) == 1:
+            note = "Always through the same offspring"
+        elif h["sex"] == "Female" and len(vl) >= 2:
+            note = "A mare repeated through different offspring" + (" (a son and a daughter)" if sons and daus else "")
+        elif sons and daus:
+            note = "Through both a son and a daughter"
+        elif daus and not sons:
+            note = "Only through daughters"
+        elif sons and not daus:
+            note = "Only through sons"
+        reps.append({"id": aid, "name": h["name"], "sex": h["sex"], "birth": h["birth"], "times": len(ps), "blood": blood,
+                     "sire_side": sides["s"], "dam_side": sides["d"], "places": sorted([bl_pos(p) for p in ps], key=lambda x: (len(x), x)),
+                     "via": sorted(vl, key=lambda v: -v["times"]), "note": note})
+    # an ancestor that only repeats because the one horse it's reached through repeats adds nothing: leave it out
+    rep_ids = {r["id"] for r in reps}
+    reps = [r for r in reps if not (len(r["via"]) == 1 and r["via"][0]["id"] in rep_ids)]
+    reps.sort(key=lambda r: -r["blood"])
+    out["repeats"] = reps[:30]
+    out["repeats_total"] = len(reps)
+    return out
 
 # --------------------------------------------------------------------------- Meetings (Races tab) and stable race history
 
@@ -9321,6 +9605,7 @@ ROUTES = [
     (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
     (re.compile(r"^/api/coi/(-?\d+)$"), lambda con, m, q: api_coi(con, int(m.group(1)), q)),
     (re.compile(r"^/api/foal_sim$"), lambda con, m, q: api_foal_sim(con, q)),
+    (re.compile(r"^/api/bloodlines$"), lambda con, m, q: api_bloodlines(con, q)),
     (re.compile(r"^/api/foal_sim_coi$"), lambda con, m, q: api_foal_sim_coi(con, q)),
     (re.compile(r"^/api/meetings$"), lambda con, m, q: api_meetings(con, q)),
     (re.compile(r"^/api/runner$"), lambda con, m, q: api_runner(con, q)),

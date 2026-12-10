@@ -2067,3 +2067,22 @@ td.fs-ck input { margin: 0; cursor: pointer; width: 15px; height: 15px; }
 }
 .btn.btn-ic { display: inline-flex; align-items: center; gap: 6px; }
 .btn.btn-ic > svg { width: 15px; height: 15px; flex: none; }
+
+/* 16.19: broodmare sire & female family (under every family tree and in Foal Simulation) */
+.bl-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.bl-head h2 { margin: 0; font-size: calc(var(--tf) + 5px); color: var(--navy, var(--ink)); }
+.bl-tiles { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.bl-tiles .tile .value { font-size: calc(var(--tf) + 3px); }
+.bl-sub { margin: 16px 0 6px; font-size: calc(var(--tf) + 1px); }
+.bl-pos { display: inline-block; min-width: 2.6em; padding: 0 5px; margin-right: 4px; border-radius: 4px; background: var(--soft, rgba(0,0,0,.05)); color: var(--muted); font-size: calc(var(--tf) - 2px); font-weight: 600; text-align: center; }
+.bl-sx { margin-left: 3px; font-weight: 700; }
+.bl-sx.f { color: #d0457a; } .bl-sx.m { color: #2f6fc4; }
+table.bl-tend td.bl-up { color: #1f8a4c; font-weight: 700; background: rgba(31,138,76,.08); }
+table.bl-tend td.bl-dn { color: #c0392b; font-weight: 700; background: rgba(192,57,43,.07); }
+table.bl-tend td:first-child { color: var(--muted); white-space: nowrap; }
+table.data tr.bl-pick > td { background: rgba(29,99,214,.07); }
+table.data tr.bl-rep > td { background: rgba(181,135,44,.10); }
+.bl-hl { color: #b5872c; font-weight: 600; }
+.bl-notes { margin: 10px 0 4px; padding-left: 18px; }
+.bl-notes li { margin: 3px 0; }
+table.data td.bl-cross, table.data th.bl-cross { min-width: 190px; }

@@ -7136,7 +7136,14 @@ function pedFilters(kind, q, owned) {
     select("osex", q, [["", "Any sex of foal"], ["Male", "Colts only"], ["Female", "Fillies only"]]) +
     select("minrunners", q, [["", "Any runners"], ["1", "1+ runners"], ["5", "5+ runners"], ["10", "10+ runners"], ["25", "25+ runners"], ["50", "50+ runners"], ["100", "100+ runners"]]) +
     rangeBox(`${offspring} foaled`, select("from", q, years), select("to", q, years)) +
-    (owned.size ? select("mine", q, [["", "Any stable"], ["1", "Your stables only"]]) : "");
+    pedStableFilter(q);
+}
+// (16.19) your stables (the ones in the side menu: owned, managed or with shares), together or one at a time
+function pedStableFilter(q) {
+  const ms = (STATUS && STATUS.my_stables) || [];
+  if (!ms.length) return "";
+  return select("mine", q, [["", "Any stable"], ["1", ms.length > 1 ? "Your stables only" : `Your stable only (${ms[0].name})`]].concat(ms.length > 1 ? ms.map((x) => [String(x.id), x.name]) : []),
+    "Only horses standing in your stables: the ones in the side menu under Your stables (owned, managed or with shares)");
 }
 function pedCols(kind, owned) {
   const offspring = kind === "damsires" ? "Grand-foals" : "Foals";
@@ -7305,6 +7312,7 @@ function pedigreeBody(d, depth, sim) {
       ${panel("Sire line", lineList(deep.sire_line), "Sire, his sire, and so on")}
       ${panel("Dam line", lineList(deep.dam_line), "Dam, her dam, and so on")}</div>`;
   }
+  html += `<div id="bl-box" class="bl-box" style="margin-top:16px"><section class="panel"><div class="panel-head"><h2>Broodmare sire &amp; female family</h2></div><div class="loading">Working out the broodmare sire and female family…</div></section></div>`;
   html += `<div class="grid ${sim ? "cols-2" : "cols-3"}" style="margin-top:16px">
     ${panel("Sire's foals", sumKV(d.sire_summary), t.s ? L.horse(t.s.id, t.s.name) : "")}
     ${panel("Dam's foals", sumKV(d.dam_summary), t.d ? L.horse(t.d.id, t.d.name) : "")}
@@ -7451,6 +7459,7 @@ async function fsResult() {
   box.innerHTML = `<div class="fs-res-head"><h2>${L.horse(s.id, s.name)} <span class="muted">×</span> ${L.horse(d.id, d.name)}</h2>
       <span class="muted small">Their foal's family tree: the sire and dam are generation 1</span><span class="grow"></span>${genBtns}</div>` + pedigreeBody(r, FS.gens, true);
   box.classList.remove("busy");
+  blLoad(`sire=${s.id}&dam=${d.id}`);
   fetch(`/api/foal_sim_coi?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`).then((x) => x.json()).then((j) => {
     if (seq !== FS.seq.r) return;
     const el = $("#coi-val");
@@ -7500,6 +7509,149 @@ document.addEventListener("input", debounce((e) => {
   const pnl = el.closest("[data-fs]");
   if (pnl) fsSet(pnl.dataset.fs, { [el.dataset.fq]: el.value.trim() });
 }, 250));
+
+// ------------------------------------------------------------------ 16.19: broodmare sire & female family
+// Shown under the family tree on every Pedigree and in Foal Simulation; worked out separately so the tree appears at once.
+let BL_SEQ = 0;
+const damWord = (n) => (n === 1 ? "Dam" : `${ord(n)} dam`);
+const sexMark = (sx) => (sx === "Female" ? '<span class="bl-sx f" title="Mare / filly">♀</span>' : sx === "Male" ? '<span class="bl-sx m" title="Stallion / colt / gelding">♂</span>' : "");
+const pctTxt = (v, dp = 0) => (isNum(v) ? (100 * v).toFixed(dp) + "%" : "—");
+async function blLoad(params) {
+  const seq = ++BL_SEQ;
+  let d;
+  try { d = await api("bloodlines?" + params); }
+  catch (e) { if (seq === BL_SEQ) { const b = $("#bl-box"); if (b) b.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
+  const box = $("#bl-box");
+  if (seq !== BL_SEQ || !box || !d) return;
+  box.innerHTML = blRender(d);
+}
+function blRender(d) {
+  const base = d.base, bms = d.bms, fam = d.family, sim = d.root.simulated;
+  const who = (r) => (sim && r.of_sim ? "The foal" : L.horse(r.of_id, r.of_name));
+  // ---- tiles
+  const nickMain = bms && bms.nicks && bms.nicks[0];
+  const tl = [];
+  if (bms) {
+    tl.push(["Broodmare sire", L.horse(bms.horse.id, bms.horse.name), bms.rank ? `the dam's sire · ranked #${fNum(bms.rank.rank)} of ${fNum(bms.rank.of)}` : "the dam's sire"]);
+    const g = bms.grandfoals;
+    tl.push(["His daughters' foals", `${fNum(g.runners)} runner${g.runners === 1 ? "" : "s"}`, g.runners ? `${pctTxt(g.win_pct)} winners · ${fNum(g.stakes_winners)} stakes winners` : `${fNum(g.n)} foals, none raced yet`]);
+    if (nickMain) tl.push(["The cross before", nickMain.cross.n ? `${fNum(nickMain.cross.n)} foal${nickMain.cross.n === 1 ? "" : "s"}` : "Never tried",
+      nickMain.cross.n ? `by ${esc(nickMain.name)} out of ${esc(bms.horse.name)} mares · ${fNum(nickMain.cross.winners)} winner${nickMain.cross.winners === 1 ? "" : "s"}` : `${esc(nickMain.name)} hasn't had a foal out of a ${esc(bms.horse.name)} mare`]);
+  }
+  if (fam && fam.taproot) tl.push(["Female family", L.horse(fam.taproot.id, fam.taproot.name), `oldest recorded mare in the line, ${fam.taproot.gen} generations back`]);
+  if (fam && fam.pick) tl.push(["Family stakes winners", fNum((fam.line.find((x) => x.id === fam.pick.id) || {}).family ? fam.line.find((x) => x.id === fam.pick.id).family.stakes_winners : 0),
+    `descended through daughters from the ${damWord(fam.pick.n).toLowerCase()}, ${esc(fam.pick.name)}`]);
+  let html = `<div class="panel-like bl-head"><h2>Broodmare sire &amp; female family</h2><span class="muted small">${sim ? "For the foal of this pairing" : "For " + esc(d.root.name)}: the dam's sire (BMS), the female line, and what they tend to produce compared with all horses</span></div>`;
+  html += tiles(tl).replace('class="tiles"', 'class="tiles bl-tiles"');
+  // ---- BMS panel with the nick
+  const cmp = (a, b) => {
+    if (!isNum(a) || !isNum(b) || !b) return "";
+    const r = a / b;
+    return `<span class="${r >= 1.15 ? "up" : r <= 0.87 ? "dn" : "muted"}">${r >= 1 ? "▲" : "▼"} ${r.toFixed(1)}×</span>`;
+  };
+  let bmsPanel = '<div class="empty">The dam\'s sire isn\'t recorded.</div>';
+  if (bms) {
+    const g = bms.grandfoals;
+    bmsPanel = kv([
+      ["Daughters", `${fNum((bms.daughters || {}).n)} (${fNum((bms.daughters || {}).alive)} alive)`],
+      ["Their foals", fNum(g.n)], ["Runners", fNum(g.runners)],
+      ["Winners", g.runners ? `${fNum(g.winners)} (${pctTxt(g.win_pct)} of runners · all horses ${pctTxt(base.win_pct)})` : "—"],
+      ["Stakes winners", g.runners ? `${fNum(g.stakes_winners)} (${pctTxt(g.stakes_pct, 1)} of runners · all horses ${pctTxt(base.stakes_pct, 1)})` : "—"],
+      ["Earnings per runner", g.runners ? `${fMoney(g.per_runner)} <span class="muted small">all horses ${fMoneyShort(base.per_runner)}</span>` : "—"],
+      ["Rank as broodmare sire", bms.rank ? `#${fNum(bms.rank.rank)} of ${fNum(bms.rank.of)}` : "—"],
+    ]);
+    if (bms.nicks.length) {
+      bmsPanel += `<h3 class="bl-sub">How the cross has worked before <span class="muted small">(the "nick")</span></h3>` + table([
+        { h: "Cross", cls: "bl-cross", f: (n) => n.kind === "sire" ? `${L.horse(n.id, n.name)} × ${esc(bms.horse.name)} mares` : `Sons of ${L.horse(n.id, n.name)} × ${esc(bms.horse.name)} mares` },
+        { h: "Foals", cls: "num", f: (n) => fNum(n.cross.n) },
+        { h: "Runners", cls: "num", f: (n) => fNum(n.cross.runners) },
+        { h: "Winners", cls: "num", f: (n) => (n.cross.runners ? `${fNum(n.cross.winners)} <span class="muted small">${pctTxt(n.cross.win_pct)}</span>` : "—") },
+        { h: "Stakes winners", cls: "num", f: (n) => fNum(n.cross.stakes_winners) },
+        { h: "Per runner", cls: "num", f: (n) => (n.cross.runners ? fMoneyShort(n.cross.per_runner) : "—") },
+        { h: "Against his usual", cls: "num", f: (n) => (n.cross.runners >= 3 ? cmp(n.cross.per_runner, n.overall.per_runner) : `<span class="muted small">${n.cross.runners ? "too few runners to tell" : "no runners yet"}</span>`) },
+      ], bms.nicks, { noOwn: true }) + `<p class="help">"Against his usual" compares earnings per runner from this cross with all of the sire's (or the sons') runners. Three or more runners are needed before it says anything.</p>`;
+    }
+  }
+  // ---- tendencies
+  const groups = d.groups || [];
+  const cols = groups.map((g) => g.m).concat([base]);
+  const diff = (k, v, b, scale) => {
+    if (!isNum(v) || !isNum(b)) return "";
+    const dd = v - b;
+    return Math.abs(dd) >= scale ? (dd > 0 ? "bl-up" : "bl-dn") : "";
+  };
+  const row = (label, k, fmt, scale, needN) => `<tr><td>${label}</td>${cols.map((m, i) => {
+    const v = k(m), last = i === cols.length - 1, enough = !needN || (needN(m) || 0) >= 15;
+    return `<td class="num ${!last && enough ? diff(label, v, k(base), scale) : ""}">${isNum(v) ? fmt(v) : "—"}</td>`;
+  }).join("")}</tr>`;
+  const DN = { S: "Sprint", M: "Mile", I: "Intermediate", L: "Long", E: "Extended" };
+  const tend = groups.length ? `<div class="tbl-wrap"><table class="data nosort nocl bl-tend"><thead><tr><th></th>${groups.map((g) =>
+      `<th class="num">${esc(g.label)}<div class="small muted" style="font-weight:400">${L.horse(g.who.id, g.who.name)}</div></th>`).join("")}<th class="num">All horses</th></tr></thead><tbody>
+    ${row("Horses", (m) => m.n, fNum, Infinity)}
+    ${row("Runners", (m) => m.runners, fNum, Infinity)}
+    ${row("Winners (of runners)", (m) => m.win_pct, (v) => pctTxt(v), 0.1, (m) => m.runners)}
+    ${row("Stakes winners (of runners)", (m) => m.stakes_pct, (v) => pctTxt(v, 1), 0.02, (m) => m.runners)}
+    ${row("Earnings per runner", (m) => m.per_runner, fMoneyShort, Infinity)}
+    ${row("Speed (average)", (m) => m.speed, (v) => fNum(v, 1), 4, (m) => m.n)}
+    ${row("Stamina (average)", (m) => m.stamina, (v) => fNum(v, 1), 4, (m) => m.n)}
+    ${row("Acceleration (average)", (m) => m.acceleration, (v) => fNum(v, 1), 4, (m) => m.n)}
+    ${row("Strength (average)", (m) => m.strength, (v) => fNum(v, 1), 4, (m) => m.n)}
+    ${["S", "M", "I", "L", "E"].map((k) => row(`Prefers ${DN[k].toLowerCase()}`, (m) => (m.dist ? m.dist[k] : null), (v) => pctTxt(v), 0.12, (m) => m.dist_n)).join("")}
+    </tbody></table></div>` : '<div class="empty">Nothing to compare yet.</div>';
+  const notes = groups.filter((g) => g.notes && g.notes.length).map((g) => `<li><b>${esc(g.label)}</b> (${esc(g.who.name)}): ${g.notes.map(esc).join("; ")}.</li>`).join("");
+  const tendPanel = tend + (notes ? `<ul class="bl-notes">${notes}</ul>` : `<p class="help">Nothing stands out from all horses yet${groups.some((g) => (g.m.runners || 0) < 15) ? " (some groups are too small to tell)" : ""}.</p>`) +
+    `<p class="help">Green or red figures stand out from all horses. A group needs 15 or more horses (or runners) before it's compared. The female family used is the nearest mare whose family has 30 or more runners.</p>`;
+  html += `<div class="grid cols-2" style="margin-top:12px">${panel(bms ? `Broodmare sire: ${L.horse(bms.horse.id, bms.horse.name)}` : "Broodmare sire", bmsPanel, "The dam's sire")}
+    ${panel("Tendencies", tendPanel, "What each side tends to produce, against all horses")}</div>`;
+  // ---- female family
+  if (fam && fam.line.length) {
+    const famRec = (m) => `${fNum(m.n)} · ${fNum(m.runners)} ran · ${fNum(m.stakes_winners)} SW${m.g1_winners ? ` · ${fNum(m.g1_winners)} G1W` : ""}`;
+    const line = table([
+      { h: "", cls: "nowrap", f: (f) => `<b>${damWord(f.n)}</b>` },
+      { h: "Mare", f: (f) => `${L.horse(f.id, f.name)}${f.sire ? ` <span class="muted small">by ${L.horse(f.sire_id, f.sire)}</span>` : ""}` },
+      { h: "Born", cls: "num", f: (f) => yr(f.birth) },
+      { h: "Own record", cls: "num", f: (f) => (f.starts ? `${f.wins}/${f.starts}${f.g1 ? ` · ${f.g1}× G1` : ""}` : "unraced") },
+      { h: "Her foals", cls: "num", f: (f) => famRec(f.own) },
+      { h: "Her whole family", cls: "num", f: (f) => famRec(f.family) },
+      { h: "Family winners", cls: "num", f: (f) => (f.family.runners ? pctTxt(f.family.win_pct) : "—") },
+      { h: "Family per runner", cls: "num", f: (f) => (f.family.runners ? fMoneyShort(f.family.per_runner) : "—") },
+      { h: "Best of her family", f: (f) => (f.best ? `${L.horse(f.best.id, f.best.name)} <span class="muted small">${fMoneyShort(f.best.earnings)}${f.best.g1 ? ` · ${f.best.g1}× G1` : ""}</span>` : "—") },
+    ], fam.line, { noOwn: true, rowClass: (f) => (fam.pick && f.id === fam.pick.id ? "bl-pick" : "") });
+    const sw = fam.stakes.length ? `<h3 class="bl-sub">Stakes winners in the family of the ${damWord(fam.pick.n).toLowerCase()}, ${esc(fam.pick.name)}</h3>` + table([
+      { h: "Horse", f: (r) => `${L.horse(r.id, r.name)} <a class="small" href="${pedHref(r.id)}">tree</a>` },
+      { h: "Sex", f: (r) => sexMark(r.sex) }, { h: "Born", cls: "num", f: (r) => yr(r.birth) },
+      { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) }, { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) },
+      { h: "Record", cls: "num", f: (r) => (r.starts ? `${r.wins}/${r.starts}` : "unraced") }, { h: "G1", cls: "num", f: (r) => fNum(r.g1) },
+      { h: "Earnings", cls: "num", f: (r) => fMoney(r.earnings) },
+    ], fam.stakes, { noOwn: true }) : "";
+    html += `<div style="margin-top:16px">${panel("Female family", line + `<p class="help">The ${sim ? "foal's" : "horse's"} dam, her dam and so on (the bottom line of the family tree). <b>Her whole family</b> is everything descended from that mare through her daughters: horses · runners · stakes winners (SW) · Group 1 winners. ${fam.line_total > fam.line.length ? `The line goes back ${fam.line_total} mares; the nearest ${fam.line.length} are shown. ` : ""}The highlighted mare's family is the one used for Tendencies.</p>` + sw,
+      fam.taproot ? `Oldest recorded: ${L.horse(fam.taproot.id, fam.taproot.name)} (${yr(fam.taproot.birth)})` : "")}</div>`;
+  }
+  // ---- BMS through the pedigree, and how repeated ancestors come through
+  const bl = d.bms_list || [];
+  const bmsTbl = bl.length ? table([
+    { h: "Broodmare sire of", f: (r) => `<span class="bl-pos">${r.of_path}</span> ${who(r)}` },
+    { h: "BMS", f: (r) => `<span class="bl-pos">${r.path}</span> ${L.horse(r.id, r.name)}${r.appears > 1 ? ` <span class="badge" title="Appears ${r.appears} times in the pedigree: ${r.places.join(", ")}">${r.appears}× in pedigree</span>` : ""}${r.bms_times > 1 ? ' <span class="badge good" title="Broodmare sire of more than one horse in this pedigree">repeats as BMS</span>' : ""}` },
+    { h: "Gen", cls: "num", f: (r) => r.gen },
+    { h: "His daughters' foals", cls: "num", f: (r) => (r.stats ? `${fNum(r.stats.runners)} ran · ${fNum(r.stats.winners)} won · ${fNum(r.stats.stakes_winners)} SW` : "—") },
+    { h: "Per runner", cls: "num", f: (r) => (r.stats && r.stats.runners ? fMoneyShort(r.stats.earnings / r.stats.runners) : "—") },
+  ], bl, { noOwn: true, rowClass: (r) => (r.appears > 1 || r.bms_times > 1 ? "bl-rep" : "") }) : '<div class="empty">No broodmare sires recorded.</div>';
+  const reps = d.repeats || [];
+  const viaTxt = (r) => r.via.map((v) => `${v.sim ? "the foal" : L.horse(v.id, v.name)}${sexMark(v.sex)}${v.times > 1 ? ` ×${v.times}` : ""}`).join(", ");
+  const crosses = (r) => `${r.sire_side.length ? r.sire_side.join(",") : "–"} × ${r.dam_side.length ? r.dam_side.join(",") : "–"}`;
+  const repTbl = reps.length ? table([
+    { h: "Ancestor", f: (r) => `${L.horse(r.id, r.name)}${sexMark(r.sex)} <span class="muted small">${yr(r.birth)}</span>` },
+    { h: "Sire side × dam side", cls: "nowrap", f: (r) => `<span title="${esc(r.places.join(", "))}">${crosses(r)}</span>` },
+    { h: "Share", cls: "num", f: (r) => pctTxt(r.blood, r.blood >= 0.1 ? 1 : 2) },
+    { h: "Comes through", f: viaTxt },
+    { h: "", f: (r) => (r.note ? `<span class="small ${/mare/i.test(r.note) ? "bl-hl" : "muted"}">${esc(r.note)}</span>` : "") },
+  ], reps, { noOwn: true }) : '<div class="empty">No ancestor appears twice in eight generations.</div>';
+  html += `<div class="grid cols-2" style="margin-top:16px">
+    ${panel("Broodmare sires through the pedigree", bmsTbl + `<p class="help">The dam's sire of each horse in the first four generations. Positions read from the ${sim ? "foal" : "horse"} outwards (DS = dam's sire, SDS = sire's dam's sire). Highlighted rows repeat.</p>`, "To the 4th generation", "tall")}
+    ${panel("How repeated ancestors come through", repTbl + `<p class="help">Eight generations. "Sire side × dam side" lists the generations it appears in on each side (1 = parents). Ancestors that only repeat because one of their offspring does are left out. A mare repeated through different offspring is a pattern breeders often look for.</p>`,
+      d.repeats_total > reps.length ? `Top ${reps.length} of ${fNum(d.repeats_total)}` : "8 generations", "tall")}</div>`;
+  return html;
+}
 
 // 8-16 generations: one row per generation listing every ancestor by position (D/S path)
 const ANC_AUTO_GEN = 9;   // larger generations are built when you open them
@@ -7645,6 +7797,7 @@ document.addEventListener("change", (e) => {
 
 pedigreePage.after = (route) => {
   const id = route.parts[1], depth = pedGens(route.q || {});
+  blLoad(`horse=${id}`);
   $$("[data-gens]", APP).forEach((b) => b.addEventListener("click", () => { APP.dataset.keep = "1"; go(PED_TAB ? ["horse", id, "pedigree"] : ["pedigree", id], { gens: b.dataset.gens }); }));
   fetch(`/api/coi/${id}?gens=${depth}`).then((r) => r.json()).then((j) => {
     const el = $("#coi-val");
