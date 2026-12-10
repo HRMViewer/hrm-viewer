@@ -376,7 +376,8 @@ func main() {
 	defer w.Destroy()
 	w.SetHtml(splash)
 	if h := w.Window(); h != nil {
-		pShow.Call(uintptr(h), swMax)
+		placeWindow(uintptr(h)) // (16.19) the size and place it was left, not always maximised
+		go keepWindowState(uintptr(h))
 	}
 	go func() {
 		t := time.NewTicker(time.Second)

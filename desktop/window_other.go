@@ -10,17 +10,43 @@ package main
 // can GTK reach a screen? (DISPLAY can be set while the screen behind it is gone)
 static int hrmvCanShow(void) { return gtk_init_check(NULL, NULL) ? 1 : 0; }
 
-static void hrmvSetup(void *w, const char *icon) {
+// (16.19) the window opens the size and place it was left, maximised or not: GTK reports changes here and the Go side
+// saves them (see keepWindowState)
+static int hrmvX, hrmvY, hrmvW, hrmvH, hrmvMax, hrmvSeen;
+static gboolean hrmvConfigure(GtkWidget *w, GdkEventConfigure *e, gpointer d) {
+	if (!hrmvMax) {
+		gtk_window_get_position(GTK_WINDOW(w), &hrmvX, &hrmvY);
+		gtk_window_get_size(GTK_WINDOW(w), &hrmvW, &hrmvH);
+		hrmvSeen = 1;
+	}
+	return FALSE;
+}
+static gboolean hrmvWinState(GtkWidget *w, GdkEventWindowState *e, gpointer d) {
+	hrmvMax = (e->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) ? 1 : 0;
+	hrmvSeen = 1;
+	return FALSE;
+}
+static void hrmvSetup(void *w, const char *icon, int x, int y, int ww, int wh, int max) {
 	GtkWindow *win = GTK_WINDOW(w);
 	if (icon) gtk_window_set_icon_from_file(win, icon, NULL);
-	gtk_window_maximize(win);   // opens as big as the screen allows, like the Windows app
+	if (ww >= 400 && wh >= 300) {
+		gtk_window_resize(win, ww, wh);
+		if (x >= 0 && y >= 0) gtk_window_move(win, x, y);
+	}
+	hrmvMax = max;
+	if (max) gtk_window_maximize(win);
+	g_signal_connect(win, "configure-event", G_CALLBACK(hrmvConfigure), NULL);
+	g_signal_connect(win, "window-state-event", G_CALLBACK(hrmvWinState), NULL);
 }
+static int hrmvGetState(int *o) { o[0] = hrmvX; o[1] = hrmvY; o[2] = hrmvW; o[3] = hrmvH; o[4] = hrmvMax; return hrmvSeen; }
 */
 import "C"
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 	"unsafe"
 
 	webview "github.com/webview/webview_go"
@@ -43,5 +69,53 @@ func setupWindow(w webview.WebView) {
 			}
 		}
 	}
-	C.hrmvSetup(p, icon)
+	var st savedWindow
+	if b, err := os.ReadFile(windowStateFile()); err == nil {
+		json.Unmarshal(b, &st)
+	}
+	if st.W < 400 || st.H < 300 {
+		st = savedWindow{X: -1, Y: -1}
+	}
+	max := 0
+	if st.Max {
+		max = 1
+	}
+	C.hrmvSetup(p, icon, C.int(st.X), C.int(st.Y), C.int(st.W), C.int(st.H), C.int(max))
+	go keepWindowState()
+}
+
+type savedWindow struct {
+	X, Y, W, H int
+	Max        bool
+}
+
+// kept with the person's settings, not in the app folder (which can be read-only or replaced by an update)
+func windowStateFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "HRM Viewer", "window.json")
+}
+
+func keepWindowState() {
+	var last savedWindow
+	var o [5]C.int
+	for range time.Tick(time.Second) {
+		if C.hrmvGetState(&o[0]) == 0 {
+			continue
+		}
+		s := savedWindow{X: int(o[0]), Y: int(o[1]), W: int(o[2]), H: int(o[3]), Max: o[4] != 0}
+		if s == last || s.W < 400 || s.H < 300 {
+			continue
+		}
+		last = s
+		if b, err := json.Marshal(s); err == nil {
+			os.MkdirAll(filepath.Dir(windowStateFile()), 0o755)
+			tmp := windowStateFile() + ".tmp"
+			if os.WriteFile(tmp, b, 0o644) == nil {
+				os.Rename(tmp, windowStateFile())
+			}
+		}
+	}
 }

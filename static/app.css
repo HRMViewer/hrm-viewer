@@ -2086,3 +2086,4 @@ table.data tr.bl-rep > td { background: rgba(181,135,44,.10); }
 .bl-notes { margin: 10px 0 4px; padding-left: 18px; }
 .bl-notes li { margin: 3px 0; }
 table.data td.bl-cross, table.data th.bl-cross { min-width: 190px; }
+table.bl-tend tr.bl-sec td { font-weight: 700; color: var(--ink) !important; background: var(--soft, rgba(0,0,0,.04)); padding-top: 8px; }

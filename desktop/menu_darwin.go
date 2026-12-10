@@ -51,9 +51,9 @@ static void hrmvMenu(void) {
 
 static void hrmvZoom(void *w) {
 	NSWindow *win = (__bridge NSWindow *)w;
-	// open as big as the screen allows, like the Windows app opens maximised
-	NSRect f = [[win screen] visibleFrame];
-	[win setFrame:f display:YES];
+	// (16.19) open the size and place it was left (macOS remembers it under this name), or centred the first time
+	if (![win setFrameUsingName:@"HRMViewerMain"]) [win center];
+	[win setFrameAutosaveName:@"HRMViewerMain"];
 }
 */
 import "C"

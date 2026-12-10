@@ -8909,14 +8909,23 @@ BL_DIST = ("S", "M", "I", "L", "E")
 def bl_metrics(con, ids_sql, params=()):
     """Figures for a group of horses, given as a query that lists their ids."""
     cols = {c[1] for c in con.execute("pragma table_info(horses)")}
-    stat = lambda c: "avg(o.%s)" % c if c in cols else "null"
     r = one(con, """select count(*) as n, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
-        sum(%s) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings,
-        %s as speed, %s as stamina, %s as acceleration, %s as strength, %s
+        sum(%s) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings, %s
         from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s)"""
-            % (BL_STAKES, gwins("o", "s", "g1"), stat("horse_speed"), stat("horse_stamina"), stat("horse_acceleration"), stat("horse_strength"),
+            % (BL_STAKES, gwins("o", "s", "g1"),
                ", ".join("sum(o.horse_distance_preference='%s') as d_%s" % (d, d) for d in BL_DIST) if "horse_distance_preference" in cols else "null as d_S",
                ids_sql), params) or {}
+    n = r.get("n") or 0
+    # coat colours and traits: the share of the group with each
+    r["colours"] = {}
+    if "horse_color" in cols and n:
+        for c, k in con.execute("select coalesce(nullif(o.horse_color,''),'Unknown'), count(*) from horses o where o.horse_horse_id in (%s) group by 1" % ids_sql, params):
+            r["colours"][c] = k / n
+    r["traits"] = {}
+    if n and has_table(con, "entity_traits"):
+        for t, k in con.execute("""select e.trait_id, count(distinct e.entity_id) from entity_traits e where e.entity_type='horse'
+                and e.entity_id in (%s) group by 1""" % ids_sql, params):
+            r["traits"][str(t)] = k / n
     known = sum((r.get("d_" + d) or 0) for d in BL_DIST)
     r["dist"] = {d: ((r.get("d_" + d) or 0) / known if known else None) for d in BL_DIST}
     r["dist_n"] = known
@@ -8937,7 +8946,7 @@ def bl_baseline(con):
     return BL_BASE[k]
 
 
-def bl_notes(g, base):
+def bl_notes(g, base, con=None):
     """Plain notes where a group stands out from all horses (only for groups big enough to mean something)."""
     out = []
     names = {"S": "Sprint", "M": "Mile", "I": "Intermediate", "L": "Long", "E": "Extended"}
@@ -8947,10 +8956,17 @@ def bl_notes(g, base):
             if a is not None and b is not None and a - b >= 0.12:
                 out.append("leans to %s distances: %d%% against %d%% of all horses" % (names[d].lower(), round(100 * a), round(100 * b)))
     if (g.get("n") or 0) >= 15:
-        for k, label in (("speed", "speed"), ("stamina", "stamina"), ("acceleration", "acceleration"), ("strength", "strength")):
-            a, b = g.get(k), base.get(k)
-            if a is not None and b is not None and abs(a - b) >= 4:
-                out.append("%s %s on average (%.0f against %.0f)" % ("more" if a > b else "less", label, a, b))
+        for c, a in sorted((g.get("colours") or {}).items(), key=lambda x: -x[1]):
+            b = (base.get("colours") or {}).get(c, 0)
+            if a - b >= 0.1:
+                out.append("more often %s (%d%% against %d%%)" % (c, round(100 * a), round(100 * b)))
+        tn = bl_trait_names(con) if con is not None else {}
+        for t, a in sorted((g.get("traits") or {}).items(), key=lambda x: -x[1]):
+            b = (base.get("traits") or {}).get(t, 0)
+            if a >= 0.05 and a - b >= 0.04 and (not b or a >= 1.5 * b):
+                neg = (tn.get(t, {}).get("positive") or 0) < 0
+                out.append("%s%s more common (%d%% against %d%%)" % (tn.get(t, {}).get("name", "trait " + t), " (a negative trait)" if neg else "",
+                                                                     round(100 * a), round(100 * b)))
     if (g.get("runners") or 0) >= 15:
         a, b = g.get("win_pct"), base.get("win_pct")
         if a is not None and b and abs(a - b) >= 0.1:
@@ -8959,6 +8975,13 @@ def bl_notes(g, base):
         if a is not None and b and (g.get("stakes_winners") or 0) >= 3 and a >= 1.5 * b:
             out.append("%.1f× the usual rate of stakes winners (%.1f%% of runners against %.1f%%)" % (a / b, 100 * a, 100 * b))
     return out
+
+
+def bl_trait_names(con):
+    if not has_table(con, "trait_definitions"):
+        return {}
+    return {str(r[0]): {"name": r[1], "positive": r[2]} for r in con.execute(
+        "select trait_id, coalesce(nullif(trait_display_name,''), trait_name), trait_is_positive from trait_definitions")}
 
 
 def bl_family_sql(anchor_col="?"):
@@ -9032,7 +9055,7 @@ def api_bloodlines(con, q):
                 all2 = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id in (%s)" % sons_sql, (ss["id"],))
                 nicks.append({"label": "Sons of %s with %s's daughters" % (ss["name"], bms["name"]), "kind": "line", "id": ss["id"], "name": ss["name"],
                               "cross": nk2, "overall": all2})
-        out["bms"] = {"horse": bms, "grandfoals": g, "rank": rank, "daughters": daughters, "nicks": nicks, "notes": bl_notes(g, base)}
+        out["bms"] = {"horse": bms, "grandfoals": g, "rank": rank, "daughters": daughters, "nicks": nicks, "notes": bl_notes(g, base, con)}
 
     # ---- every broodmare sire through the pedigree, to the 4th generation
     paths = [p for p in tree if len(p) <= 4 and tree.get(p + "ds")]
@@ -9100,13 +9123,13 @@ def api_bloodlines(con, q):
     deepest = line[-1] if line else None
     out["family"] = {"line": fam, "line_total": len(line), "taproot": {"id": deepest["id"], "name": deepest["name"], "birth": deepest["birth"], "gen": len(line)} if deepest else None,
                      "pick": {"id": pick["id"], "name": pick["name"], "n": pick["n"]} if pick else None, "stakes": top,
-                     "notes": bl_notes(pick["family"], base) if pick else []}
+                     "notes": bl_notes(pick["family"], base, con) if pick else []}
 
     # ---- what each group tends to produce, against all horses
     groups = []
     if sire:
         sg = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
-        groups.append({"label": "Sire's foals", "who": {"id": sire["id"], "name": sire["name"]}, "m": sg, "notes": bl_notes(sg, base)})
+        groups.append({"label": "Sire's foals", "who": {"id": sire["id"], "name": sire["name"]}, "m": sg, "notes": bl_notes(sg, base, con)})
     if bms:
         groups.append({"label": "BMS's grand-foals", "who": {"id": bms["id"], "name": bms["name"]}, "m": out["bms"]["grandfoals"], "notes": out["bms"]["notes"]})
     if pick:
@@ -9173,6 +9196,7 @@ def api_bloodlines(con, q):
     reps = [r for r in reps if not (len(r["via"]) == 1 and r["via"][0]["id"] in rep_ids)]
     reps.sort(key=lambda r: -r["blood"])
     out["repeats"] = reps[:30]
+    out["trait_names"] = bl_trait_names(con)
     out["repeats_total"] = len(reps)
     return out
 

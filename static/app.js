@@ -7580,11 +7580,26 @@ function blRender(d) {
     const dd = v - b;
     return Math.abs(dd) >= scale ? (dd > 0 ? "bl-up" : "bl-dn") : "";
   };
-  const row = (label, k, fmt, scale, needN) => `<tr><td>${label}</td>${cols.map((m, i) => {
+  // (invert: more of it is bad, like a negative trait, so it shows red)
+  const row = (label, k, fmt, scale, needN, invert) => `<tr><td>${label}</td>${cols.map((m, i) => {
     const v = k(m), last = i === cols.length - 1, enough = !needN || (needN(m) || 0) >= 15;
-    return `<td class="num ${!last && enough ? diff(label, v, k(base), scale) : ""}">${isNum(v) ? fmt(v) : "—"}</td>`;
+    let c = !last && enough ? diff(label, v, k(base), scale) : "";
+    if (invert && c) c = c === "bl-up" ? "bl-dn" : "bl-up";
+    return `<td class="num ${c}">${isNum(v) ? fmt(v) : "—"}</td>`;
   }).join("")}</tr>`;
   const DN = { S: "Sprint", M: "Mile", I: "Intermediate", L: "Long", E: "Extended" };
+  const sec = (t) => `<tr class="bl-sec"><td colspan="${cols.length + 1}">${t}</td></tr>`;
+  // coat colours and traits worth a row: common in one of the groups (or overall), the ones that differ most first
+  const tn = d.trait_names || {};
+  // (only groups of 15 or more horses decide which rows are worth showing; then the commonest overall come first)
+  const pickKeys = (field, minShare, limit) => {
+    const big = groups.filter((g) => (g.m.n || 0) >= 15), keys = new Set();
+    [base].concat(big.map((g) => g.m)).forEach((m) => Object.entries(m[field] || {}).forEach(([k, v]) => v >= minShare && keys.add(k)));
+    const bs = (k) => (base[field] || {})[k] || 0;
+    const spread = (k) => Math.max(0, ...big.map((g) => Math.abs(((g.m[field] || {})[k] || 0) - bs(k))));
+    return [...keys].sort((a, b) => spread(b) - spread(a) || bs(b) - bs(a)).slice(0, limit).sort((a, b) => bs(b) - bs(a));
+  };
+  const colourKeys = pickKeys("colours", 0.05, 10), traitKeys = pickKeys("traits", 0.03, 12);
   const tend = groups.length ? `<div class="tbl-wrap"><table class="data nosort nocl bl-tend"><thead><tr><th></th>${groups.map((g) =>
       `<th class="num">${esc(g.label)}<div class="small muted" style="font-weight:400">${L.horse(g.who.id, g.who.name)}</div></th>`).join("")}<th class="num">All horses</th></tr></thead><tbody>
     ${row("Horses", (m) => m.n, fNum, Infinity)}
@@ -7592,15 +7607,15 @@ function blRender(d) {
     ${row("Winners (of runners)", (m) => m.win_pct, (v) => pctTxt(v), 0.1, (m) => m.runners)}
     ${row("Stakes winners (of runners)", (m) => m.stakes_pct, (v) => pctTxt(v, 1), 0.02, (m) => m.runners)}
     ${row("Earnings per runner", (m) => m.per_runner, fMoneyShort, Infinity)}
-    ${row("Speed (average)", (m) => m.speed, (v) => fNum(v, 1), 4, (m) => m.n)}
-    ${row("Stamina (average)", (m) => m.stamina, (v) => fNum(v, 1), 4, (m) => m.n)}
-    ${row("Acceleration (average)", (m) => m.acceleration, (v) => fNum(v, 1), 4, (m) => m.n)}
-    ${row("Strength (average)", (m) => m.strength, (v) => fNum(v, 1), 4, (m) => m.n)}
-    ${["S", "M", "I", "L", "E"].map((k) => row(`Prefers ${DN[k].toLowerCase()}`, (m) => (m.dist ? m.dist[k] : null), (v) => pctTxt(v), 0.12, (m) => m.dist_n)).join("")}
+    ${sec("Distance preference")}
+    ${["S", "M", "I", "L", "E"].map((k) => row(DN[k], (m) => (m.dist ? m.dist[k] : null), (v) => pctTxt(v), 0.12, (m) => m.dist_n)).join("")}
+    ${colourKeys.length ? sec("Coat colour") + colourKeys.map((c) => row(esc(c), (m) => (m.colours || {})[c] || 0, (v) => pctTxt(v), 0.1, (m) => m.n)).join("") : ""}
+    ${traitKeys.length ? sec("Traits") + traitKeys.map((t) => { const neg = ((tn[t] || {}).positive || 0) < 0;
+      return row(`${esc((tn[t] || {}).name || "Trait " + t)}${neg ? ' <span class="muted small">(−)</span>' : ""}`, (m) => (m.traits || {})[t] || 0, (v) => pctTxt(v), 0.04, (m) => m.n, neg); }).join("") : ""}
     </tbody></table></div>` : '<div class="empty">Nothing to compare yet.</div>';
   const notes = groups.filter((g) => g.notes && g.notes.length).map((g) => `<li><b>${esc(g.label)}</b> (${esc(g.who.name)}): ${g.notes.map(esc).join("; ")}.</li>`).join("");
   const tendPanel = tend + (notes ? `<ul class="bl-notes">${notes}</ul>` : `<p class="help">Nothing stands out from all horses yet${groups.some((g) => (g.m.runners || 0) < 15) ? " (some groups are too small to tell)" : ""}.</p>`) +
-    `<p class="help">Green or red figures stand out from all horses. A group needs 15 or more horses (or runners) before it's compared. The female family used is the nearest mare whose family has 30 or more runners.</p>`;
+    `<p class="help">Shares of each group. Green or red figures stand out from all horses. A group needs 15 or more horses (or runners) before it's compared. The female family used is the nearest mare whose family has 30 or more runners. Traits marked (−) are negative traits.</p>`;
   html += `<div class="grid cols-2" style="margin-top:12px">${panel(bms ? `Broodmare sire: ${L.horse(bms.horse.id, bms.horse.name)}` : "Broodmare sire", bmsPanel, "The dam's sire")}
     ${panel("Tendencies", tendPanel, "What each side tends to produce, against all horses")}</div>`;
   // ---- female family
