@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.19.0",
+    "date": "2026-12-11",
+    "title": "Foal Simulation: see the family tree of a foal before it's bred",
+    "changes": [
+      "New Foal Simulation page (Horses → Breeding → Foal Simulation, or the Foal Simulation button on Pedigrees and on any family tree). Top sires sit on the left and Top dams on the right, with the same 17 columns, links, filters, sorting, pages and Export CSV as their own pages; each side keeps its own search, filters, sort and page.",
+      "Tick one sire and one dam (ticking another replaces it; ticking it again clears it). Their names show at the top of each side and stay chosen while you search, sort or page. \"All candidates (including horses without foals)\" lists every stallion or mare, so you can pick ones with no foals yet.",
+      "Below, \"Sire × Dam\" shows the foal's family tree, with the sire and dam as generation 1: 4 generations to start with, or 8, 12 or 16. Repeated ancestors are counted from the foal (an ancestor that's a grandparent of the sire and a great-grandparent of the dam shows as 3×4) and share a colour in the 4-generation tree; inbreeding (COI), most influential ancestors, the sire's and dam's foals, full brothers and sisters, and half siblings through the dam and through the sire are shown just as on a horse's Pedigree. The foal is only shown here and nothing is written to your save.",
+      "Faster: inbreeding (COI) is worked out about twenty times quicker, with the same results, so deep family trees (12 and 16 generations) on every horse's Pedigree now show it in a fraction of a second."
+    ]
+  },
+  {
     "version": "16.18.4",
     "date": "2026-12-10",
     "title": "1st up, 2nd up and 3rd up explained on hover",

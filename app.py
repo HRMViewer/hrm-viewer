@@ -2510,7 +2510,7 @@ def api_news_sires(con, q):
         if stud:
             pq["stud"] = "1"
         _, sql, count_sql, params = pedigree_query(con, pq)
-        sql = sql.replace("select g.*,", "select count(*) over () as _total, g.*,", 1)
+        sql = sql.replace("select ", "select count(*) over () as _total, ", 1)
         got = rows(con, sql + " limit %d offset %d" % (count, first), params)
         total = got[0]["_total"] if got else 0
         ranked = [(r["id"], r) for r in got]
@@ -8556,13 +8556,26 @@ def pedigree_query(con, q):
     if q.get("mine") == "1":                # only those in stables you own
         ids = owned_stable_ids(con)
         outer_where.append("p.horse_stable_id in (%s)" % ",".join(str(int(i)) for i in ids) if ids else "0=1")
-    base = "from %s g join horses p on p.horse_horse_id=g.id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner
+    if q.get("all") == "1" and kind in ("sires", "dams"):
+        # (16.19 Foal Simulation) every stallion or mare, foals or not: those without foals show 0s
+        base = ("from horses p left join %s g on g.id=p.horse_horse_id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner)
+        outer_where.insert(0, "p.horse_sex='Male' and coalesce(p.horse_gender,'')<>'Gelding'" if kind == "sires" else "p.horse_sex='Female'")
+        outer_where = [x.replace("g.runners>=?", "coalesce(g.runners,0)>=?").replace("g.id in (", "p.horse_horse_id in (") for x in outer_where]
+        gcols = ("p.horse_horse_id as id, coalesce(g.foals,0) as foals, coalesce(g.runners,0) as runners, coalesce(g.winners,0) as winners, "
+                 "coalesce(g.stakes_winners,0) as stakes_winners, coalesce(g.g1_winners,0) as g1_winners, coalesce(g.wins,0) as wins, "
+                 "coalesce(g.earnings,0) as earnings, coalesce(g.alive_foals,0) as alive_foals")
+    else:
+        base = "from %s g join horses p on p.horse_horse_id=g.id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner
+        gcols = "g.*"
     w = (" where " + " and ".join(outer_where)) if outer_where else ""
-    sel = """select g.*, p.horse_name as name, p.horse_birth_date as birth, p.horse_deceased_date as died, p.horse_stud_fee as stud_fee,
+    sel = """select """ + gcols + """, p.horse_name as name, p.horse_birth_date as birth, p.horse_deceased_date as died, p.horse_stud_fee as stud_fee,
         p.horse_international_rating as rating, p.horse_career_earnings as own_earnings, p.horse_stable_id as stable_id, st.stable_name as stable,
         p.horse_breeding_parent_stallion_id as sire_id, p.horse_breeding_parent_mare_id as dam_id """
     sort, d = sort_args(q, PED_SORTS, "earnings")
-    return kind, sel + base + w + " order by " + order_sql(sort, d), "select count(*) " + base + w, params
+    order = order_sql(sort, d)
+    if q.get("all") == "1" and kind in ("sires", "dams"):
+        order = re.sub(r"\bg\.(\w+)", r"coalesce(g.\1,0)", order)
+    return kind, sel + base + w + " order by " + order, "select count(*) " + base + w, params
 
 
 def ped_inner(con, inner, params):
@@ -8601,7 +8614,7 @@ def api_pedigrees(con, q):
     page = max(1, to_int(q.get("page"), 1))
     size = getattr(PAGE_LOCAL, "size", None) or 50
     # one pass: the window count gives the total alongside the page of rows
-    sql = sql.replace("select g.*,", "select count(*) over () as _total, g.*,", 1)
+    sql = sql.replace("select ", "select count(*) over () as _total, ", 1)
     data = rows(con, sql + " limit %d offset %d" % (size, (page - 1) * size), params)
     total = data[0]["_total"] if data else (con.execute(count_sql, params).fetchone()[0] if page > 1 else 0)
     for r in data:
@@ -8624,7 +8637,7 @@ def horse_brief(con, ids):
     out = {}
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
-        for r in rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_birth_date as birth,
+        for r in rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_gender as gender, h.horse_birth_date as birth,
             h.horse_deceased_date as died, h.horse_color as color, h.horse_career_earnings as earnings,
             h.horse_breeding_parent_stallion_id as sire_id, h.horse_breeding_parent_mare_id as dam_id,
             %s as g1, coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins, coalesce(s.stakes_wins,0) as stakes_wins,
@@ -8642,9 +8655,10 @@ def realid(v):
 PED_GENS = (4, 8, 12, 16)
 
 
-def ancestry(con, hid, depth):
-    """Walk back `depth` generations. Returns (info by id, per-generation {id: times it appears}, first generation each id appears)."""
-    info = horse_brief(con, [hid])
+def ancestry(con, hid, depth, root=None):
+    """Walk back `depth` generations. Returns (info by id, per-generation {id: times it appears}, first generation each id appears).
+    `root` is a horse that isn't in the save (a Foal Simulation foal): its sire and dam are walked back from instead."""
+    info = {hid: root} if root else horse_brief(con, [hid])
     if hid not in info:
         return None, None, None
     per_gen, mingen = [], {hid: 0}
@@ -8672,63 +8686,87 @@ def ancestry(con, hid, depth):
 
 
 def inbreeding(info, mingen, hid, depth):
-    """Wright's coefficient of inbreeding over `depth` generations (tabular kinship with memory)."""
-    import sys as _sys
-    _sys.setrecursionlimit(max(_sys.getrecursionlimit(), 10000))
-    order = sorted(mingen, key=lambda i: ((info[i]["birth"] if isinstance(info[i]["birth"], (int, float)) else 0), i))
+    """Wright's coefficient of inbreeding over `depth` generations. (16.19) Meuwissen & Luo's method: each ancestor's own
+    inbreeding is worked out once, oldest first, by tracing back its ancestors; about twenty times quicker at 16 generations
+    than the kinship table used before, with the same answer."""
+    import heapq
+    ids = list(mingen)
+    par = {}
+    for i in ids:
+        h = info[i]
+        par[i] = [p for p in (h["sire_id"], h["dam_id"]) if p in mingen and mingen[p] <= depth and mingen.get(i, 0) < depth]
+    # parents before their foals (worked out from the links, not birth dates, which can be missing or out of order)
+    order, state = [], {}
+    for start in ids:
+        if start in state:
+            continue
+        stack = [(start, 0)]
+        while stack:
+            x, k = stack.pop()
+            if k == 0:
+                if x in state:
+                    continue
+                state[x] = 1
+            ps = par[x]
+            if k < len(ps):
+                stack.append((x, k + 1))
+                if ps[k] not in state:
+                    stack.append((ps[k], 0))
+            else:
+                state[x] = 2
+                order.append(x)
     idx = {i: k for k, i in enumerate(order)}
     n = len(order)
     sire, dam = [-1] * n, [-1] * n
-    for i, k in idx.items():
-        h = info[i]
-        for arr, p in ((sire, h["sire_id"]), (dam, h["dam_id"])):
-            if p in idx and mingen[p] <= depth and mingen.get(i, 0) < depth:
-                arr[k] = idx[p]
-    memo_k, memo_f = {}, {}
+    for i in ids:
+        h, k = info[i], idx[i]
+        if h["sire_id"] in par[i] and idx[h["sire_id"]] < k:
+            sire[k] = idx[h["sire_id"]]
+        if h["dam_id"] in par[i] and idx[h["dam_id"]] < k:
+            dam[k] = idx[h["dam_id"]]
+    F, D = [0.0] * n, [1.0] * n
+    for y in range(n):                 # oldest first, so every parent's F is known
+        s, d = sire[y], dam[y]
+        if s >= 0 and d >= 0:
+            D[y] = 0.5 - 0.25 * (F[s] + F[d])
+            L, heap, fi = {y: 1.0}, [-y], 0.0
+            while heap:
+                j = -heapq.heappop(heap)
+                lj = L.pop(j)
+                fi += lj * lj * D[j]
+                r = 0.5 * lj
+                for p in (sire[j], dam[j]):
+                    if p >= 0:
+                        if p in L:
+                            L[p] += r
+                        else:
+                            L[p] = r
+                            heapq.heappush(heap, -p)
+            F[y] = fi - 1.0
+        elif s >= 0 or d >= 0:
+            D[y] = 0.75 - 0.25 * F[s if s >= 0 else d]
+    return max(0.0, F[idx[hid]])
 
-    def F(x):
-        v = memo_f.get(x)
-        if v is None:
-            v = K(sire[x], dam[x]) if sire[x] >= 0 and dam[x] >= 0 else 0.0
-            memo_f[x] = v
-        return v
 
-    def K(a, b):
-        if a < 0 or b < 0:
-            return 0.0
-        if a == b:
-            return 0.5 * (1.0 + F(a))
-        if a > b:
-            a, b = b, a          # b is the younger: expand it
-        key = a * n + b
-        v = memo_k.get(key)
-        if v is None:
-            v = 0.5 * (K(a, sire[b]) + K(a, dam[b]))
-            memo_k[key] = v
-        return v
-
-    return F(idx[hid])
-
-
-def api_coi(con, hid, q):
+def api_coi(con, hid, q, root=None):
     depth = to_int(q.get("gens"), 4)
     depth = depth if depth in PED_GENS else 4
-    info, per_gen, mingen = ancestry(con, hid, depth)
+    info, per_gen, mingen = ancestry(con, hid, depth, root)
     if info is None:
         return None
     return {"gens": depth, "coi": inbreeding(info, mingen, hid, depth)}
 
 
-def api_pedigree(con, hid, q=None):
+def api_pedigree(con, hid, q=None, root=None):
     q = q or {}
     depth = to_int(q.get("gens"), 4)
     depth = depth if depth in PED_GENS else 4
-    me = horse_brief(con, [hid]).get(hid)
+    me = root or horse_brief(con, [hid]).get(hid)
     if not me:
         return None
     deep = None
     if depth > 4:
-        info, per_gen, mingen = ancestry(con, hid, depth)
+        info, per_gen, mingen = ancestry(con, hid, depth, root)
         anc = {}
         for g, counts in enumerate(per_gen, 1):
             for i, c in counts.items():
@@ -8808,7 +8846,7 @@ def api_pedigree(con, hid, q=None):
         r["other"] = names.get(r["dam_id"]); r["other_id"] = r["dam_id"]
 
     col = "horse_breeding_parent_mare_id" if me["sex"] == "Female" else "horse_breeding_parent_stallion_id"
-    out["progeny_summary"] = one(con, """select count(*) as foals, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
+    out["progeny_summary"] = None if root else one(con, """select count(*) as foals, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
         sum(coalesce(s.stakes_wins,0)>0) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings
         from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.%s=?""" % (gwins("o", "s", "g1"), col), (hid,))
     out["progeny_col"] = "dam" if me["sex"] == "Female" else "sire"
@@ -8821,6 +8859,38 @@ def api_pedigree(con, hid, q=None):
     return out
 
 
+
+# --------------------------------------------------------------------------- 16.19: Foal Simulation
+# A foal that doesn't exist: the chosen sire and dam are its generation 1, and the family tree, repeated ancestors, COI,
+# the parents' foals and the foal's would-be brothers and sisters are worked out from its point of view. Nothing is written.
+FOAL_SIM_ID = -919191
+
+
+def foal_sim_root(con, q):
+    sire_id, dam_id = to_int(q.get("sire")), to_int(q.get("dam"))
+    if not realid(sire_id) or not realid(dam_id):
+        return None
+    par = horse_brief(con, [sire_id, dam_id])
+    if sire_id not in par or dam_id not in par:
+        return None
+    s, d = par[sire_id], par[dam_id]
+    return {"id": FOAL_SIM_ID, "name": "%s × %s" % (s["name"], d["name"]), "sex": None, "birth": META.get("game_date") or time.time(),
+            "died": None, "color": None, "earnings": 0, "sire_id": sire_id, "dam_id": dam_id, "g1": 0, "starts": 0, "wins": 0,
+            "stakes_wins": 0, "rating": None, "simulated": True}
+
+
+def api_foal_sim(con, q):
+    root = foal_sim_root(con, q)
+    if not root:
+        return {"error": "Pick a sire and a dam."}
+    out = api_pedigree(con, FOAL_SIM_ID, q, root)
+    out["sire"], out["dam"] = out["tree"].get("s"), out["tree"].get("d")
+    return out
+
+
+def api_foal_sim_coi(con, q):
+    root = foal_sim_root(con, q)
+    return api_coi(con, FOAL_SIM_ID, q, root) if root else {"coi": None}
 
 # --------------------------------------------------------------------------- Meetings (Races tab) and stable race history
 
@@ -9250,6 +9320,8 @@ ROUTES = [
     (re.compile(r"^/api/pedigrees$"), lambda con, m, q: api_pedigrees(con, q)),
     (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
     (re.compile(r"^/api/coi/(-?\d+)$"), lambda con, m, q: api_coi(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/foal_sim$"), lambda con, m, q: api_foal_sim(con, q)),
+    (re.compile(r"^/api/foal_sim_coi$"), lambda con, m, q: api_foal_sim_coi(con, q)),
     (re.compile(r"^/api/meetings$"), lambda con, m, q: api_meetings(con, q)),
     (re.compile(r"^/api/runner$"), lambda con, m, q: api_runner(con, q)),
     (re.compile(r"^/api/meeting/(-?\d+)$"), lambda con, m, q: api_meeting(con, int(m.group(1)))),
@@ -10972,7 +11044,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.18.4"
+VERSION = "16.19.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

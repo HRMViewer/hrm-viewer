@@ -2032,3 +2032,38 @@ html.dark .gzv { --gz-rule: #c9d3e3; }
 /* 16.18.2: where a horse's pictures are kept, at the foot of its gallery */
 .gal-folder{margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .gal-folder code{word-break:break-all;user-select:all}
+
+/* 16.19: Foal Simulation. Sire and dam side by side (stacked on narrow screens), the same size whatever their counts; in
+   each, the table is the one thing that scrolls (both ways), with the search and filters above it and the pager below */
+.fs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.fs-grid > .fs-panel { margin: 0; }
+.fs-panel { display: flex; flex-direction: column; height: clamp(560px, calc(100vh - 170px), 980px); min-width: 0; margin: 0; overflow: hidden; }
+.fs-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.fs-top h2 { margin: 0; }
+.fs-pickname { font-weight: 700; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-pickname .fs-clear { margin-left: 4px; color: var(--muted); font-weight: 400; }
+.fs-mode { margin: 10px 0 0; }
+.fs-mode select { min-width: 260px; max-width: 100%; }
+.fs-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 8px; margin-top: 12px; }
+.fs-body > .loading { margin: auto; }
+.fs-head { display: flex; align-items: center; gap: 10px; flex: none; }
+.fs-title { font-weight: 700; font-size: calc(var(--tf) + 3px); color: var(--ink); }
+.fs-title .note { font-weight: 400; color: var(--muted); font-size: calc(var(--tf) - 1px); margin-left: 6px; }
+.fs-head .btn-csv { margin-left: auto; }
+.fs-body > .filters, .fs-body > .note-line, .fs-view > .pager { flex: none; }
+.fs-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fs-view > .wide-wrap { flex: 1; min-height: 0; max-height: none; overflow: auto; }
+.fs-view > .empty { margin: auto; }
+.fs-body.busy .fs-view, #fs-result.busy { opacity: .55; transition: opacity .12s ease .12s; }
+th.fs-ck, td.fs-ck { width: 30px; min-width: 30px; text-align: center; padding-left: 6px; padding-right: 6px; }
+td.fs-ck input { margin: 0; cursor: pointer; width: 15px; height: 15px; }
+.fs-ckh { color: var(--muted); }
+.fs-res-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 22px 0 12px; }
+.fs-res-head h2 { margin: 0; font-size: calc(var(--tf) + 7px); }
+.fs-wait { margin-top: 16px; }
+@media (max-width: 1250px) {
+  .fs-grid { grid-template-columns: minmax(0, 1fr); }
+  .fs-panel { height: clamp(560px, 88vh, 920px); }
+}
+.btn.btn-ic { display: inline-flex; align-items: center; gap: 6px; }
+.btn.btn-ic > svg { width: 15px; height: 15px; flex: none; }

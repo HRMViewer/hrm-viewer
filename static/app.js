@@ -286,6 +286,7 @@ const ICON_PATHS = {
   barn: '<path d="M2.5 7 8 3l5.5 4v7h-11z"/><path d="M6 14v-4h4v4"/>',
   user: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14a5 5 0 0 1 10 0"/>',
   pin: '<path d="M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14z"/><circle cx="8" cy="6.5" r="1.6"/>',
+  foal: '<circle cx="3.5" cy="3.5" r="1.6"/><circle cx="12.5" cy="3.5" r="1.6"/><path d="M3.5 5.1V7.5h9V5.1M8 7.5v3"/><circle cx="8" cy="12.4" r="1.9"/>',
   tree: '<circle cx="4" cy="8" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.5 8H8V4h2.4M8 8v4h2.4"/>',
   table: '<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M2.5 6.5h11M2.5 10h11M6.5 6.5V13"/>',
   grid: '<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M2.5 6.5h11M6.5 3v10M10 3v10"/>',
@@ -317,7 +318,7 @@ const SECTIONS = [
   { k: "home", label: "Home", ic: "home", href: "#/", routes: [""] },
   { k: "news", label: "News", ic: "news", href: "#/news", routes: ["news"] },
   { k: "racing", label: "Racing", ic: "flag", href: "#/meetings", routes: ["meetings", "meeting", "races", "race", "courses", "course", "concepts", "concept", "qualifying"] },
-  { k: "horses", label: "Horses", ic: "horse", href: "#/horse-table", routes: ["horses", "horse", "horse-table", "pedigrees", "pedigree", "notes"] },
+  { k: "horses", label: "Horses", ic: "horse", href: "#/horse-table", routes: ["horses", "horse", "horse-table", "pedigrees", "pedigree", "foal-sim", "notes"] },
   { k: "stables", label: "Stables", ic: "barn", href: "#/stables", routes: ["stables", "stable", "stable-table", "stable-rankings"] },
   { k: "auctions", label: "Auctions", ic: "gavel", href: "#/auctions", routes: ["auctions", "auction", "auction-houses", "auction-house"] },
   { k: "people", label: "People", ic: "user", href: "#/people-overview", routes: ["people-overview", "people", "person", "jockeys", "assets"] },
@@ -332,7 +333,7 @@ const SIDE = {
     ["Series & qualifying", [["#/concepts", "trophy", "Concepts"], ["#/qualifying", "star", "Qualifying"]]],
     ["Places", [["#/courses", "pin", "Racecourses"]]]],
   horses: [["Horses", [["#/horse-table", "table", "Horse table"], ["#/notes", "tag", "Notes & tags"]]],
-    ["Breeding", [["#/pedigrees", "tree", "Top sires"], ["#/pedigrees?kind=dams", "tree", "Top dams"], ["#/pedigrees?kind=damsires", "tree", "Broodmare sires"]]]],
+    ["Breeding", [["#/foal-sim", "foal", "Foal Simulation"], ["#/pedigrees", "tree", "Top sires"], ["#/pedigrees?kind=dams", "tree", "Top dams"], ["#/pedigrees?kind=damsires", "tree", "Broodmare sires"]]]],
   stables: [["Stables", [["#/stables", "barn", "All stables"], ["#/stable-table", "grid", "Stable table"], ["#/stable-rankings", "trophy", "Rankings"]]]],
   auctions: [["Auctions", [["#/auctions", "gavel", "Upcoming sales"], ["#/auctions?when=past", "clock", "Past sales"], ["#/auction-houses", "barn", "Auction houses"]]]],
   people: [["People", [["#/people-overview", "home", "Overview"], ["#/people", "user", "All people"], ["#/jockeys", "trophy", "Jockey stats"], ["#/people?role=Jockey&sort=jockey_wins", "trophy", "Top jockeys"], ["#/people?role=Jockey", "user", "Jockeys"],
@@ -915,7 +916,7 @@ const PAGES = {
   courses: coursesPage, course: Object.assign((r) => courseTabPage(r), { after: (r) => r.parts[2] === "records" && coursePage.after && coursePage.after(r) }), tables: tablesPage,
   compare: Object.assign((r) => comparePage(r), { after: (r) => comparePage.after(r) }),
   concepts: conceptsPage, concept: conceptPage, qualifying: qualifyingPage,
-  pedigrees: pedigreesPage, pedigree: Object.assign((r) => pedigreePage(r.parts[1], r.q), { after: (r) => pedigreePage.after && pedigreePage.after(r) }), "horse-table": horseTablePage, "stable-table": stableTablePage, "stable-rankings": stableRankingsPage,
+  pedigrees: pedigreesPage, "foal-sim": foalSimPage, pedigree: Object.assign((r) => pedigreePage(r.parts[1], r.q), { after: (r) => pedigreePage.after && pedigreePage.after(r) }), "horse-table": horseTablePage, "stable-table": stableTablePage, "stable-rankings": stableRankingsPage,
   news: newsPage, versions: versionsPage, meetings: meetingsPage, awards: (r) => awardsPage(r.q || {}), settings: Object.assign(() => settingsPage(), { after: (r) => settingsPage.after(r) }), databases: Object.assign(() => databasesPage(), { after: () => databasesPage.after() }),
   shortcuts: Object.assign(() => shortcutsPage(), { after: () => shortcutsPage.after() }),
   meeting: Object.assign((r) => meetingPage(r.parts[1]), { after: (r) => meetingPage.after && meetingPage.after(r) }),
@@ -940,7 +941,7 @@ async function render() {
     const html = await fn(route);
     if (seq !== RENDER_SEQ) return;
     if (typeof html === "string") {
-      const tabKey = { courses: "racing", horses: "horses", "horse-table": "horses", pedigrees: "horses", stables: "stables", "stable-table": "stables", "stable-rankings": "stables",
+      const tabKey = { courses: "racing", horses: "horses", "horse-table": "horses", pedigrees: "horses", "foal-sim": "horses", stables: "stables", "stable-table": "stables", "stable-rankings": "stables",
         auctions: "auctions", "auction-houses": "auctions" }[key];
       APP.innerHTML = (tabKey && !route.parts[1] ? sectionTabs(tabKey, key) : "") + html;
     }
@@ -2046,7 +2047,8 @@ async function listPage(cfg, route) {
   const expUrl = cfg.exportName ? `/api/export/${cfg.exportName}` : ["horses", "races", "stables", "people", "courses", "meetings"].includes(cfg.endpoint) ? `/api/export/list/${cfg.endpoint}` : null;
   const exp = expUrl ? `<a class="btn btn-csv" href="${expUrl}?${new URLSearchParams(q)}" download data-tip="Download every matching row (all pages, with your filters and sort) as a spreadsheet (CSV) file">${ICON_DL}Export CSV</a>` : "";
   const count = `${fNum(data.total)} ${data.total === 1 ? singular(cfg.noun) : cfg.noun}`;
-  return (cfg.noHead ? (cfg.head || "") : `<div class="page-head"><div><h1>${cfg.title}</h1><div class="sub">${count}</div></div>${exp}</div>${savedViewsBar()}`) + `
+  const headBtns = cfg.headBtns ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${cfg.headBtns}${exp}</div>` : exp;
+  return (cfg.noHead ? (cfg.head || "") : `<div class="page-head"><div><h1>${cfg.title}</h1><div class="sub">${count}</div></div>${headBtns}</div>${savedViewsBar()}`) + `
     <section class="panel">${cfg.noHead ? `<div class="panel-head"><h2>${cfg.title}</h2><span class="note">${count}</span>${exp ? `<span style="margin-left:auto">${exp}</span>` : ""}</div>` : ""}<div class="filters">${cfg.filters(q, data)}</div>${cfg.intro ? `<div class="note-line">${cfg.intro}</div>` : ""}
     ${table(cfg.rankCol ? [rankCol(sort)].concat(cfg.cols) : cfg.cols, cfg.rankCol ? numberRows(data) : data.rows, { sort, dir, rowClass: cfg.rowClass, wide: cfg.wide, ascCols: cfg.ascDefault, empty: "No matches. Try a different search or filter.", ...(cfg.rankCol ? { tcls: "ranked" } : {}), hideCols: cfg.hideCols, ...(cfg.tableOpts || {}) })}
     ${pager(data)}</section>`;
@@ -3662,7 +3664,7 @@ function bindRunnerToggles(root) {
 // the same row of tabs at the top of every list page in a section
 const SECTION_TABS = {
   racing: [["meetings", "#/meetings", "Meetings"], ["races", "#/races", "Races"], ["concepts", "#/concepts", "Concepts"], ["qualifying", "#/qualifying", "Qualifying"], ["courses", "#/courses", "Racecourses"]],
-  horses: [["horse-table", "#/horse-table", "Horse table"], ["pedigrees", "#/pedigrees", "Pedigrees"], ["notes", "#/notes", "Notes &amp; tags"]],
+  horses: [["horse-table", "#/horse-table", "Horse table"], ["pedigrees", "#/pedigrees", "Pedigrees"], ["foal-sim", "#/foal-sim", "Foal Simulation"], ["notes", "#/notes", "Notes &amp; tags"]],
   stables: [["stables", "#/stables", "All stables"], ["stable-table", "#/stable-table", "Stable table"], ["stable-rankings", "#/stable-rankings", "Rankings"]],
   auctions: [["auctions", "#/auctions", "Sales"], ["auction-houses", "#/auction-houses", "Auction houses"]],
 };
@@ -7121,42 +7123,53 @@ const KIND_INTRO = {
 };
 // stables you own (yours, and ones your stables own), not ones you only manage or hold shares in
 const ownedStableIds = () => new Set(((STATUS && STATUS.my_stables) || []).filter((s) => s.mine && !/^(Manager|Assistant manager)$/.test(s.role)).map((s) => s.id));
-async function pedigreesPage(route) {
-  const q = route.q, kind = q.kind || "sires";
-  const owned = ownedStableIds();
-  const offspring = kind === "damsires" ? "Grand-foals" : "Foals";
-  const tablesLink = (r) => kind === "damsires" ? "" : ` <a class="small" href="#/horse-table?${kind === "dams" ? "dam" : "sire"}=${r.id}&status=all" title="All foals in the Horse table">foals ↗</a>`;
+// the Top sires / Top dams / Broodmare sires columns and filters, shared with Foal Simulation (16.19)
+function pedYears() {
   const years = [["", "Any year"]];
   const gy = new Date(GD() * 1000).getUTCFullYear();
   for (let y = gy; y >= gy - 40; y--) years.push([String(y), String(y)]);
+  return years;
+}
+function pedFilters(kind, q, owned) {
+  const offspring = kind === "damsires" ? "Grand-foals" : "Foals", years = pedYears();
+  return searchBox(q, "Search horses") + statusSeg("horse", q, "all") +
+    select("osex", q, [["", "Any sex of foal"], ["Male", "Colts only"], ["Female", "Fillies only"]]) +
+    select("minrunners", q, [["", "Any runners"], ["1", "1+ runners"], ["5", "5+ runners"], ["10", "10+ runners"], ["25", "25+ runners"], ["50", "50+ runners"], ["100", "100+ runners"]]) +
+    rangeBox(`${offspring} foaled`, select("from", q, years), select("to", q, years)) +
+    (owned.size ? select("mine", q, [["", "Any stable"], ["1", "Your stables only"]]) : "");
+}
+function pedCols(kind, owned) {
+  const offspring = kind === "damsires" ? "Grand-foals" : "Foals";
+  const tablesLink = (r) => kind === "damsires" ? "" : ` <a class="small" href="#/horse-table?${kind === "dams" ? "dam" : "sire"}=${r.id}&status=all" title="All foals in the Horse table">foals ↗</a>`;
+  return [
+    { h: KIND_LABEL[kind].replace(/s$/, ""), sort: "name", f: (r) => `${L.horse(r.id, r.name)} <a class="small" href="#/pedigree/${r.id}" title="Family tree">tree</a>${tablesLink(r)}` },
+    { h: "Born", sort: "birth", cls: "num", f: (r) => yr(r.birth) },
+    { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) },
+    { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) },
+    { h: offspring, sort: "foals", cls: "num grp-start", f: (r) => fNum(r.foals) },
+    { h: "Runners", sort: "runners", cls: "num", f: (r) => fNum(r.runners) },
+    { h: "Winners", sort: "winners", cls: "num", f: (r) => fNum(r.winners) },
+    { h: "Winners / runners", sort: "winner_pct", cls: "num", f: (r) => pct(r.winners, r.runners) },
+    { h: "Stakes winners", sort: "stakes_winners", cls: "num", f: (r) => fNum(r.stakes_winners) },
+    { h: "G1 winners", sort: "g1_winners", cls: "num", f: (r) => fNum(r.g1_winners) },
+    { h: "Total wins", sort: "wins", cls: "num", f: (r) => fNum(r.wins) },
+    { h: "Progeny earnings", sort: "earnings", cls: "num grp-start", f: (r) => fMoney(r.earnings) },
+    { h: "Per runner", sort: "per_runner", cls: "num", f: (r) => (r.runners ? fMoney(r.earnings / r.runners) : "—") },
+    { h: "Best " + (kind === "damsires" ? "grand-foal" : "foal"), f: (r) => (r.best ? `${L.horse(r.best.id, r.best.name)} <span class="muted small">${fMoneyShort(r.best.earnings)}</span>` : "—") },
+    { h: "Own earnings", sort: "own_earnings", cls: "num grp-start", f: (r) => fMoneyShort(r.own_earnings) },
+    { h: "Stud fee", sort: "stud_fee", cls: "num", f: (r) => (r.stud_fee ? fMoney(r.stud_fee) : "—") },
+    { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) + (owned.has(r.stable_id) ? ' <span class="badge good">Yours</span>' : "") },
+  ];
+}
+async function pedigreesPage(route) {
+  const q = route.q, kind = q.kind || "sires";
+  const owned = ownedStableIds();
   return listPage({
     title: "Pedigrees", noun: KIND_LABEL[kind].toLowerCase(), endpoint: "pedigrees", defaultSort: "earnings", ascDefault: ["name"],
     exportName: "pedigrees", wide: true, intro: KIND_INTRO[kind],
-    filters: (q) => viewSeg("kind", q, [["sires", "Sires"], ["dams", "Dams"], ["damsires", "Broodmare sires"]], "sires") +
-      searchBox(q, "Search horses") + statusSeg("horse", q, "all") +
-      select("osex", q, [["", "Any sex of foal"], ["Male", "Colts only"], ["Female", "Fillies only"]]) +
-      select("minrunners", q, [["", "Any runners"], ["1", "1+ runners"], ["5", "5+ runners"], ["10", "10+ runners"], ["25", "25+ runners"], ["50", "50+ runners"], ["100", "100+ runners"]]) +
-      rangeBox(`${offspring} foaled`, select("from", q, years), select("to", q, years)) +
-      (owned.size ? select("mine", q, [["", "Any stable"], ["1", "Your stables only"]]) : ""),
-    cols: [
-      { h: KIND_LABEL[kind].replace(/s$/, ""), sort: "name", f: (r) => `${L.horse(r.id, r.name)} <a class="small" href="#/pedigree/${r.id}" title="Family tree">tree</a>${tablesLink(r)}` },
-      { h: "Born", sort: "birth", cls: "num", f: (r) => yr(r.birth) },
-      { h: "Sire", f: (r) => L.horse(r.sire_id, r.sire) },
-      { h: "Dam", f: (r) => L.horse(r.dam_id, r.dam) },
-      { h: offspring, sort: "foals", cls: "num grp-start", f: (r) => fNum(r.foals) },
-      { h: "Runners", sort: "runners", cls: "num", f: (r) => fNum(r.runners) },
-      { h: "Winners", sort: "winners", cls: "num", f: (r) => fNum(r.winners) },
-      { h: "Winners / runners", sort: "winner_pct", cls: "num", f: (r) => pct(r.winners, r.runners) },
-      { h: "Stakes winners", sort: "stakes_winners", cls: "num", f: (r) => fNum(r.stakes_winners) },
-      { h: "G1 winners", sort: "g1_winners", cls: "num", f: (r) => fNum(r.g1_winners) },
-      { h: "Total wins", sort: "wins", cls: "num", f: (r) => fNum(r.wins) },
-      { h: "Progeny earnings", sort: "earnings", cls: "num grp-start", f: (r) => fMoney(r.earnings) },
-      { h: "Per runner", sort: "per_runner", cls: "num", f: (r) => (r.runners ? fMoney(r.earnings / r.runners) : "—") },
-      { h: "Best " + (kind === "damsires" ? "grand-foal" : "foal"), f: (r) => (r.best ? `${L.horse(r.best.id, r.best.name)} <span class="muted small">${fMoneyShort(r.best.earnings)}</span>` : "—") },
-      { h: "Own earnings", sort: "own_earnings", cls: "num grp-start", f: (r) => fMoneyShort(r.own_earnings) },
-      { h: "Stud fee", sort: "stud_fee", cls: "num", f: (r) => (r.stud_fee ? fMoney(r.stud_fee) : "—") },
-      { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) + (owned.has(r.stable_id) ? ' <span class="badge good">Yours</span>' : "") },
-    ],
+    headBtns: `<a class="btn btn-ic" href="#/foal-sim">${icon("foal")}<span>Foal Simulation</span></a>`,
+    filters: (q) => viewSeg("kind", q, [["sires", "Sires"], ["dams", "Dams"], ["damsires", "Broodmare sires"]], "sires") + pedFilters(kind, q, owned),
+    cols: pedCols(kind, owned),
   }, route);
 }
 
@@ -7181,6 +7194,8 @@ async function horsePedigreePage(route) {
   return (await pedigreePage(id, route.q, head)) + `<div style="margin-top:16px">${horseOffspringPanel(head)}</div>`;
 }
 horsePedigreePage.after = (route) => pedigreePage.after(route);
+// (16.19) "Foal Simulation" from a horse's family tree, with this horse as the sire or dam (not for geldings)
+const fsBtn = (me) => (me.gender === "Gelding" ? "" : `<a class="btn btn-ic" href="#/foal-sim?${me.sex === "Female" ? "dam" : "sire"}=${me.id}" data-tip="Pair this horse with a ${me.sex === "Female" ? "sire" : "dam"} and see the family tree their foal would have">${icon("foal")}<span>Foal Simulation</span></a>`);
 async function pedigreePage(id, q, horse) {
   PED_TAB = !!horse;
   const depth = pedGens(q || {});
@@ -7188,6 +7203,20 @@ async function pedigreePage(id, q, horse) {
   const keepSel = PED && PED.horse && d.horse && PED.horse.id === d.horse.id && PED.sel ? PED.sel : null;
   PED = d;
   if (keepSel) PED.sel = keepSel;
+  const me = d.horse;
+  const genBtns = `<div class="seg" title="How many generations to go back">${PED_GENS.map((g) =>
+    `<button data-gens="${g}" class="${g === depth ? "on" : ""}">${g} generations</button>`).join("")}</div>`;
+  let html = horse ? horseHead(horse, "pedigree") + `<div class="ped-tabbar"><span class="muted small">${esc(me.name)}'s family tree</span>${genBtns}${fsBtn(me)}</div>` :
+    `<div class="page-head"><div><div class="crumb"><a href="#/pedigrees">Pedigrees</a></div>
+    <h1>${esc(me.name)} <span class="muted" style="font-weight:400;font-size:calc(var(--tf) + 5px)">family tree</span></h1>
+    <div class="sub">${esc(me.sex === "Female" ? "Filly / mare" : "Colt / stallion")} · born ${yr(me.birth)} · ${esc(me.color || "")}
+    · ${me.starts ? `${me.wins} wins from ${me.starts} starts` : "unraced"} · ${fMoney(me.earnings)}</div></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${genBtns}${fsBtn(me)}<a class="btn" href="#/horse/${me.id}">Horse page</a></div></div>`;
+  return html + pedigreeBody(d, depth);
+}
+// (16.19) everything under the heading: shared by a horse's family tree and Foal Simulation (`sim`: a foal that doesn't exist yet,
+// so no own-foals panel and no link to its own page)
+function pedigreeBody(d, depth, sim) {
   const me = d.horse, t = d.tree, deep = d.deep;
   const repColor = {};
   d.repeats.forEach((r, i) => (repColor[r.id] = REP_COLORS[i % REP_COLORS.length]));
@@ -7215,14 +7244,7 @@ async function pedigreePage(id, q, horse) {
     { h: "Earnings", cls: "num", f: (r) => fMoney(r.earnings) },
   ].filter(Boolean);
   const ps = d.progeny_summary;
-  const genBtns = `<div class="seg" title="How many generations to go back">${PED_GENS.map((g) =>
-    `<button data-gens="${g}" class="${g === depth ? "on" : ""}">${g} generations</button>`).join("")}</div>`;
-  let html = horse ? horseHead(horse, "pedigree") + `<div class="ped-tabbar"><span class="muted small">${esc(me.name)}'s family tree</span>${genBtns}</div>` :
-    `<div class="page-head"><div><div class="crumb"><a href="#/pedigrees">Pedigrees</a></div>
-    <h1>${esc(me.name)} <span class="muted" style="font-weight:400;font-size:calc(var(--tf) + 5px)">family tree</span></h1>
-    <div class="sub">${esc(me.sex === "Female" ? "Filly / mare" : "Colt / stallion")} · born ${yr(me.birth)} · ${esc(me.color || "")}
-    · ${me.starts ? `${me.wins} wins from ${me.starts} starts` : "unraced"} · ${fMoney(me.earnings)}</div></div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${genBtns}<a class="btn" href="#/horse/${me.id}">Horse page</a></div></div>`;
+  let html = "";
   const coiTile = ["Inbreeding (COI)", `<span id="coi-val">…</span>`, `over ${depth} generations`];
   if (!deep) {
     const paths = [];
@@ -7283,10 +7305,10 @@ async function pedigreePage(id, q, horse) {
       ${panel("Sire line", lineList(deep.sire_line), "Sire, his sire, and so on")}
       ${panel("Dam line", lineList(deep.dam_line), "Dam, her dam, and so on")}</div>`;
   }
-  html += `<div class="grid cols-3" style="margin-top:16px">
+  html += `<div class="grid ${sim ? "cols-2" : "cols-3"}" style="margin-top:16px">
     ${panel("Sire's foals", sumKV(d.sire_summary), t.s ? L.horse(t.s.id, t.s.name) : "")}
     ${panel("Dam's foals", sumKV(d.dam_summary), t.d ? L.horse(t.d.id, t.d.name) : "")}
-    ${panel(`${esc(me.name)}'s own foals`, sumKV(ps), ps && ps.foals ? `<a href="#/horse-table?${d.progeny_col}=${me.id}&status=all">See them all</a>` : "")}</div>`;
+    ${sim ? "" : panel(`${esc(me.name)}'s own foals`, sumKV(ps), ps && ps.foals ? `<a href="#/horse-table?${d.progeny_col}=${me.id}&status=all">See them all</a>` : "")}</div>`;
   html += `<div style="margin-top:16px">${panel("Full brothers and sisters", table(sibCols(null), d.full_siblings, { empty: "None — no other foal has the same sire and dam." }), "Same sire and dam")}</div>`;
   html += `<div class="grid cols-2" style="margin-top:16px">
     ${panel("Half siblings through the dam", table(sibCols("Sire"), d.half_dam, { empty: "None." }), t.d ? `Out of ${L.horse(t.d.id, t.d.name)}` : "", "tall")}
@@ -7294,6 +7316,190 @@ async function pedigreePage(id, q, horse) {
       d.half_sire_total ? `Top ${d.half_sire.length} of ${fNum(d.half_sire_total)} · <a href="#/horse-table?sire=${me.sire_id}&status=all">all</a>` : "", "tall")}</div>`;
   return html;
 }
+
+// ------------------------------------------------------------------ 16.19: Foal Simulation
+// Pick a sire and a dam from the Top sires / Top dams tables (or every stallion and mare), and see the family tree, repeated
+// ancestors, inbreeding and would-be brothers and sisters of the foal they'd have. Nothing is written to the save.
+// Each side keeps its own search, filters, sort and page; the chosen pair is kept by horse id (and in the address, so Back,
+// favourites and a reload bring it back).
+const FS = {
+  side: { s: { q: { status: "alive" }, all: false, page: 1 }, d: { q: { status: "alive" }, all: false, page: 1 } },
+  sel: { s: null, d: null }, gens: 4, seq: { s: 0, d: 0, r: 0 },
+};
+const FS_KIND = { s: "sires", d: "dams" }, FS_WORD = { s: "Sire", d: "Dam" };
+function fsHash() {
+  const p = new URLSearchParams();
+  if (FS.sel.s) p.set("sire", FS.sel.s.id);
+  if (FS.sel.d) p.set("dam", FS.sel.d.id);
+  if (FS.gens !== 4) p.set("gens", FS.gens);
+  const qs = p.toString();
+  return "#/foal-sim" + (qs ? "?" + qs : "");
+}
+function fsSyncHash() {
+  const h = fsHash();
+  if (location.hash !== h) history.replaceState(null, "", h);   // no reload: the tables stay as they are
+}
+async function foalSimPage(route) {
+  const q = route.q || {};
+  FS.gens = PED_GENS.includes(+q.gens) ? +q.gens : 4;
+  // a pair from the address (a link, Back, a favourite): look up names for ids we don't know yet
+  // (a side the address doesn't name keeps what was picked before)
+  await Promise.all([["sire", "s"], ["dam", "d"]].map(async ([k, side]) => {
+    const id = parseInt(q[k], 10);
+    if (id && (!FS.sel[side] || FS.sel[side].id !== id)) {
+      try { const p = await api(`pedigree/${id}?gens=4`); FS.sel[side] = { id, name: p.horse.name }; } catch (e) { FS.sel[side] = null; }
+    }
+  }));
+  const sidePanel = (side) => `<section class="panel fs-panel" data-fs="${side}">
+      <div class="fs-top"><h2>${FS_WORD[side]}</h2><span class="fs-pickname" id="fs-name-${side}"></span></div>
+      <div class="filters fs-mode"><select data-fsmode aria-label="Which ${FS_KIND[side]} to list">
+        <option value="top" ${FS.side[side].all ? "" : "selected"}>Top ${FS_KIND[side] === "sires" ? "Sires" : "Dams"}</option>
+        <option value="all" ${FS.side[side].all ? "selected" : ""}>All candidates (including horses without foals)</option></select></div>
+      <div class="fs-body" id="fs-body-${side}"><div class="loading">Loading ${FS_KIND[side]}…</div></div></section>`;
+  return `<div class="page-head"><div><div class="crumb"><a href="#/pedigrees">Pedigrees</a></div><h1>Foal Simulation</h1>
+      <div class="sub">Tick one sire and one dam to see the family tree their foal would have: repeated ancestors, inbreeding (COI) and its would-be brothers and sisters. The foal is only shown here; nothing is added to your save.</div></div></div>
+    <div class="fs-grid">${sidePanel("s")}${sidePanel("d")}</div>
+    <div id="fs-result"></div>`;
+}
+foalSimPage.after = () => {
+  fsSyncHash();
+  for (const side of ["s", "d"]) { fsName(side); fsLoad(side); }
+  fsResult();
+};
+function fsName(side) {
+  const el = $("#fs-name-" + side), p = FS.sel[side];
+  if (!el) return;
+  el.innerHTML = p ? `${L.horse(p.id, p.name)} <button class="linklike fs-clear" data-fsclear="${side}" title="Clear this ${FS_WORD[side].toLowerCase()}">✕</button>`
+    : `<span class="muted">No ${FS_WORD[side].toLowerCase()} selected</span>`;
+}
+function fsParams(side) {
+  const st = FS.side[side], p = { kind: FS_KIND[side], ...st.q, page: String(st.page) };
+  if (st.all) p.all = "1";
+  if (st.size) p.size = String(st.size); else { const pref = prefPageSize(); if (pref) p.size = String(pref); }
+  Object.keys(p).forEach((k) => (p[k] === "" || p[k] === undefined) && delete p[k]);
+  return p;
+}
+async function fsLoad(side) {
+  const box = $("#fs-body-" + side);
+  if (!box) return;
+  const st = FS.side[side], kind = FS_KIND[side], seq = ++FS.seq[side];
+  box.classList.add("busy");
+  let d;
+  try { d = await api("pedigrees?" + new URLSearchParams(fsParams(side))); }
+  catch (e) { if (seq === FS.seq[side]) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
+  if (seq !== FS.seq[side] || !$("#fs-body-" + side)) return;
+  const owned = ownedStableIds(), q = st.q;
+  const sort = q.sort || "earnings", dir = q.dir || (sort === "name" ? "asc" : "desc");
+  const pick = FS.sel[side];
+  const ck = { h: `<span class="fs-ckh" title="Tick to choose this ${FS_WORD[side].toLowerCase()}">✓</span>`, cls: "fs-ck", f: (r) =>
+    `<input type="checkbox" class="fs-pick" data-id="${r.id}" data-name="${esc(r.name)}" ${pick && pick.id === r.id ? "checked" : ""} aria-label="Choose ${esc(r.name)} as the ${FS_WORD[side].toLowerCase()}">` };
+  const title = st.all ? `All ${kind}` : `Top ${kind === "sires" ? "Sires" : "Dams"}`;
+  const noun = st.all ? (kind === "sires" ? "stallions" : "mares") : kind;
+  const intro = st.all ? (kind === "sires" ? "Every stallion and colt in the save (not geldings), with or without foals. Those without foals show 0." : "Every mare and filly in the save, with or without foals. Those without foals show 0.") : KIND_INTRO[kind];
+  const exp = `<a class="btn btn-csv" href="/api/export/pedigrees?${new URLSearchParams({ ...fsParams(side), page: "1" })}" download data-tip="Download every matching row (all pages, with your filters and sort) as a spreadsheet (CSV) file">${ICON_DL}Export CSV</a>`;
+  const filters = pedFilters(kind, q, owned) + (Object.keys(q).some((k) => !["sort", "dir"].includes(k) && q[k] !== "" && !(k === "status" && q[k] === "alive")) ? `<button class="btn fb-clear" data-fsreset title="Put the filters back to how they start">Clear filters</button>` : "");
+  const tbl = table([ck].concat(pedCols(kind, owned)), d.rows, { sort, dir, wide: true, ascCols: ["name"], empty: "No matches. Try a different search or filter." });
+  const html = `<div class="fs-head"><div class="fs-title">${title} <span class="note">${fNum(d.total)} ${d.total === 1 ? singular(noun) : noun}</span></div>${exp}</div>
+    <div class="filters">${filters}</div><div class="note-line">${intro}</div>
+    <div class="fs-view">${tbl}${pager(d)}</div>`;
+  // keep the cursor in a search box that's being typed in
+  const focused = document.activeElement && box.contains(document.activeElement) && document.activeElement.dataset.q;
+  const caret = focused ? document.activeElement.selectionStart : null;
+  box.innerHTML = fsAttrs(html);
+  box.classList.remove("busy");
+  if (focused) { const el = $(`[data-fq="${focused}"]`, box); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) { /* not a text box */ } } }
+}
+// the shared filter and pager controls carry data-q / data-seg / data-page, which the page-wide handlers would turn into a
+// whole-page reload: here they're renamed so each side reloads only its own table
+const fsAttrs = (html) => html.replace(/data-q="/g, 'data-fq="').replace(/data-seg="/g, 'data-fseg="').replace(/data-page="/g, 'data-fpage="').replace(/ data-size-pref/g, "");
+function fsSet(side, changes, keepPage) {
+  const st = FS.side[side];
+  Object.assign(st.q, changes);
+  Object.keys(st.q).forEach((k) => (st.q[k] === "" || st.q[k] === undefined) && delete st.q[k]);
+  if (!keepPage) st.page = 1;
+  fsLoad(side);
+}
+function fsPick(side, id, name, on) {
+  FS.sel[side] = on ? { id, name } : null;
+  // one per side: untick the others in this table
+  $$(`[data-fs="${side}"] .fs-pick`).forEach((cb) => (cb.checked = on && +cb.dataset.id === id));
+  fsName(side);
+  fsSyncHash();
+  fsResult();
+}
+async function fsResult() {
+  const box = $("#fs-result");
+  if (!box) return;
+  const seq = ++FS.seq.r, s = FS.sel.s, d = FS.sel.d;
+  if (!s || !d) {
+    PED = null;
+    box.innerHTML = `<section class="panel fs-wait"><div class="empty">${!s && !d ? "Tick a sire on the left and a dam on the right" : !s ? "Now tick a sire on the left" : "Now tick a dam on the right"} to see their foal's family tree.</div></section>`;
+    return;
+  }
+  box.classList.add("busy");
+  let r;
+  try { r = await api(`foal_sim?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`); }
+  catch (e) { if (seq === FS.seq.r) { box.classList.remove("busy"); box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; } return; }
+  if (seq !== FS.seq.r || !$("#fs-result")) return;
+  if (r.error) { box.classList.remove("busy"); box.innerHTML = `<div class="err-box">${esc(r.error)}</div>`; return; }
+  const keepSel = PED && PED.fsKey === `${s.id}-${d.id}` && PED.sel ? PED.sel : null;
+  PED = r; PED.fsKey = `${s.id}-${d.id}`;
+  if (keepSel) PED.sel = keepSel;
+  PED_TAB = false;
+  const genBtns = `<div class="seg" title="How many generations to go back">${PED_GENS.map((g) =>
+    `<button data-fsgens="${g}" class="${g === FS.gens ? "on" : ""}">${g} generations</button>`).join("")}</div>`;
+  box.innerHTML = `<div class="fs-res-head"><h2>${L.horse(s.id, s.name)} <span class="muted">×</span> ${L.horse(d.id, d.name)}</h2>
+      <span class="muted small">Their foal's family tree: the sire and dam are generation 1</span><span class="grow"></span>${genBtns}</div>` + pedigreeBody(r, FS.gens, true);
+  box.classList.remove("busy");
+  fetch(`/api/foal_sim_coi?sire=${s.id}&dam=${d.id}&gens=${FS.gens}`).then((x) => x.json()).then((j) => {
+    if (seq !== FS.seq.r) return;
+    const el = $("#coi-val");
+    if (el) el.textContent = isNum(j.coi) ? (100 * j.coi).toFixed(j.coi < 0.001 && j.coi > 0 ? 3 : 2) + "%" : "—";
+  }).catch(() => { const el = $("#coi-val"); if (el) el.textContent = "—"; });
+  if (PED.deep) {
+    drawAncestorList();
+    $$("[data-anc]", box).forEach((b) => b.addEventListener("click", () => {
+      $$("[data-anc]", box).forEach((x) => x.classList.toggle("on", x === b));
+      $("#anc-rep").hidden = b.dataset.anc !== "rep";
+      $("#anc-all").hidden = b.dataset.anc !== "all";
+    }));
+  }
+}
+document.addEventListener("click", (e) => {
+  const pnl = e.target.closest("[data-fs]");
+  const g = e.target.closest("[data-fsgens]");
+  if (g) { FS.gens = +g.dataset.fsgens; fsSyncHash(); fsResult(); return; }
+  const clr = e.target.closest("[data-fsclear]");
+  if (clr) { fsPick(clr.dataset.fsclear, null, null, false); return; }
+  if (!pnl) return;
+  const side = pnl.dataset.fs, st = FS.side[side];
+  const sb = e.target.closest("[data-fseg]");
+  if (sb) { fsSet(side, { [sb.dataset.fseg]: sb.dataset.v }); return; }
+  const pg = e.target.closest("[data-fpage]");
+  if (pg && !pg.disabled) { st.page = +pg.dataset.fpage; fsLoad(side); return; }
+  if (e.target.closest("[data-fsreset]")) { st.q = { status: "alive", ...(st.q.sort ? { sort: st.q.sort, dir: st.q.dir } : {}) }; st.page = 1; fsLoad(side); return; }
+  const th = e.target.closest("th[data-sort]");
+  if (th && !e.target.closest(".cl-rs, .cl-mbtn")) {
+    const k = th.dataset.sort, cur = st.q.sort || "earnings", curDir = st.q.dir || (cur === "name" ? "asc" : "desc");
+    const dir = cur === k ? (curDir === "asc" ? "desc" : "asc") : (th.dataset.asc ? "asc" : "desc");
+    fsSet(side, { sort: k, dir });
+  }
+}, true);
+document.addEventListener("change", (e) => {
+  const pnl = e.target.closest && e.target.closest("[data-fs]");
+  if (!pnl) return;
+  const side = pnl.dataset.fs, st = FS.side[side], el = e.target;
+  if (el.classList.contains("fs-pick")) { fsPick(side, +el.dataset.id, el.dataset.name, el.checked); return; }
+  if (el.hasAttribute("data-fsmode")) { st.all = el.value === "all"; st.page = 1; fsLoad(side); return; }
+  if (el.dataset.fq === "size") { st.size = +el.value; try { localStorage.setItem("hrm.pageSize", el.value); } catch (err) { /* this page only */ } st.page = 1; fsLoad(side); return; }
+  if (el.dataset.fq && el.type !== "search") fsSet(side, { [el.dataset.fq]: el.value });
+});
+document.addEventListener("input", debounce((e) => {
+  const el = e.target;
+  if (!el || !el.dataset || !el.dataset.fq || el.type !== "search") return;
+  const pnl = el.closest("[data-fs]");
+  if (pnl) fsSet(pnl.dataset.fs, { [el.dataset.fq]: el.value.trim() });
+}, 250));
 
 // 8-16 generations: one row per generation listing every ancestor by position (D/S path)
 const ANC_AUTO_GEN = 9;   // larger generations are built when you open them
