@@ -1012,7 +1012,7 @@ const PAGES = {
     }));
   } }),
   auctions: auctionsPage, auction: (r) => auctionPage(r.parts[1]), "auction-houses": auctionHousesPage, "auction-house": (r) => (r.parts[2] === "finances" ? auctionHouseFinancePage(r.parts[1]) : auctionHousePage(r.parts[1])), assets: assetsPage,
-  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : r.parts[2] === "breeding" ? stableBreedingPage(r) : r.parts[2] === "horses" ? stableHorsesPage(r) : stablePage(r.parts[1], r.q || {})), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
+  stables: stablesPage, stable: (r) => (r.parts[2] === "races" ? stableRacesPage(r) : r.parts[2] === "auctions" ? stableAuctionsPage(r) : r.parts[2] === "shares" ? stableSharesPage(r) : r.parts[2] === "financials" ? stableFinancePage(r) : r.parts[2] === "horse-money" ? stableHorseMoneyPage(r) : r.parts[2] === "awards" ? stableAwardsPage(r) : r.parts[2] === "racecourses" ? stableCoursesPage(r) : r.parts[2] === "breeding" ? stableBreedingPage(r) : r.parts[2] === "horses" ? stableHorsesPage(r) : stablePage(r.parts[1], r.q || {})), people: peoplePage, "people-overview": peopleOverviewPage, jockeys: careersPage, person: Object.assign((r) => (r.parts[2] === "awards" ? entityAwardsPage("person", r) : r.parts[2] === "finances" ? personFinancePage(r) : r.parts[2] === "family" ? personFamilyPage(r) : r.parts[2] === "tree" ? personTreePage(r)
     : r.parts[2] === "dynasty" ? personDynastyPage(r) : r.parts[2] === "lifespans" ? personLifespansPage(r) : r.parts[2] === "season" ? jockeySeasonPage(r) : personPage(r.parts[1])),
     { after: (r) => (r.parts[2] === "tree" ? tcInit() : r.parts[2] === "dynasty" ? dtInit() : null) }),
   "custom-tables": Object.assign((r) => customTablesPage(r), { after: (r) => customTablesPage.after(r) }),
@@ -3008,6 +3008,155 @@ function stableMorePanels(m, d) {
       { h: "Built", cls: "num nowrap", f: (r) => fDate(r.first) + (r.n > 1 && r.last !== r.first ? `<div class="muted small">latest ${fDate(r.last)}</div>` : "") },
       { h: "Cost to build", cls: "num", f: (r) => fMoneyShort(r.cost) }, { h: "A day", cls: "num", f: (r) => fMoney((r.daily || 0) * (r.n || 1)) },
     ], f, { empty: "None built." }), f.length ? `Running costs ${fMoney(daily)} a day · point at one for what it does` : "")}</div>`;
+}
+
+// ------------------------------------------------------------------ 16.21: a person's Finances tab
+const FIN_TIPS = {
+  cash: "The money in their bank account now.",
+  worth: "A rough total of what they own: cash, plus their stable shares at today's share price, plus what they paid for their houses and other assets and their horse syndicate shares, less any loans.",
+  inYear: "Everything paid to them in the last 12 months (game time).",
+  outYear: "Everything they paid out in the last 12 months (game time).",
+  pay: "What their jobs pay each year now, before bonuses and win shares.",
+  sharesV: "Their stable shares at each stable's latest share price.",
+  assetsV: "What they paid for their houses, yachts, cars and other assets. The yearly upkeep is what they cost to keep.",
+  tax: "Tax they've paid, from the game's tax records.",
+  chart: "Cash at the end of each month, worked back from today's balance using their payments, with money in and out each month. Older years the game rolled up into one yearly payment show as one big month.",
+  inTypes: "Every kind of payment they've received, biggest first. A \"Yearly Summary\" is older payments the game has rolled into one total per year.",
+  outTypes: "Every kind of payment they've made, biggest first.",
+  years: "Money in and out each year, and the biggest kind of payment each way.",
+  payers: "Who has paid them the most (stables, the bank, sponsors and others).",
+  payees: "Who they've paid the most.",
+  jobs: "Their jobs now and what each pays: yearly salary, the most bonus they can earn, healthcare, and their share of prize money (win share) or of the stable (equity).",
+  sponsors: "Personal sponsorship deals: what the sponsor pays each month, the bonus share for wins, and what's been paid so far.",
+  shares: "Shares they hold in stables: how many, their part of the stable, what they paid, what they're worth at the latest share price, and the dividends those stables have paid them.",
+  trades: "Every time they bought or sold stable shares.",
+  synd: "Shares in horse syndicates (several owners sharing one horse).",
+  assets: "Houses, yachts, cars, planes and other things they own, what they paid, and what each costs to keep each year.",
+  taxT: "Their tax for each year: income, deductions, what was owed and paid, any late penalty, and any tax they've tried to avoid.",
+  loans: "Money they've borrowed and still owe.",
+  crimes: "Money they've taken from a stable (fraud or embezzlement) and whether they've been caught.",
+  gains: "Profit or loss when they sold shares.",
+  recent: "Their latest payments in and out, newest first (up to 300).",
+};
+const finWho = (t, id, name) => (t === "stable" ? L.stable(id, name) : t === "person" ? L.person(id, name) : t === "racecourse" ? L.course(id, name)
+  : `${esc(name || nice(t || ""))}${t && t !== "bank" && t !== "sponsor" ? ` <span class="muted small">${esc(nice(t))}</span>` : ""}`);
+const pfType = (t) => (t === "Yearly Summary" ? "Yearly summary (older payments)" : t || "Other");
+const pfAmt = (v, incoming) => `<span class="${incoming ? "up" : "dn"}">${incoming ? "+" : "−"}${fMoney(Math.abs(v || 0))}</span>`;
+async function personFinancePage(route) {
+  const id = route.parts[1];
+  const [d, f] = await Promise.all([api("person/" + id), api("person_finance/" + id)]);
+  let html = personHead(d, "finances");
+  const T = f.totals || {};
+  html += tiles([
+    [tipT("Cash", FIN_TIPS.cash), fMoney(f.cash), "in the bank now"],
+    [tipT("Worth (roughly)", FIN_TIPS.worth), fMoney(T.net_worth), "cash, shares, assets and syndicates"],
+    [tipT("Money in", FIN_TIPS.inYear), fMoney(T.income_year), `last 12 months · ${fMoneyShort(T.income_all)} in all`],
+    [tipT("Money out", FIN_TIPS.outYear), fMoney(T.expenses_year), `last 12 months · ${fMoneyShort(T.expenses_all)} in all`],
+    [tipT("Pay", FIN_TIPS.pay), fMoney(T.pay_year), (f.jobs || []).length ? `a year, from ${fNum(f.jobs.length)} job${f.jobs.length === 1 ? "" : "s"}` : "no job now"],
+    [tipT("Stable shares", FIN_TIPS.sharesV), fMoney(T.shares), `${fNum((f.shares || []).length)} stable${(f.shares || []).length === 1 ? "" : "s"} · ${fMoneyShort(T.dividends)} in dividends`],
+    [tipT("Assets", FIN_TIPS.assetsV), fMoney(T.assets), `${fNum((f.assets || []).length)} owned · ${fMoneyShort(T.upkeep_year)} a year to keep`],
+    [tipT("Tax paid", FIN_TIPS.tax), fMoney(T.tax_paid), `${fNum((f.tax || []).length)} tax year${(f.tax || []).length === 1 ? "" : "s"} on record`],
+  ]);
+  // month by month
+  const mDate = (m) => Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 15) / 1000;
+  const M = f.months || [];
+  html += `<div style="margin-top:16px">${panel(tipT("Money month by month", FIN_TIPS.chart), lineChart([
+    { name: "Cash at month end", color: "#1d63d6", points: M.filter((m) => isNum(m.cash_end)).map((m) => [mDate(m.month), m.cash_end]) },
+    { name: "Money in", color: "#1f8a4c", points: M.map((m) => [mDate(m.month), m.income]) },
+    { name: "Money out", color: "#c0392b", points: M.map((m) => [mDate(m.month), m.expenses]) },
+  ], { yFmt: fMoneyShort, tipFmt: fMoney, height: 260, width: 1400 }), "Hover for values")}</div>`;
+  const typeCols = [
+    { h: "Kind of payment", f: (r) => esc(pfType(r.type)) }, { h: "Payments", cls: "num", f: (r) => fNum(r.n) },
+    { h: "In all", cls: "num", f: (r) => fMoney(r.total) }, { h: "Last 12 months", cls: "num", f: (r) => (r.last_year ? fMoney(r.last_year) : "—") },
+    { h: "Latest", cls: "num nowrap", f: (r) => fDate(r.last) },
+  ];
+  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Money in", FIN_TIPS.inTypes), table(typeCols, f.income, { empty: "No payments to them recorded." }), fMoney(T.income_all) + " in all", "tall")}
+    ${panel(tipT("Money out", FIN_TIPS.outTypes), table(typeCols, f.expenses, { empty: "No payments from them recorded." }), fMoney(T.expenses_all) + " in all", "tall")}</div>`;
+  html += `<div style="margin-top:16px">${panel(tipT("Year by year", FIN_TIPS.years), table([
+    { h: "Year", f: (r) => r.year }, { h: "Money in", cls: "num", f: (r) => fMoney(r.income) }, { h: "Money out", cls: "num", f: (r) => fMoney(r.expenses) },
+    { h: "Net", cls: "num", f: (r) => `<span class="${r.net >= 0 ? "up" : "dn"}">${fMoney(r.net)}</span>` },
+    { h: "Biggest in", f: (r) => esc(r.top_in ? pfType(r.top_in) : "—") }, { h: "Biggest out", f: (r) => esc(r.top_out ? pfType(r.top_out) : "—") },
+  ], f.years, { empty: "No payments recorded." }))}</div>`;
+  const whoCols = [
+    { h: "Who", f: (r) => finWho(r.etype, r.eid, r.name) }, { h: "Payments", cls: "num", f: (r) => fNum(r.n) },
+    { h: "In all", cls: "num", f: (r) => fMoney(r.total) }, { h: "For", f: (r) => { const t = (r.types || "").split(",").map(pfType);
+      return `<span class="small"${t.length > 4 ? ` data-tip="${esc(t.join(", "))}"` : ""}>${esc(t.slice(0, 4).join(", "))}${t.length > 4 ? ` and ${t.length - 4} more` : ""}</span>`; } },
+    { h: "Latest", cls: "num nowrap", f: (r) => fDate(r.last) },
+  ];
+  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Who pays them", FIN_TIPS.payers), table(whoCols, f.payers, { empty: "Nobody yet." }), "Top 15", "tall")}
+    ${panel(tipT("Who they pay", FIN_TIPS.payees), table(whoCols, f.payees, { empty: "Nobody yet." }), "Top 15", "tall")}</div>`;
+  // pay and sponsors
+  const jobs = f.jobs || [];
+  html += `<div style="margin-top:16px">${panel(tipT("Pay and contracts", FIN_TIPS.jobs), table([
+    { h: "Job", f: (j) => esc(j.role || "") }, { h: "Stable", f: (j) => L.stable(j.stable_id, j.stable) }, { h: "Since", cls: "num nowrap", f: (j) => fDate(j.start) },
+    { h: "Salary a year", cls: "num", f: (j) => fMoney(j.salary) }, { h: "Bonus up to", cls: "num", f: (j) => (j.max_bonus ? fMoney(j.max_bonus) : "—") },
+    { h: "Healthcare", cls: "num", f: (j) => (j.healthcare ? fMoney(j.healthcare) : "—") },
+    { h: "Win share", cls: "num", f: (j) => (j.win_pct ? fNum(j.win_pct, 1) + "%" : j.win_pct_stable ? fNum(j.win_pct_stable, 1) + "% of stable wins" : "—") },
+    { h: "Equity", cls: "num", f: (j) => (j.equity_pct ? fNum(j.equity_pct, 1) + "% a year" : "—") },
+    { h: "Contract", f: (j) => esc(nice(j.contract || "")) },
+  ], jobs, { empty: "No job now." }), f.person && f.person.acceptable_salary ? `Would take a job for ${fMoney(f.person.acceptable_salary)} a year` : "")}</div>`;
+  if ((f.sponsors || []).length) html += `<div style="margin-top:16px">${panel(tipT("Sponsors", FIN_TIPS.sponsors), table([
+    { h: "Sponsor", f: (r) => `${esc(r.brand)} <span class="muted small">${esc(r.industry || "")}</span>` }, { h: "A month", cls: "num", f: (r) => fMoney(r.monthly) },
+    { h: "Win bonus", cls: "num", f: (r) => (r.win_bonus ? fNum(100 * r.win_bonus, 1) + "%" : "—") }, { h: "From", cls: "num nowrap", f: (r) => fDate(r.start) },
+    { h: "To", cls: "num nowrap", f: (r) => fDate(r.end) }, { h: "Paid so far", cls: "num", f: (r) => fMoney(r.paid) }, { h: "Wins", cls: "num", f: (r) => fNum(r.wins) },
+    { h: "Status", f: (r) => esc(nice(r.status || "")) },
+  ], f.sponsors))}</div>`;
+  // shares
+  html += `<div style="margin-top:16px">${panel(tipT("Stable shares", FIN_TIPS.shares), table([
+    { h: "Stable", f: (r) => `${L.stable(r.id, r.name)}${r.closed && r.closed !== "false" && r.closed !== 0 ? ' <span class="badge dead">Closed</span>' : ""}` },
+    { h: "Shares", cls: "num", f: (r) => fNum(r.shares) }, { h: "Of the stable", cls: "num", f: (r) => (isNum(r.pct) ? fNum(r.pct, r.pct < 1 ? 2 : 1) + "%" : "—") },
+    { h: "Since", cls: "num nowrap", f: (r) => fDate(r.since) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) },
+    { h: "Price now", cls: "num", f: (r) => (r.price ? fMoney(r.price) : "—") }, { h: "Worth now", cls: "num", f: (r) => (isNum(r.value) ? fMoney(r.value) : "—") },
+    { h: "Gain", cls: "num", f: (r) => (isNum(r.value) && r.paid ? `<span class="${r.value >= r.paid ? "up" : "dn"}">${fMoney(r.value - r.paid)}</span>` : "—") },
+    { h: "Dividends", cls: "num", f: (r) => (r.dividends ? `${fMoney(r.dividends)} <span class="muted small">${fNum(r.dividend_n)}×</span>` : "—") },
+    { h: "Held through", f: (r) => (r.holder ? L.stable(r.holder_id, r.holder) : '<span class="muted">Themselves</span>') },
+  ], f.shares, { empty: "No stable shares." }), `${fMoney(T.shares)} at today's prices`)}</div>`;
+  if ((f.share_trades || []).length) html += `<div style="margin-top:16px">${panel(tipT("Share trades", FIN_TIPS.trades), table([
+    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "", f: (r) => `<span class="badge ${r.side === "Bought" ? "good" : ""}">${r.side}</span>` }, { h: "Shares", cls: "num", f: (r) => fNum(r.shares) },
+    { h: "Price", cls: "num", f: (r) => fMoney(r.price) }, { h: "Total", cls: "num", f: (r) => fMoney(r.total) },
+    { h: "With", f: (r) => (r.other_id && String(r.other_id) !== String(f.id) ? L.person(r.other_id, r.other) : `<span class="muted">${esc(nice(r.type || "new shares"))}</span>`) },
+  ], f.share_trades), `${fNum(f.share_trades.length)}${f.share_trades.length >= 300 ? "+ (latest 300)" : ""}`, "tall")}</div>`;
+  if ((f.syndicates || []).length) html += `<div style="margin-top:16px">${panel(tipT("Horse syndicate shares", FIN_TIPS.synd), table([
+    { h: "Horse", f: (r) => `${L.horse(r.horse_id, r.horse)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}` },
+    { h: "Shares", cls: "num", f: (r) => `${fNum(r.shares)} <span class="muted small">of ${fNum(r.of)}</span>` }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) },
+    { h: "Bought", cls: "num nowrap", f: (r) => fDate(r.date) }, { h: "Managed by", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "Syndicate", f: (r) => `<span class="badge ${r.status === "active" ? "good" : ""}">${esc(nice(r.status || ""))}</span>` },
+  ], f.syndicates))}</div>`;
+  html += `<div style="margin-top:16px">${panel(tipT("Houses, yachts and other assets", FIN_TIPS.assets), table([
+    { h: "Asset", f: (r) => `${esc(r.name)}${r.home ? ' <span class="badge good">Home</span>' : ""}${r.for_sale ? ' <span class="badge">For sale</span>' : ""}` },
+    { h: "Kind", f: (r) => `${esc(nice(r.category || ""))}${r.kind && r.kind !== r.name ? ` <span class="muted small">${esc(r.kind)}</span>` : ""}` },
+    { h: "Bought", cls: "num nowrap", f: (r) => fDate(r.bought) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.price) },
+    { h: "List price", cls: "num", f: (r) => fMoney(r.list_price) }, { h: "Upkeep a year", cls: "num", f: (r) => fMoney(r.upkeep) },
+  ], f.assets, { empty: "No houses or other assets." }), `${fMoney(T.assets)} paid · ${fMoney(T.upkeep_year)} a year to keep`)}</div>`;
+  if ((f.tax || []).length) html += `<div style="margin-top:16px">${panel(tipT("Tax", FIN_TIPS.taxT), table([
+    { h: "Year", f: (r) => r.year }, { h: "Income", cls: "num", f: (r) => fMoney(r.gross) }, { h: "Deductions", cls: "num", f: (r) => fMoney(r.deductions) },
+    { h: "Owed", cls: "num", f: (r) => fMoney(r.owed) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) }, { h: "Paid ahead", cls: "num", f: (r) => fMoney(r.prepaid) },
+    { h: "Late penalty", cls: "num", f: (r) => (r.penalty ? fMoney(r.penalty) : "—") },
+    { h: "Avoided", cls: "num", f: (r) => (r.evaded ? `${fMoney(r.evaded)} <span class="muted small">${esc(nice(r.evasion || ""))}</span>` : "—") },
+    { h: "Status", f: (r) => esc(nice(r.status || "")) },
+  ], f.tax), f.person && f.person.accountant ? `Accountant level ${fNum(f.person.accountant)}` : "")}</div>`;
+  if ((f.loans || []).length) html += `<div style="margin-top:16px">${panel(tipT("Loans", FIN_TIPS.loans), table([
+    { h: "Borrowed", cls: "num", f: (r) => fMoney(r.amount) }, { h: "Still owed", cls: "num", f: (r) => (isNum(r.owed) ? fMoney(Math.max(0, r.owed)) : "—") },
+    { h: "Rate", cls: "num", f: (r) => (isNum(r.rate) ? fNum(100 * r.rate, 2) + "%" : "—") }, { h: "From", cls: "num nowrap", f: (r) => fDate(r.start) },
+    { h: "To", cls: "num nowrap", f: (r) => fDate(r.end) },
+  ], f.loans))}</div>`;
+  if ((f.crimes || []).length) html += `<div style="margin-top:16px">${panel(tipT("Financial crimes", FIN_TIPS.crimes), table([
+    { h: "What", f: (r) => `${esc(nice(r.type || ""))}${r.role ? ` <span class="muted small">${esc(nice(r.role))}</span>` : ""}` },
+    { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) }, { h: "From", cls: "num nowrap", f: (r) => fDate(r.start) }, { h: "To", cls: "num nowrap", f: (r) => fDate(r.end) },
+    { h: "A month", cls: "num", f: (r) => fMoney(r.per_month) }, { h: "Taken in all", cls: "num", f: (r) => fMoney(r.total) },
+    { h: "Caught", cls: "num nowrap", f: (r) => (r.caught ? fDate(r.caught) : "—") }, { h: "Status", f: (r) => esc(nice(r.status || "")) },
+  ], f.crimes))}</div>`;
+  if ((f.gains || []).length) html += `<div style="margin-top:16px">${panel(tipT("Capital gains", FIN_TIPS.gains), table([
+    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Sold for", cls: "num", f: (r) => fMoney(r.proceeds) }, { h: "Cost", cls: "num", f: (r) => fMoney(r.cost) },
+    { h: "Gain", cls: "num", f: (r) => `<span class="${(r.proceeds || 0) >= (r.cost || 0) ? "up" : "dn"}">${fMoney((r.proceeds || 0) - (r.cost || 0))}</span>` },
+  ], f.gains))}</div>`;
+  html += `<div style="margin-top:16px">${panel(tipT("Latest payments", FIN_TIPS.recent), table([
+    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Amount", cls: "num", f: (r) => pfAmt(r.amount, r.incoming) },
+    { h: "Kind", f: (r) => esc(pfType(r.type)) }, { h: "From / to", f: (r) => finWho(r.other_type, r.other_id, r.other) },
+    { h: "Note", f: (r) => `<span class="small">${esc(r.note || "")}</span>` },
+  ], f.recent, { empty: "No payments recorded." }), `${fNum((f.recent || []).length)}${(f.recent || []).length >= 300 ? " (latest 300)" : ""}`, "tall")}</div>`;
+  return html;
 }
 
 // ------------------------------------------------------------------ 16.5: languages and syndicate shares on a person
@@ -5952,7 +6101,7 @@ function personHead(d, on) {
     ${current.length ? " · " + current.map((j) => `${esc(j.role)} at ${L.stable(j.stable_id, j.stable)}`).join(", ") : ""}
     ${d.owns && d.owns.length ? " · Owns " + d.owns.map((s) => L.stable(s.id, s.name)).join(", ") : ""}</div>
     ${(d.languages || []).length ? `<div class="sub langs">Speaks ${langChips(d.languages)}</div>` : ""}${(d.traits || []).length ? `<div class="hp-traits">${chips(d.traits)}</div>` : ""}${removedNote(d)}</div></div>
-    <div class="subtabs"><a href="#/person/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/person/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>
+    <div class="subtabs"><a href="#/person/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/person/${id}/finances" class="${on === "finances" ? "on" : ""}">Finances</a><a href="#/person/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>
       <a href="#/person/${id}/family" class="${on === "family" ? "on" : ""}">Family tree</a><a href="#/person/${id}/tree" class="${on === "tree" ? "on" : ""}">Tree chart</a><a href="#/person/${id}/lifespans" class="${on === "lifespans" ? "on" : ""}">Lifespans</a><a href="#/person/${id}/dynasty" class="${on === "dynasty" ? "on" : ""}">${esc(p.person_last_name || "Family")} dynasty</a>${p.person_jockey_starts > 0 || on === "season" ? `<a href="#/person/${id}/season" class="${on === "season" ? "on" : ""}">Jockey season</a>` : ""}<a href="#/compare?kind=person&a=${id}" class="st-cmp">Compare…</a></div>`;
 }
 // ------------------------------------------------------------------ a person's Overview tab
@@ -10816,8 +10965,6 @@ function clSorts(L) { return !L.s ? [] : Array.isArray(L.s) ? L.s : [L.s]; }
 function clLabelOf(tbl, id) { const th = [...clHeadRow(tbl).cells].find((x) => x.dataset.cid === id); return th ? clLabel(th) || "this column" : id; }
 
 // ---- numbers in cells: what you see (the first line of the cell), in the units shown
-const CL_DEC = () => FMT_DEC;
-const CL_GRP = () => FMT_GRP;
 function clFirstLine(td) {
   if (!td) return "";
   let t = "";

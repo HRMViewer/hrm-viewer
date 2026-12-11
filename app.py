@@ -1301,6 +1301,7 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
     carry = mode != "fresh"
     compact_info = None
     totals = None
+    po_bg = None
     try:
         apply_staging_pragmas(con)
         ensure_removed_table(con)
@@ -1321,6 +1322,7 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
         if compact_info:
             compact_post(con, compact_info)
 
+        po_bg = po_scan_beside(con, INCOMING_DB)
         todo = index_plan(con)
         for i, ix in enumerate(todo):
             set_job(step="Building fast lookups (%d of %d)" % (i + 1, len(todo)), pct=75 + int(16 * i / max(1, len(todo))))
@@ -1346,7 +1348,10 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
 
         set_job(step="Working out People totals", pct=94)
         try:
-            totals = po_scan_build(con, manager_tenures_build(con))
+            totals = po_scan_beside_result(po_bg)
+            po_bg = None
+            if totals is None:
+                totals = po_scan_build(con, manager_tenures_build(con))
             if totals and "years" in totals and has_table(con, "hrmv_meta"):
                 con.execute("insert or replace into hrmv_meta(k, v) values ('result_years', ?)", (json.dumps(totals["years"]),))
                 con.commit()
@@ -1354,7 +1359,10 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
             print("Couldn't work out the People totals ahead:", e)
         finish_staging_db(con)
     finally:
+        if po_bg:
+            po_bg[0].join()     # an error part-way: let the second connection let go of the file before it's removed
         con.close()
+    leave_wal(INCOMING_DB)
 
     if totals is not None:
         po_disk_save(po_disk_sig(INCOMING_DB), totals)
@@ -2057,7 +2065,7 @@ def auto_watcher():
 
 
 def cleanup_temp_files():
-    for p in (INCOMING_DB, WORK_DB):
+    for p in (INCOMING_DB, WORK_DB, INCOMING_DB + "-wal", INCOMING_DB + "-shm"):
         try:
             if os.path.exists(p):
                 os.remove(p)
@@ -2782,52 +2790,6 @@ def api_news_follow(con, q):
 NEWS_SIRE_SORTS = {"foals": "earnings", "stakes": "stakes_winners", "g1": "g1_winners", "race": "own_earnings"}
 NEWS_SIRE_TOP = 25       # the big advertisements, turning over at the top of the page (16.13)
 NEWS_SIRE_PAGE = 30      # the smaller ones underneath, a page at a time
-
-
-def news_sire_ad(con, h, g, now):
-    hid = h["horse_horse_id"]
-    st = one(con, "select starts, wins, seconds, thirds, best_rating from hrmv_horse_stats where horse_id=?", (hid,)) if has_table(con, "hrmv_horse_stats") else None
-    st = st or {}
-    g1p = {r[0]: r[1] for r in con.execute("""select r.race_result_rank, count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
-            where r.race_result_horse_id=? and r.race_result_rank in (2,3) and x.races_type_of_race='G1' group by 1""", (hid,))}
-    ad = {"id": hid, "name": h["horse_name"], "color": h.get("horse_color"), "birth": h.get("horse_birth_date"), "stable_id": h.get("horse_stable_id"),
-          "fee": h.get("horse_stud_fee"), "stud_date": h.get("horse_stud_date"), "rating": h.get("horse_peak_rating") or h.get("horse_international_rating"),
-          "race": {"starts": st.get("starts") or 0, "wins": st.get("wins") or 0, "seconds": st.get("seconds") or 0, "thirds": st.get("thirds") or 0,
-                   "earnings": h.get("horse_career_earnings") or 0, "g1": h.get("horse_g1_wins") or 0, "g2": h.get("horse_g2_wins") or 0,
-                   "g3": h.get("horse_g3_wins") or 0, "listed": h.get("horse_listed_wins") or 0, "g1_seconds": g1p.get(2, 0), "g1_thirds": g1p.get(3, 0)}}
-    # the stud book: coverings that came to a foal, foals on the way, the ones lost, and the fees
-    b = con.execute("""select sum(coalesce(breeding_horse_id,0)>0), sum(coalesce(breeding_horse_id,0)=0 and breeding_failed_date is null and breeding_birth_date>?),
-            sum(breeding_failed_date is not null), sum(coalesce(breeding_fee,0)), min(breeding_birth_date)
-            from breeding where breeding_stallion_id=?""", (now, hid)).fetchone() if has_table(con, "breeding") else (0, 0, 0, 0, None)
-    born, pending, lost, fees, first = [x or 0 for x in b[:4]] + [b[4]]
-    g = g or {}
-    ad["stud"] = {"foals": g.get("foals") or 0, "born_here": born, "pending": pending, "lost": lost,
-                  "foaling_rate": (born / (born + lost)) if (born + lost) else None, "fees": fees,
-                  "runners": g.get("runners") or 0, "winners": g.get("winners") or 0, "earnings": g.get("earnings") or 0,
-                  "stakes_winners": g.get("stakes_winners") or 0, "g1_winners": g.get("g1_winners") or 0,
-                  "first_crop": first or ad["stud_date"]}
-    # its stakes winners: Group and Listed winning sons and daughters, best first
-    kids = rows(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_sex as sex, o.horse_birth_date as birth,
-            %s as g1, %s as g2, %s as g3, %s as listed, coalesce(o.horse_career_earnings,0) as earnings
-            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_breeding_parent_stallion_id=?""" % (
-        gwins("o", "s", "g1"), gwins("o", "s", "g2"), gwins("o", "s", "g3"), gwins("o", "s", "listed")), (hid,)) if has_table(con, "hrmv_horse_stats") else []
-    kids = [k for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) + (k["listed"] or 0) > 0]
-    kids.sort(key=lambda k: (-(k["g1"] or 0), -(k["g2"] or 0), -(k["g3"] or 0), -(k["listed"] or 0), -(k["earnings"] or 0)))
-    ad["stud"]["g1_wins"] = sum(k["g1"] or 0 for k in kids)
-    ad["stud"]["group_winners"] = sum(1 for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) > 0)
-    ad["stud"]["gsw_ex_g1"] = sum(1 for k in kids if not (k["g1"] or 0))     # Group and stakes winners that haven't won a Group 1
-    ad["stakes"] = kids[:14]
-    ad["stakes_more"] = max(0, len(kids) - 14)
-    # how he came to his stable: the last change of hands, with his record at the time
-    owners = horse_owners(con, h)
-    last = owners[-1] if owners else None
-    if last and last.get("how") not in (None, "first") and len(owners) > 1:
-        prev = owners[-2]
-        rec = con.execute("""select count(*), sum(race_result_rank=1), sum(race_result_rank=2), sum(race_result_rank=3) from race_results
-                where race_result_horse_id=? and race_result_date<?""", (hid, last["from"] or 0)).fetchone()
-        ad["bought"] = {"by_id": last["stable_id"], "by": last["stable"], "from_id": prev["stable_id"], "from": prev["stable"], "date": last["from"],
-                        "price": last["price"], "how": last["how"], "record": [x or 0 for x in rec]}
-    return ad
 
 
 def _news_sire_ads_batch(con, ranked, now):
@@ -4884,9 +4846,6 @@ def stable_breeding_facilities(con, sid):
     return [f for f in fs if is_breeding_facility(f["type"])]
 
 
-AEI_CACHE = {}
-
-
 def aei_baseline(con):
     """What a runner earns on average, by year of birth and breed, over every horse in the save that has raced:
     {(year, breed): (runners, earnings)}."""
@@ -5001,7 +4960,6 @@ def api_stable_breeding(con, sid):
 # The game marks each race with races_harness and races_steeplechase (older saves have neither: every race is then flat).
 # A horse's code comes from the races it has run: how many flat, harness and steeplechase starts it has had.
 RACE_CODES = ("flat", "harness", "steeplechase")
-CODES_CACHE = {}
 
 
 def _truthy(c):
@@ -5807,7 +5765,6 @@ def api_qualifying(con, q):
 # ------------------------------------------------------------------ ownership groups (16.3)
 # A person's group: every stable they own outright (all its shares), plus the stables those stables hold a majority of, and so on.
 # A stable not wholly owned by one person still forms a group with the stables it (or its majority parent) holds a majority of.
-OWN_CACHE = {}
 
 
 def _ownership_build(con):
@@ -6259,9 +6216,6 @@ def stable_group(con, sid):
     top = r.get("p") if r.get("p") and r["p"] > 0 else sid
     ids = {sid, top} | {x["id"] for x in rows(con, "select stable_stable_id as id from stables where stable_parent_stable_id in (?, ?)", (sid, top))}
     return ids
-
-
-BARE_NAMES = {}
 
 
 HM_WORD_RX = re.compile(r"[\w']+")
@@ -6804,9 +6758,6 @@ def result_years(con):
     return ys
 
 
-MGR_TENURE = {}
-
-
 def manager_tenures(con):
     """Who managed each stable, and when, from the staff table: ({stable: [(start, end, person)]}, {person: [(stable, start, end)]}).
     The game writes ONE manager on each race result, so a stable with two managers credits each win to only one of them;
@@ -6826,16 +6777,6 @@ def manager_tenures_build(con):
     return (by_st, by_p)
 
 
-def managers_on(by_st, stable, date, recorded):
-    """Everyone who managed this stable on this day, plus the manager the game wrote on the result."""
-    out = {recorded} if recorded and recorded > 0 else set()
-    if stable and date is not None:
-        for a, b, pid in by_st.get(stable, ()):
-            if a <= date <= b:
-                out.add(pid)
-    return out
-
-
 def manager_clause(con, pid, alias="r"):
     """SQL (and its arguments) for the race results a person shares as a manager: those the game wrote them on, and
     every race their stable ran while they managed it."""
@@ -6844,6 +6785,80 @@ def manager_clause(con, pid, alias="r"):
         parts.append("(%s.race_result_stable_id=? and %s.race_result_date between ? and ?)" % (alias, alias))
         args += [st, a, b]
     return "(" + " or ".join(parts) + ")", args
+
+
+def po_scan_beside(con, path):
+    """(16.21) Start the People totals on a second connection while `con` builds the fast lookups, so both CPU cores
+    work at once (the totals are Python, the lookups are SQLite, which lets go of Python while it works). The race
+    results don't change from here on. Needs the database in WAL mode for a reader beside the writer; returns None
+    (and the totals are worked out afterwards as before) where that isn't possible."""
+    try:
+        con.commit()
+        con.execute("pragma locking_mode=normal")
+        con.execute("select 1 from sqlite_master limit 1")      # lets go of the exclusive lock
+        if str((con.execute("pragma journal_mode=wal").fetchone() or [""])[0]).lower() != "wal":
+            raise sqlite3.Error("WAL isn't available here")
+    except sqlite3.Error:
+        apply_staging_pragmas(con)
+        return None
+    box = {}
+    started = threading.Event()
+
+    def work():
+        c2 = None
+        try:
+            c2 = sqlite3.connect(path, check_same_thread=False)
+            for p in ("pragma mmap_size=%d" % MMAP_BYTES, "pragma cache_size=-65536", "pragma query_only=1"):
+                try:
+                    c2.execute(p)
+                except sqlite3.Error:
+                    pass
+            c2.execute("begin")
+            c2.execute("select count(*) from (select 1 from race_results limit 1)").fetchone()   # holds this snapshot
+            started.set()
+            box["totals"] = po_scan_build(c2, manager_tenures_build(c2))
+        except Exception as e:
+            box["error"] = e
+        finally:
+            started.set()
+            if c2 is not None:
+                try:
+                    c2.close()
+                except sqlite3.Error:
+                    pass
+
+    t = threading.Thread(target=work, name="people-totals", daemon=True)
+    t.start()
+    started.wait(60)
+    return (t, box)
+
+
+def leave_wal(path):
+    """Make sure a database that was in WAL mode for a while is back to a plain single file (the viewer opens the
+    stored data read-only, which WAL makes awkward)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(18)
+            if f.read(2) == b"\x01\x01":
+                return
+        c = sqlite3.connect(path)
+        try:
+            c.execute("pragma journal_mode=delete").fetchone()
+        finally:
+            c.close()
+    except (OSError, sqlite3.Error) as e:
+        print("Couldn't take the database out of WAL mode:", e)
+
+
+def po_scan_beside_result(bg):
+    """The totals po_scan_beside worked out, or None to work them out now."""
+    if not bg:
+        return None
+    t, box = bg
+    t.join()
+    if "error" in box:
+        print("Couldn't work out the People totals beside the fast lookups:", box["error"])
+    return box.get("totals")
 
 
 def po_scan(con):
@@ -7979,6 +7994,206 @@ def api_person(con, pid):
     return out
 
 
+# --------------------------------------------------------------------------- 16.21: a person's Finances tab
+# Their cash, every payment in and out (by type, by year, month by month, and who paid them / who they paid), pay and
+# contracts, sponsors, stable shares (with today's price and dividends), share trades, horse syndicate shares, houses,
+# yachts and other assets, tax, loans and financial crimes. Cash over time is worked back from today's balance and the
+# payments, so it's only as complete as the payments the save (and the viewer) has kept.
+FIN_ENTITY = {"stable": ("stables", "stable_stable_id", "stable_name"), "person": ("persons", "person_person_id", "person_full_name"),
+              "racecourse": ("racecourses", "racecourse_racecourse_id", "racecourse_name"),
+              "sponsor": ("sponsors", "sponsor_sponsor_id", "sponsor_brand_name"),
+              "auction_house": ("auction_houses", "auction_house_id", "auction_house_name")}
+
+
+def fin_names(con, pairs):
+    """{(type, id): name} for payment counterparties."""
+    out, by = {}, {}
+    for t, i in pairs:
+        by.setdefault(t, set()).add(i)
+    for t, ids in by.items():
+        if t == "bank":
+            for i in ids:
+                out[(t, i)] = "The bank"
+            continue
+        spec = FIN_ENTITY.get(t)
+        if spec and has_table(con, spec[0]) and spec[2] in columns(con, spec[0]):
+            for i, n in name_map(con, spec[0], spec[1], spec[2], list(ids)).items():
+                out[(t, i)] = n
+    return out
+
+
+def api_person_finance(con, pid):
+    if not one(con, "select 1 as x from persons where person_person_id=?", (pid,)):
+        return None
+    pcols = set(columns(con, "persons"))
+    has = lambda t: has_table(con, t)
+    gd = META.get("game_date") or time.time()
+    out = {"id": pid}
+    out["person"] = one(con, "select person_full_name as name%s from persons where person_person_id=?" % "".join(
+        ", %s as %s" % (c, a) for c, a in (("person_acceptable_salary", "acceptable_salary"), ("person_tax_accountant_level", "accountant"),
+                                           ("person_residence_asset_id", "home_id"), ("person_value_calculated", "value")) if c in pcols), (pid,))
+    acc = one(con, "select sum(account_balance) as cash from accounts where account_owner_type='person' and account_owner_id=? and account_type='cash'",
+              (pid,)) if has("accounts") else None
+    out["cash"] = (acc or {}).get("cash")
+
+    # ---- payments in and out
+    tx = has("transactions") and {"transaction_from_entity_type", "transaction_to_entity_type"} <= set(columns(con, "transactions"))
+    for k in ("income", "expenses", "years", "months", "payers", "payees", "recent"):
+        out[k] = []
+    if tx:
+        IN = "transaction_to_entity_type='person' and transaction_to_entity_id=?"
+        OUT = "transaction_from_entity_type='person' and transaction_from_entity_id=?"
+        # (a payment from them to themselves, if the game ever makes one, is neither)
+        SELF = (" and not (transaction_from_entity_type='person' and transaction_to_entity_type='person'"
+                " and transaction_from_entity_id=transaction_to_entity_id)")
+        year_ago = gd - 365 * 86400
+        for key, cond in (("income", IN), ("expenses", OUT)):
+            out[key] = rows(con, """select coalesce(nullif(transaction_type,''),'Other') as type, count(*) as n, sum(transaction_amount) as total,
+                sum(case when transaction_date>=? then transaction_amount else 0 end) as last_year, max(transaction_date) as last
+                from transactions where %s%s group by 1 order by 3 desc""" % (cond, SELF), (year_ago, pid))
+        yrs, mon = {}, {}
+        for key, cond in (("income", IN), ("expenses", OUT)):
+            for y, m, t, amt in con.execute("""select cast(strftime('%%Y', transaction_date, 'unixepoch') as int), strftime('%%Y-%%m', transaction_date, 'unixepoch'),
+                    coalesce(nullif(transaction_type,''),'Other'), sum(transaction_amount) from transactions where %s%s group by 1, 2, 3""" % (cond, SELF), (pid,)):
+                if y is None:
+                    continue
+                r = yrs.setdefault(y, {"year": y, "income": 0, "expenses": 0, "in_types": {}, "out_types": {}})
+                r[key] += amt or 0
+                tt = r["in_types" if key == "income" else "out_types"]
+                tt[t] = tt.get(t, 0) + (amt or 0)
+                mon.setdefault(m, {"month": m, "income": 0, "expenses": 0})[key] += amt or 0
+        for r in yrs.values():
+            r["net"] = r["income"] - r["expenses"]
+            r["top_in"] = max(r["in_types"].items(), key=lambda x: x[1])[0] if r["in_types"] else None
+            r["top_out"] = max(r["out_types"].items(), key=lambda x: x[1])[0] if r["out_types"] else None
+        out["years"] = sorted(yrs.values(), key=lambda r: -r["year"])
+        # cash at the end of each month, worked back from today's balance
+        bal = out["cash"]
+        for m in sorted(mon, reverse=True):
+            mon[m]["cash_end"] = bal
+            if bal is not None:
+                bal -= mon[m]["income"] - mon[m]["expenses"]
+        out["months"] = sorted(mon.values(), key=lambda r: r["month"])
+        # who pays them, and who they pay
+        for key, cond, et, ei in (("payers", IN, "transaction_from_entity_type", "transaction_from_entity_id"),
+                                  ("payees", OUT, "transaction_to_entity_type", "transaction_to_entity_id")):
+            out[key] = rows(con, """select %s as etype, cast(%s as int) as eid, count(*) as n, sum(transaction_amount) as total, max(transaction_date) as last,
+                group_concat(distinct coalesce(nullif(transaction_type,''),'Other')) as types
+                from transactions where %s%s group by 1, 2 order by 4 desc limit 15""" % (et, ei, cond, SELF), (pid,))
+        out["recent"] = rows(con, """select transaction_date as date, transaction_amount as amount, coalesce(nullif(transaction_type,''),'Other') as type,
+            transaction_note as note, incoming, other_type, other_id from (
+              select transaction_transaction_id, transaction_date, transaction_amount, transaction_type, transaction_note, 1 as incoming,
+                transaction_from_entity_type as other_type, cast(transaction_from_entity_id as int) as other_id from transactions where %s%s
+              union all
+              select transaction_transaction_id, transaction_date, transaction_amount, transaction_type, transaction_note, 0,
+                transaction_to_entity_type, cast(transaction_to_entity_id as int) from transactions where %s%s)
+            order by transaction_date desc, transaction_transaction_id desc limit 300""" % (IN, SELF, OUT, SELF), (pid, pid))
+        names = fin_names(con, [(r["etype"], r["eid"]) for r in out["payers"] + out["payees"]] + [(r["other_type"], r["other_id"]) for r in out["recent"]])
+        for r in out["payers"] + out["payees"]:
+            r["name"] = names.get((r["etype"], r["eid"]))
+        for r in out["recent"]:
+            r["other"] = names.get((r["other_type"], r["other_id"]))
+
+    # ---- pay: jobs now, and sponsors
+    out["jobs"] = []
+    if has("staff"):
+        scols = set(columns(con, "staff"))
+        want = [("staff_salary_yearly", "salary"), ("staff_max_bonus_yearly", "max_bonus"), ("staff_sign_on_bonus", "sign_on"),
+                ("staff_healthcare_benefits_yearly", "healthcare"), ("staff_win_percentage_assigned", "win_pct"),
+                ("staff_win_percentage_stable", "win_pct_stable"), ("staff_equity_percentage_yearly", "equity_pct"), ("staff_type_of_contract", "contract"),
+                ("staff_exclusive_until", "exclusive_until"), ("staff_breach_of_contract_penalty", "breach_penalty")]
+        out["jobs"] = rows(con, """select f.staff_current_role as role, f.staff_stable_id as stable_id, s.stable_name as stable, f.staff_start_date as start%s
+            from staff f left join stables s on s.stable_stable_id=f.staff_stable_id
+            where f.staff_person_id=? and f.staff_end_date is null order by f.staff_start_date""" % "".join(
+            ", f.%s as %s" % (c, a) for c, a in want if c in scols), (pid,))
+    out["sponsors"] = rows(con, """select ps_brand_name as brand, ps_industry as industry, ps_monthly_payment as monthly, ps_win_bonus_multiplier as win_bonus,
+        ps_contract_start_date as start, ps_contract_end_date as end, ps_total_payments_made as paid, ps_wins_during_contract as wins,
+        ps_status as status from person_sponsors where ps_person_id=? order by ps_contract_start_date desc""", (pid,)) if has("person_sponsors") else []
+
+    # ---- stable shares, with today's price and the dividends they've had
+    out["shares"] = []
+    if has("stable_investors"):
+        out["shares"] = rows(con, """select i.investor_stable_id as id, s.stable_name as name, sum(i.investor_shares_owned) as shares,
+            s.stable_total_shares as total, min(i.investor_purchase_date) as since, sum(i.investor_total_paid) as paid,
+            max(coalesce(i.investor_holder_stable_id, 0)) as holder_id, s.stable_liquidated as closed
+            from stable_investors i join stables s on s.stable_stable_id=i.investor_stable_id
+            where i.investor_person_id=? group by i.investor_stable_id, coalesce(i.investor_holder_stable_id, 0) > 0
+            having sum(i.investor_shares_owned) > 0 order by 1.0 * sum(i.investor_shares_owned) / max(s.stable_total_shares, 1) desc""", (pid,))
+        ids = list({r["id"] for r in out["shares"]})
+        price = {}
+        if ids and has("stable_financial_snapshots") and "snapshot_share_price" in columns(con, "stable_financial_snapshots"):
+            for sid, p_, d_ in con.execute("""select f.snapshot_stable_id, f.snapshot_share_price, f.snapshot_date from stable_financial_snapshots f
+                    join (select snapshot_stable_id as sid, max(snapshot_date) as d from stable_financial_snapshots where snapshot_stable_id in (%s)
+                          and snapshot_share_price > 0 group by 1) m on m.sid=f.snapshot_stable_id and m.d=f.snapshot_date""" % ",".join(str(int(i)) for i in ids)):
+                price[sid] = (p_, d_)
+        div = {}
+        if tx and ids:
+            for sid, amt, n in con.execute("""select cast(transaction_from_entity_id as int), sum(transaction_amount), count(*) from transactions
+                    where transaction_to_entity_type='person' and transaction_to_entity_id=? and transaction_type='Dividend'
+                    and transaction_from_entity_type='stable' group by 1""", (pid,)):
+                div[sid] = (amt, n)
+        holders = name_map(con, "stables", "stable_stable_id", "stable_name", [r["holder_id"] for r in out["shares"] if r["holder_id"]])
+        seen_div = set()
+        for r in out["shares"]:
+            p_, d_ = price.get(r["id"], (None, None))
+            r["price"], r["price_date"] = p_, d_
+            r["value"] = (p_ * r["shares"]) if p_ else None
+            r["pct"] = (100.0 * r["shares"] / r["total"]) if r["total"] else None
+            r["dividends"], r["dividend_n"] = div.get(r["id"], (0, 0)) if r["id"] not in seen_div else (0, 0)
+            seen_div.add(r["id"])
+            r["holder"] = holders.get(r["holder_id"]) if r["holder_id"] else None
+    out["share_trades"] = []
+    if has("share_transactions"):
+        out["share_trades"] = rows(con, """select t.transaction_date as date, t.transaction_stable_id as stable_id, s.stable_name as stable,
+            case when t.transaction_buyer_person_id=? then 'Bought' else 'Sold' end as side, t.transaction_type as type, t.transaction_shares as shares,
+            t.transaction_price_per_share as price, t.transaction_total_price as total,
+            case when t.transaction_buyer_person_id=? then t.transaction_seller_person_id else t.transaction_buyer_person_id end as other_id
+            from share_transactions t left join stables s on s.stable_stable_id=t.transaction_stable_id
+            where t.transaction_buyer_person_id=? or t.transaction_seller_person_id=? order by t.transaction_date desc limit 300""", (pid, pid, pid, pid))
+        nm = name_map(con, "persons", "person_person_id", "person_full_name", [r["other_id"] for r in out["share_trades"]])
+        for r in out["share_trades"]:
+            r["other"] = nm.get(r["other_id"])
+    out["syndicates"] = person_more(con, pid).get("syndicate_shares", [])
+
+    # ---- houses, yachts, cars and other assets
+    out["assets"] = []
+    if has("owned_assets") and has("asset_catalog"):
+        out["assets"] = rows(con, """select a.asset_id as id, coalesce(nullif(a.asset_custom_name,''), c.catalog_name) as name, c.catalog_name as kind,
+            c.catalog_category as category, c.catalog_tier as tier, a.asset_purchase_date as bought, a.asset_purchase_price as price,
+            c.catalog_purchase_price as list_price, c.catalog_annual_maintenance as upkeep, a.asset_is_primary_home as home, a.asset_for_sale as for_sale
+            from owned_assets a join asset_catalog c on c.catalog_id=a.asset_catalog_id
+            where a.asset_owner_type='person' and a.asset_owner_id=? order by a.asset_purchase_price desc""", (pid,))
+
+    # ---- tax, loans, financial crimes, capital gains
+    out["tax"] = rows(con, """select tax_year as year, tax_gross_income as gross, tax_deductions as deductions, tax_amount_owed as owed, tax_amount_paid as paid,
+        tax_prepaid_amount as prepaid, tax_late_penalty as penalty, tax_evasion_method as evasion, tax_evasion_amount as evaded, tax_status as status
+        from tax_records where tax_entity_type='person' and tax_entity_id=? order by tax_year desc""", (pid,)) if has("tax_records") else []
+    out["loans"] = []
+    if has("loans"):
+        owed = "(select -account_balance from accounts a where a.account_id=l.loan_account_id)" if has("accounts") else "null"
+        out["loans"] = rows(con, """select l.loan_amount_original as amount, l.loan_start_date as start, l.loan_end_date as end, l.loan_rate as rate,
+            %s as owed from loans l where l.loan_owner_type='person' and l.loan_owner_id=? order by l.loan_start_date desc""" % owed, (pid,))
+    out["crimes"] = rows(con, """select c.crime_type as type, c.crime_role as role, c.crime_status as status, c.crime_start_date as start, c.crime_end_date as end,
+        c.crime_amount_per_month as per_month, c.crime_total_siphoned as total, c.crime_caught_date as caught, c.crime_stable_id as stable_id, s.stable_name as stable
+        from financial_crimes c left join stables s on s.stable_stable_id=c.crime_stable_id where c.crime_person_id=? order by c.crime_start_date desc""", (pid,)) \
+        if has("financial_crimes") else []
+    out["gains"] = rows(con, """select gain_date as date, gain_proceeds as proceeds, gain_cost as cost from capital_gains where gain_person_id=?
+        order by gain_date desc""", (pid,)) if has("capital_gains") else []
+
+    # ---- totals: roughly what they're worth
+    shares_val = sum((r["value"] or 0) for r in out["shares"])
+    assets_val = sum((r["price"] or 0) for r in out["assets"])
+    synd = sum((r.get("paid") or 0) for r in out["syndicates"] if not r.get("died"))
+    owed = sum((r.get("owed") or 0) for r in out["loans"] if (r.get("owed") or 0) > 0)
+    out["totals"] = {"cash": out["cash"], "shares": shares_val, "assets": assets_val, "syndicates": synd, "loans": owed,
+                     "net_worth": (out["cash"] or 0) + shares_val + assets_val + synd - owed,
+                     "income_year": sum((r["last_year"] or 0) for r in out["income"]), "expenses_year": sum((r["last_year"] or 0) for r in out["expenses"]),
+                     "income_all": sum((r["total"] or 0) for r in out["income"]), "expenses_all": sum((r["total"] or 0) for r in out["expenses"]),
+                     "pay_year": sum((j.get("salary") or 0) for j in out["jobs"]), "upkeep_year": sum((a["upkeep"] or 0) for a in out["assets"]),
+                     "dividends": sum((r["dividends"] or 0) for r in out["shares"]), "tax_paid": sum((t["paid"] or 0) for t in out["tax"])}
+    return out
+
+
 def api_courses(con, q):
     where, params = [], []
     if q.get("q"):
@@ -8149,9 +8364,6 @@ def months_total(months):
                 t[k][cat] = t[k].get(cat, 0) + v
     t["profit"] = t["income"] - t["expenses"]
     return t
-
-
-LEAGUE_CACHE = {}    # (data generation, game date) -> every racecourse's last 12 months
 
 
 def course_league(con, gd):
@@ -8587,7 +8799,6 @@ def api_table(con, name, q):
 # Tables you build yourself in Settings → Custom tables: pick what each row is (a horse, a race run, a sale…), the columns,
 # filters and the sort. The definitions are kept in config.json; only the fields listed here can be asked for, and every
 # value you type goes in as a parameter.
-CT_Y = "cast((%s - {base}) / 31556952 as int)"
 # (key, label, expression, kind, group[, id expression for links])
 CT_SOURCES = {
     "horses": {
@@ -9618,7 +9829,6 @@ def api_stable_awards(con, sid, q):
 
 # --------------------------------------------------------------------------- Stable rankings (like the game's league tables)
 
-SR_CACHE = {}        # (data generation, tab, year) -> every open stable's figures for that tab
 SR_PAGE = 100
 # per tab: the figure it's ranked by, and whether it can be looked at for one year
 SR_TABS = {
@@ -10330,7 +10540,6 @@ def api_pedigree(con, hid, q=None, root=None):
     return out
 
 
-
 # --------------------------------------------------------------------------- 16.19: Foal Simulation
 # A foal that doesn't exist: the chosen sire and dam are its generation 1, and the family tree, repeated ancestors, COI,
 # the parents' foals and the foal's would-be brothers and sisters are worked out from its point of view. Nothing is written.
@@ -10370,7 +10579,6 @@ def api_foal_sim_coi(con, q):
 # all horses, and whether repeated ancestors come through sons or daughters.
 BL_STAKES = ("(coalesce(s.stakes_wins,0)>0 or coalesce(o.horse_g1_wins,0)+coalesce(o.horse_g2_wins,0)+coalesce(o.horse_g3_wins,0)"
              "+coalesce(o.horse_listed_wins,0)>0)")
-BL_BASE = {}
 BL_DIST = ("S", "M", "I", "L", "E")
 
 
@@ -10528,12 +10736,6 @@ def _bl_metrics_py(ids, hinfo, htraits, has_color, has_dist):
     }
 
 
-def bl_family_sql(anchor_col="?"):
-    return """with recursive fam(id, sex) as (select horse_horse_id, horse_sex from horses where horse_breeding_parent_mare_id=%s
-        union all select h.horse_horse_id, h.horse_sex from horses h join fam f on h.horse_breeding_parent_mare_id=f.id where f.sex='Female')
-        select id from fam""" % anchor_col
-
-
 def bl_pos(path):
     return path.upper() if path else "—"
 
@@ -10595,7 +10797,7 @@ def api_bloodlines(con, q):
         gen8.update(nxt)
         fr = nxt
     tree = {p: h for p, h in gen8.items() if len(p) <= 6}
-    sire, dam = tree.get("s"), tree.get("d")
+    sire = tree.get("s")
     bms = tree.get("ds")
     out = {"root": {"id": root["id"], "name": root["name"], "simulated": bool(root.get("simulated"))}, "base": base}
 
@@ -11363,6 +11565,7 @@ ROUTES = [
     (re.compile(r"^/api/race/(-?\d+)$"), lambda con, m, q: api_race(con, int(m.group(1)))),
     (re.compile(r"^/api/stable/(-?\d+)$"), lambda con, m, q: api_stable(con, int(m.group(1)))),
     (re.compile(r"^/api/person/(-?\d+)$"), lambda con, m, q: api_person(con, int(m.group(1)))),
+    (re.compile(r"^/api/person_finance/(-?\d+)$"), lambda con, m, q: api_person_finance(con, int(m.group(1)))),
     (re.compile(r"^/api/course/(-?\d+)$"), lambda con, m, q: api_course(con, int(m.group(1)))),
     (re.compile(r"^/api/meeting/(-?\d+)$"), lambda con, m, q: api_meeting(con, int(m.group(1)))),
     (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
@@ -11424,7 +11627,6 @@ FAN_LEVELS = [(100, "Fan website", "Fans have built a website or fan page about 
               (10, "Superfans", "Superfans: tattoos and the like (top 10 by fans)"),
               (1, "No. 1 by fans", "The most popular horse in the world")]
 FAN_INBOX = {215: "merch", 301: "website", 302: "club", 303: "trips", 304: "superfans", 305: "fans"}
-FAN_CACHE = {}
 
 
 def fan_label(band):
@@ -13318,7 +13520,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.20.1"
+VERSION = "16.21.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

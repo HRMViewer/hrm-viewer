@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.21.0",
+    "date": "2026-12-12",
+    "title": "A Finances tab for every person, and quicker loading",
+    "changes": [
+      "**New: Finances on every person's page.** Next to Overview, it shows their cash, a rough worth, money in and out over the last 12 months, and what their jobs pay. Below that: a month-by-month chart of their cash and money in and out, every kind of payment they've received and made, year by year, who pays them and who they pay, their pay and contracts, personal sponsors, the stable shares they hold (what they paid, what they're worth now and the dividends), share trades, horse syndicate shares, houses, yachts and other assets with their upkeep, tax, loans, and their latest 300 payments. Point at any box's title for what it shows.",
+      "Loading a save is quicker: the People totals are now worked out at the same time as the fast lookups, using both CPU cores (a test save went from 37 to 28 seconds). The totals come out exactly the same.",
+      "Code clean-up: removed some old code that nothing used any more. Nothing else changes."
+    ]
+  },
+  {
     "version": "16.20.1",
     "date": "2026-12-11",
     "title": "Plain-words explanations on the pedigree and Foal Simulation boxes",
