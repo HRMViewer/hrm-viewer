@@ -7284,7 +7284,7 @@ async function stableBreedingPage(route) {
     ["Offspring G1 wins", fNum(sum(all, "g1")), `${fMoneyShort(sum(all, "earnings"))} earned by offspring`],
   ]);
   const ped = (r) => `<a href="#/horse/${r.id}/pedigree" data-tip="Open ${esc(r.name)}'s pedigree and offspring">${esc(r.name)}</a>`;
-  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? `<span class="badge"${r.due ? ` data-tip="Foal due ${fDate(r.due)}, ${dueIn(r.due)}${r.pregnancy && r.pregnancy.sire ? ` · by ${esc(r.pregnancy.sire)}` : ""}"` : ""}>In foal${r.due ? ` · due ${fDate(r.due)}` : ""}</span>` : "",
+  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? `<span class="badge"${r.due ? ` data-tip="Foal due ${fDate(r.due)}, ${dueIn(r.due)}${r.pregnancy && r.pregnancy.sire ? ` · by ${esc(r.pregnancy.sire)}` : ""}"` : ""}>In foal</span>` : "",
     !r.at_stud && !r.in_foal && r.listed ? '<span class="badge" title="On the breeding list in the game">Breeding list</span>' : ""].filter(Boolean).join(" ");
   const money0 = (v) => (v ? fMoneyShort(v) : '<span class="muted">$0</span>');
   const n0 = (v) => (v ? fNum(v) : '<span class="muted">0</span>');

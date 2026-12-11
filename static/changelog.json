@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.21.3",
+    "date": "2026-12-12",
+    "title": "Tidier In foal badge",
+    "changes": [
+      "The In foal badge in a stable's Breeding horses list just says In foal again; point at it for the due date. The date is in Foals due above and on the mare's page."
+    ]
+  },
+  {
     "version": "16.21.2",
     "date": "2026-12-12",
     "title": "When foals are due",
