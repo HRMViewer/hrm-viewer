@@ -1160,8 +1160,9 @@ function panel(title, body, note = "", cls = "") {
   return `<section class="panel ${cls}"><div class="panel-head"><h2>${title}</h2>${note ? `<span class="note">${note}</span>` : ""}</div>${body}</section>`;
 }
 function tiles(list, cls = "") {
-  return `<div class="tiles${cls ? " " + cls : ""}">${list.filter(Boolean).map(([label, value, hint]) =>
-    `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`).join("")}</div>`;
+  // (16.21.2) a fourth item is a description shown when you point anywhere on the box
+  return `<div class="tiles${cls ? " " + cls : ""}">${list.filter(Boolean).map(([label, value, hint, tip]) =>
+    `<div class="tile${tip ? " has-tip" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}><div class="label">${label}${tip ? '<span class="tip-i" aria-hidden="true">ⓘ</span>' : ""}</div><div class="value">${value}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`).join("")}</div>`;
 }
 function kv(pairs) {
   return `<div class="kv">${pairs.filter((p) => p && p[1] !== undefined).map(([k, v]) => `<div class="k">${k}</div><div class="v">${v === null || v === "" ? "—" : v}</div>`).join("")}</div>`;
@@ -1765,7 +1766,7 @@ document.addEventListener("mouseover", (e) => {
     clearTimeout(TIP_TIMER);
     if (tEl.dataset.tip) {
       const x = e.clientX, y = e.clientY;
-      TIP_TIMER = setTimeout(() => { TIP.textContent = tEl.dataset.tip; TIP.hidden = false; placePop(TIP, x, y); }, 280);
+      TIP_TIMER = setTimeout(() => { TIP.textContent = tEl.dataset.tip; TIP.classList.toggle("wide", tEl.dataset.tip.length > 260); TIP.hidden = false; placePop(TIP, x, y); }, 280);
     }
   }
   // hover cards for links to horses, people, stables, races and racecourses
@@ -3012,14 +3013,6 @@ function stableMorePanels(m, d) {
 
 // ------------------------------------------------------------------ 16.21: a person's Finances tab
 const FIN_TIPS = {
-  cash: "The money in their bank account now.",
-  market: "What everything they own is worth at market prices today: cash, plus their stable shares at each stable's value today, plus houses and other assets and horse syndicate shares, less loans. The bank calls this Market value. The share price only changes on the 1st of each month, so this uses today's stable cash and horse values the way the game does in between.",
-  book: "The same, but with each stable counted at what it actually owns (its cash and horses, plus any racecourses or auction houses, less loans) rather than its share price. Closer to the bank's Cash & assets, which the game works out its own way.",
-  fcf: "Money that comes in and goes out every year, over the last 12 months: pay, win shares, sponsorship and dividends, less living costs and upkeep. One-offs like moving money into a stable, buying a house or shares, prizes and tax are left out. The bank uses something like this (Free cash flow) to judge a loan.",
-  inYear: "Everything paid to them in the last 12 months (game time), one-offs included.",
-  outYear: "Everything they paid out in the last 12 months (game time), one-offs included.",
-  pay: "What their jobs pay each year now, before bonuses and win shares.",
-  tax: "Tax they've paid, from the game's tax records.",
   years: "Money in and out each year. Older years the game keeps only as one yearly total, so those show as Older years.",
   cash_chart: "Cash at the end of each month, worked back from today's balance using their payments.",
   payers: "Who has paid them the most (stables, the bank, sponsors and others).",
@@ -3038,23 +3031,68 @@ const FIN_TIPS = {
 const finWho = (t, id, name) => (t === "stable" ? L.stable(id, name) : t === "person" ? L.person(id, name) : t === "racecourse" ? L.course(id, name)
   : `${esc(name || nice(t || ""))}${t && t !== "bank" && t !== "sponsor" ? ` <span class="muted small">${esc(nice(t))}</span>` : ""}`);
 const pfType = (t) => (t === "Yearly Summary" ? "Yearly summary (older payments)" : t || "Other");
+// 16.21.2: the boxes at the top of a person's Finances, each with what it counts and what it leaves out (shown on hover),
+// with their own amounts where that helps
+function pfTiles(f, T, R) {
+  const M = (v) => fMoney(v || 0), nShares = (f.shares || []).length, nJobs = (f.jobs || []).length;
+  const list = (o) => Object.entries(o || {}).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([k, v]) => `  • ${pfType(k)}: ${M(v)}`);
+  const lastYear = (rows) => list(Object.fromEntries((rows || []).map((r) => [r.type, r.last_year])));
+  const lines = (...xs) => xs.flat().filter((x) => x !== null && x !== undefined && x !== false).join("\n");
+  const synd = T.syndicates ? `  • Horse syndicate shares, at what they paid: ${M(T.syndicates)}` : null;
+  const loans = T.loans ? `  • Less loans still owed: −${M(T.loans)}` : null;
+  const tips = {
+    cash: lines("The money in their own bank account right now.", "",
+      "Includes:", "  • Their personal bank balance", "",
+      "Leaves out:", "  • Cash held by stables they own (that's the stable's money)", "  • Shares, houses and anything else they own"),
+    market: lines("Everything they own at today's market prices, less what they owe. The game's bank calls this Market value.", "",
+      "Includes:", `  • Cash: ${M(T.cash)}`,
+      nShares ? `  • Stable shares, at each stable's market value today: ${M(T.shares)}` : "  • Stable shares (none)",
+      `  • Houses, yachts and other assets, at what they paid: ${M(T.assets)}`, synd, loans, "",
+      "Leaves out:", "  • Stables held only through another stable (they sit inside that stable)",
+      "  • Money they're owed but haven't been paid yet", "",
+      "A stable's share price only changes on the 1st of each month; between those, its value here moves with its cash and horse values today, as the game's does."),
+    book: lines("The same as Market value, but each stable is counted at what it actually owns rather than its share price.", "",
+      "Includes:", `  • Cash: ${M(T.cash)}`,
+      nShares ? `  • Their part of each stable's cash, horses (today's value), racecourses and auction houses, less the stable's loans: ${M(T.shares_book)}` : "  • Stables (none)",
+      `  • Houses, yachts and other assets, at what they paid: ${M(T.assets)}`, synd, loans, "",
+      "Leaves out:", "  • The extra a stable's share price puts on top of what it owns", "  • Stables held only through another stable", "",
+      "The game's bank shows a Cash & assets figure that it works out its own way, so it may not match this exactly."),
+    fcf: lines("Money that comes in and goes out every year, over the last 12 months (game time). The game's bank uses something like this (Free cash flow) to judge whether they can pay a loan back.", "",
+      "Includes, money in (pay, freelance fees, win shares, sponsorship and win bonuses, dividends):", list(R.in).length ? list(R.in) : ["  • (none in the last 12 months)"], "",
+      "Includes, money out (living costs and upkeep):", list(R.out).length ? list(R.out).map((x) => x.replace("Expense:", "Living costs and upkeep:")) : ["  • (none in the last 12 months)"], "",
+      "Leaves out:", "  • Money moved into or out of their stables", "  • Buying or selling houses, shares and syndicate shares",
+      "  • Prizes and awards", "  • Tax", "  • Social and civic spending, legal costs and one-off events"),
+    inY: lines("Every payment made to them in the last 12 months (game time), one-offs included.", "",
+      "Includes:", lastYear(f.income).length ? lastYear(f.income) : ["  • (nothing in the last 12 months)"], "",
+      "Leaves out:", "  • Money paid to stables they own (that's the stable's income)", "  • Payments more than 12 months ago (see Year by year below)"),
+    outY: lines("Every payment they made in the last 12 months (game time), one-offs included.", "",
+      "Includes:", lastYear(f.expenses).length ? lastYear(f.expenses).map((x) => x.replace("Expense:", "Living costs and upkeep:")) : ["  • (nothing in the last 12 months)"], "",
+      "Leaves out:", "  • Spending by stables they own (that's the stable's)", "  • Payments more than 12 months ago (see Year by year below)"),
+    pay: lines("What their jobs pay each year now.", "",
+      "Includes:", nJobs ? (f.jobs || []).map((j) => `  • ${j.role || "Job"} at ${j.stable || "a stable"}: ${M(j.salary)} a year`) : ["  • (no job now)"], "",
+      "Leaves out:", "  • Bonuses, sign-on bonuses and healthcare", "  • Win shares and sponsorship", "  • Jobs that have ended"),
+    tax: lines("Tax they've paid, from the game's tax records.", "",
+      "Includes:", (f.tax || []).filter((t) => t.paid).map((t) => `  • ${t.year}: ${M(t.paid)}${t.penalty ? ` (with a ${M(t.penalty)} late penalty)` : ""}`).concat((f.tax || []).some((t) => t.paid) ? [] : ["  • (no tax paid yet)"]), "",
+      "Leaves out:", "  • Prepayments for a year that hasn't been settled yet", "  • Tax paid by their stables"),
+  };
+  return [
+    ["Cash", fMoneyShort(f.cash), "in the bank now", tips.cash],
+    ["Market value", fMoneyShort(T.net_worth), nShares ? `${fMoneyShort(T.shares)} of it in stable shares` : "cash and assets", tips.market],
+    ["At book value", fMoneyShort(T.book_worth), nShares ? "stables at what they own" : "cash and assets", tips.book],
+    ["Free cash flow", isNum(T.fcf) ? `<span class="${T.fcf >= 0 ? "up" : "down"}">${fMoneyShort(T.fcf)}</span>` : "—", "a year, regular money only", tips.fcf],
+    ["Money in", fMoneyShort(T.income_year), "last 12 months, everything", tips.inY],
+    ["Money out", fMoneyShort(T.expenses_year), "last 12 months, everything", tips.outY],
+    ["Pay", fMoneyShort(T.pay_year), nJobs ? `a year, from ${fNum(nJobs)} job${nJobs === 1 ? "" : "s"}` : "no job now", tips.pay],
+    ["Tax paid", fMoneyShort(T.tax_paid), `${fNum((f.tax || []).filter((t) => t.paid).length)} tax years`, tips.tax],
+  ];
+}
 async function personFinancePage(route) {
   const id = route.parts[1], q = route.q || {};
   const fq = new URLSearchParams({ ...(q.year ? { year: q.year } : {}), ...(q.month ? { month: q.month } : {}), ...(q.dir === "in" ? { dir: "in" } : {}) });
   const [d, f] = await Promise.all([api("person/" + id), api(`person_finance/${id}?` + fq)]);
   let html = personHead(d, "finances");
   const T = f.totals || {}, R = f.regular || {};
-  const regTip = (o) => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${pfType(k)} ${fMoney(v)}`).join(" · ");
-  html += tiles([
-    [tipT("Cash", FIN_TIPS.cash), fMoneyShort(f.cash), "in the bank now"],
-    [tipT("Market value", FIN_TIPS.market), fMoneyShort(T.net_worth), (f.shares || []).length ? `${fMoneyShort(T.shares)} of it in stable shares` : "cash and assets"],
-    [tipT("At book value", FIN_TIPS.book), fMoneyShort(T.book_worth), (f.shares || []).length ? `stables at what they own` : ""],
-    [tipT("Free cash flow", FIN_TIPS.fcf), isNum(T.fcf) ? `<span class="${T.fcf >= 0 ? "up" : "down"}" data-tip="In: ${esc(regTip(R.in)) || "nothing"} — Out: ${esc(regTip(R.out)) || "nothing"}">${fMoneyShort(T.fcf)}</span>` : "—", "a year, regular money only"],
-    [tipT("Money in", FIN_TIPS.inYear), fMoneyShort(T.income_year), "last 12 months, everything"],
-    [tipT("Money out", FIN_TIPS.outYear), fMoneyShort(T.expenses_year), "last 12 months, everything"],
-    [tipT("Pay", FIN_TIPS.pay), fMoneyShort(T.pay_year), (f.jobs || []).length ? `a year, from ${fNum(f.jobs.length)} job${f.jobs.length === 1 ? "" : "s"}` : "no job now"],
-    [tipT("Tax paid", FIN_TIPS.tax), fMoneyShort(T.tax_paid), `${fNum((f.tax || []).filter((t) => t.paid).length)} tax years`],
-  ], "tiles-sm");
+  html += tiles(pfTiles(f, T, R), "tiles-sm");
   const yearsAll = (f.fin_years || []).map((y) => ({ ...y, net: (y.income_total || 0) - (y.expense_total || 0) }));
   const monthsAll = f.fin_months || [];
   if (!yearsAll.length) return html + `<div class="empty" style="margin-top:16px">No payments recorded for this person.</div>` + pfMorePanels(f, T);

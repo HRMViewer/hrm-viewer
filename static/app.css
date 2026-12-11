@@ -506,6 +506,9 @@ th .sec-m { font-weight: 400; font-size: var(--fs-xxs); color: var(--muted); }
 .sb-pick select { width: 100%; padding: 3px 2px 3px 4px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: max(8px, calc(var(--tf) - 3px)); letter-spacing: -.01em; background: var(--panel); }
 /* 8.1: pop-ups and interactive charts */
 .tip { position: fixed; z-index: 3000; max-width: 340px; background: #18202f; color: #fff; font-size: var(--fs-sm); line-height: 1.4; padding: 6px 9px; border-radius: 6px; pointer-events: none; box-shadow: 0 6px 18px rgba(10,26,59,.25); white-space: pre-line; }
+.tip.wide { max-width: 460px; }
+.tile.has-tip { cursor: help; }
+.tile .label .tip-i { margin-left: 4px; opacity: .55; font-size: .95em; }
 .ch-tip { position: fixed; z-index: 3000; min-width: 160px; max-width: 360px; background: var(--panel); border: 1px solid #cfd5df; border-radius: 8px; padding: 8px 10px; pointer-events: none; box-shadow: 0 8px 24px rgba(10,26,59,.18); font-size: var(--fs-sm); }
 .ch-tip .d { font-weight: 700; margin-bottom: 4px; color: var(--heading); }
 .ch-tip .r { display: grid; grid-template-columns: 10px 1fr auto; gap: 7px; align-items: center; }

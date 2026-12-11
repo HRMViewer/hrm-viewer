@@ -7,6 +7,7 @@
       "**A person's Finances tab now looks like a stable's Financials:** year by year with changes on the year before, money in and out by category, monthly charts, the payment detail for any year or month (category, then type, then each payment), and month by month. Who pays them, their pay, sponsors, shares, houses and tax follow below.",
       "**Market value now matches the game's bank.** It used the stable's share price from the 1st of the month; it now uses the stable's cash and horse values today, the way the game does between its monthly valuations.",
       "New figures: **Free cash flow** (the money that comes in and goes out every year: pay, win shares, sponsorship and dividends, less living costs and upkeep, leaving out one-offs like moving money into a stable, prizes and tax) and **At book value** (stables counted at what they own rather than their share price). Hover a figure for what it counts.",
+      "Point at any of the boxes at the top of a person's Finances to see exactly what it includes and what it leaves out, with their own amounts.",
       "Money in and out are now sorted into categories (pay, sponsorship, tax, living & upkeep and so on); older years the game only keeps as one yearly total show as Older years."
     ]
   },
