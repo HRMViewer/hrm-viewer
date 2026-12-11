@@ -3527,6 +3527,16 @@ function horsePed3(d) {
   const chart = `<div class="ped3">${paths.map(box).join("")}</div>`;
   return panel("Pedigree", chart, `<a href="#/horse/${h.horse_horse_id}/pedigree">Full pedigree</a>`, "compact");
 }
+// 16.21.2: when an in-foal mare's foal is due, how long to go (game time), and who covered her
+function dueIn(ts) {
+  if (!isNum(ts)) return "";
+  const days = Math.round((ts - GD()) / 86400);
+  if (days < 0) return `${fNum(-days)} day${days === -1 ? "" : "s"} overdue`;
+  if (days === 0) return "due today";
+  if (days < 120) return `in ${fNum(days)} day${days === 1 ? "" : "s"}`;
+  return `in about ${fNum(Math.round(days / 30.44))} months`;
+}
+const dueText = (p) => `Yes${p.twins ? " (twins)" : ""}${isNum(p.due) ? `, due <b>${fDate(p.due)}</b> <span class="muted small">${dueIn(p.due)}</span>` : ""}${p.sire_id ? `<br><span class="small">by ${L.horse(p.sire_id, p.sire)}${p.foal_name ? ` · foal to be named ${esc(p.foal_name)}` : ""}</span>` : ""}`;
 async function horsePage(id) {
   const runnerBaseP = api(`runner?horse=${id}`).catch((err) => ({ _err: err }));
   const d = await api("horse/" + id);      // (16.9.1: no longer asks for horse_more, which this tab doesn't show)
@@ -3554,7 +3564,7 @@ async function horsePage(id) {
   const physical = kv([
     ["Breed", esc(h.horse_breed)], ["Colour", esc(h.horse_color)], ["Height", fHeight(h.horse_height)], ["Weight", fWeight(h.horse_weight)],
     ["Grade", fNum(h.horse_grade)],
-    ["Stud fee", h.horse_stud_fee ? fMoney(h.horse_stud_fee) : "—"], ["In foal", h.horse_is_pregnant && h.horse_is_pregnant !== "0" && h.horse_is_pregnant !== "false" ? (isNum(h.horse_is_pregnant) && h.horse_is_pregnant > 1e8 ? `Yes, due ${fDate(h.horse_is_pregnant)}` : "Yes") : "No"],
+    ["Stud fee", h.horse_stud_fee ? fMoney(h.horse_stud_fee) : "—"], ["In foal", d.in_foal ? dueText(d.in_foal) : h.horse_is_pregnant && h.horse_is_pregnant !== "0" && h.horse_is_pregnant !== "false" ? (isNum(h.horse_is_pregnant) && h.horse_is_pregnant > 1e8 ? `Yes, due ${fDate(h.horse_is_pregnant)}` : "Yes") : "No"],
   ]);
 
   // 16.7.16: every stable that has owned the horse, what it paid and whether that was at auction
@@ -7274,10 +7284,21 @@ async function stableBreedingPage(route) {
     ["Offspring G1 wins", fNum(sum(all, "g1")), `${fMoneyShort(sum(all, "earnings"))} earned by offspring`],
   ]);
   const ped = (r) => `<a href="#/horse/${r.id}/pedigree" data-tip="Open ${esc(r.name)}'s pedigree and offspring">${esc(r.name)}</a>`;
-  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? `<span class="badge"${r.due ? ` title="Foal due ${fDate(r.due)}"` : ""}>In foal</span>` : "",
+  const status = (r) => [r.at_stud ? '<span class="badge good">At stud</span>' : "", r.in_foal ? `<span class="badge"${r.due ? ` data-tip="Foal due ${fDate(r.due)}, ${dueIn(r.due)}${r.pregnancy && r.pregnancy.sire ? ` · by ${esc(r.pregnancy.sire)}` : ""}"` : ""}>In foal${r.due ? ` · due ${fDate(r.due)}` : ""}</span>` : "",
     !r.at_stud && !r.in_foal && r.listed ? '<span class="badge" title="On the breeding list in the game">Breeding list</span>' : ""].filter(Boolean).join(" ");
   const money0 = (v) => (v ? fMoneyShort(v) : '<span class="muted">$0</span>');
   const n0 = (v) => (v ? fNum(v) : '<span class="muted">0</span>');
+  const due = b.foals_due || [];
+  if (due.length) html += `<div style="margin-top:16px">${panel(tipT(`Foals due <span class="muted small">${fNum(due.length)}</span>`, "Every mare of this stable that's in foal, soonest first: when the foal is due (the date the game has set), how long to go in game time, the stallion that covered her, the name picked for the foal, and the stud fee paid."), table([
+    { h: "Due", cls: "nowrap", sort: "due", f: (r) => (isNum(r.due) ? `<b>${fDate(r.due)}</b>` : '<span class="muted">—</span>') },
+    { h: "To go", cls: "nowrap", f: (r) => `<span class="${isNum(r.due) && r.due < GD() ? "down" : ""}">${dueIn(r.due) || "—"}</span>` },
+    { h: "Mare", f: (r) => `${L.horse(r.mare_id, r.mare)} <span class="muted small">${ageAt(r.birth, GD())}</span>` },
+    { h: "Covered by", f: (r) => (r.sire_id ? L.horse(r.sire_id, r.sire) : '<span class="muted">—</span>') },
+    { h: "Foal to be named", f: (r) => (r.foal_name ? esc(r.foal_name) : '<span class="muted">—</span>') },
+    { h: "Twins", f: (r) => (r.twins ? '<span class="badge">Twins</span>' : "") },
+    { h: "Stud fee", cls: "num", f: (r) => (r.fee ? fMoneyShort(r.fee) : '<span class="muted">—</span>') },
+    { h: "", f: (r) => (r.sire_id ? `<a class="btn sm" href="#/foal-sim?sire=${r.sire_id}&dam=${r.mare_id}" data-tip="See what this foal might be like">Foal Simulation</a>` : "") },
+  ], due, { noOwn: true }), "Soonest first")}</div>`;
   const filters = `<div class="filters">${viewSeg("show", q, [["all", `All <span class="muted small">${fNum(all.length)}</span>`], ["sires", `Stallions <span class="muted small">${fNum(sires.length)}</span>`], ["dams", `Mares <span class="muted small">${fNum(dams.length)}</span>`]], "all")}</div>`;
   html += `<section class="panel" style="margin-top:16px"><div class="panel-head"><h2>Breeding horses <span class="muted small">${fNum(list.length)}</span></h2>
     <span class="note">Click a name for its pedigree and every foal · click a heading to sort</span></div>${filters}${table([

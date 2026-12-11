@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.21.2",
+    "date": "2026-12-12",
+    "title": "When foals are due",
+    "changes": [
+      "**Foals due** on a stable's Breeding tab: every mare that's in foal, soonest first, with the date the foal is due, how long to go (game time), the stallion that covered her, the name picked for the foal, twins, the stud fee paid and a Foal Simulation button for the pairing.",
+      "A mare's page now shows when her foal is due, how long to go and who covered her, and the In foal badge on the Breeding tab shows the date too."
+    ]
+  },
+  {
     "version": "16.21.1",
     "date": "2026-12-12",
     "title": "Person Finances laid out like a stable's Financials, with the bank's figures",

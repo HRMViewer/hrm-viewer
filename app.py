@@ -3823,6 +3823,44 @@ def horse_owners(con, h):
     return out
 
 
+def foals_due(con, mare_ids):
+    """(16.21.2) The foal each in-foal mare is carrying: when it's due (the game keeps the date in horse_is_pregnant, and the
+    same date as the birth date of the covering in the breeding table), who covered her, the name picked for the foal,
+    whether it's twins and the stud fee. {mare id: {...}}"""
+    out = {}
+    ids = [int(i) for i in mare_ids if i]
+    if not ids:
+        return out
+    hc = set(columns(con, "horses"))
+    has_b = has_table(con, "breeding") and {"breeding_mare_id", "breeding_birth_date"} <= set(columns(con, "breeding"))
+    bc = set(columns(con, "breeding")) if has_b else set()
+    bcol = lambda c, dflt="null": ("b.%s" % c) if c in bc else dflt
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        mk = ",".join("?" * len(chunk))
+        due_h = {r[0]: r[1] for r in con.execute("select horse_horse_id, horse_is_pregnant from horses where horse_horse_id in (%s)" % mk, chunk)} \
+            if "horse_is_pregnant" in hc else {}
+        cov = {}
+        if has_b:
+            for r in rows(con, """select b.breeding_mare_id as mare_id, b.breeding_birth_date as due, %s as sire_id, s.horse_name as sire, %s as foal_name,
+                    %s as twins, %s as fee from breeding b left join horses s on s.horse_horse_id=%s
+                    where b.breeding_mare_id in (%s) and coalesce(%s, 0)=0 and %s is null order by b.breeding_birth_date""" % (
+                    bcol("breeding_stallion_id"), bcol("breeding_foal_name"), bcol("breeding_is_twins", "0"), bcol("breeding_fee"),
+                    bcol("breeding_stallion_id"), mk, bcol("breeding_horse_id"), bcol("breeding_failed_date")), chunk):
+                cov[r["mare_id"]] = r     # the latest covering that hasn't foaled or failed
+        for mid in chunk:
+            v = due_h.get(mid)
+            due = v if isinstance(v, (int, float)) and v > 1e8 else None
+            if not (is_pregnant(v) or mid in cov):
+                continue
+            c = cov.get(mid) or {}
+            if due is None:
+                due = c.get("due")
+            out[mid] = {"due": due, "sire_id": c.get("sire_id"), "sire": c.get("sire"), "foal_name": c.get("foal_name") or None,
+                        "twins": bool(c.get("twins")) and c.get("twins") not in ("0", "false"), "fee": c.get("fee")}
+    return out
+
+
 def api_horse(con, hid):
     h = one(con, "select * from horses where horse_horse_id=?", (hid,))
     if not h:
@@ -3948,6 +3986,7 @@ def api_horse(con, hid):
     awards.sort(key=lambda a: (a.get("date") or 0), reverse=True)
     out["awards"] = awards
     out["track_records"] = horse_track_records(con, hid)
+    out["in_foal"] = foals_due(con, [hid]).get(hid) if (h.get("horse_sex") or "").lower() == "female" else None
     out["section_records"] = rows(con, """select t.course_id, c.racecourse_name as course, t.track, t.distance, t.sec, t.time, t.date, t.race_id,
         x.races_race_name as race_name, t.runs
         from hrmv_section_records t left join racecourses c on c.racecourse_racecourse_id=t.course_id left join races x on x.races_race_id=t.race_id
@@ -4940,6 +4979,15 @@ def api_stable_breeding(con, sid):
             "best": max(fl, key=lambda f: f["earnings"])["id"] if fl and earn > 0 else None,
             "own_earnings": h["own_earnings"]})
     out["horses"].sort(key=lambda r: (-(r["fees"] or 0), -r["earnings"], -r["foals"], r["name"] or ""))
+    # 16.21.2: the foals on the way, with who covered each mare and when it's due
+    fd = foals_due(con, [r["id"] for r in out["horses"] if r["in_foal"]])
+    for r in out["horses"]:
+        p = fd.get(r["id"])
+        if p:
+            r["due"] = p["due"] or r["due"]
+            r["pregnancy"] = p
+    out["foals_due"] = sorted(({"mare_id": r["id"], "mare": r["name"], "birth": r["birth"], **r["pregnancy"]} for r in out["horses"] if r.get("pregnancy")),
+                              key=lambda x: (x["due"] is None, x["due"] or 0))
     # the most successful foals of the stable's dams and of its sires (by what they've earned)
     keep = {r["id"] for r in out["horses"]}
     for side, key in (("dam", "dam_foals"), ("sire", "sire_foals")):
@@ -13701,7 +13749,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.21.1"
+VERSION = "16.21.2"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
