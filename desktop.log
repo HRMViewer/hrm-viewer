@@ -1,0 +1,7 @@
+2026-12-11 07:25:27  putting version 16.20.1 in place (had "")
+2026-12-11 07:25:27  putting Python (x86_64) in place
+2026-12-11 07:25:28  starting: /Users/runner/Library/Application Support/HRM Viewer/python/bin/python3 app.py --no-browser --port 8765
+Database: My save
+HRM Database Viewer is running at http://127.0.0.1:8765/
+Leave this window open while you use it. Close it (or press Ctrl+C) to stop.
+2026-12-11 07:25:32  showing http://127.0.0.1:8765/
