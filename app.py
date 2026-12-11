@@ -8022,7 +8022,177 @@ def fin_names(con, pairs):
     return out
 
 
-def api_person_finance(con, pid):
+# 16.21.1: a person's payments sorted into a few categories (the game gives each payment a type; these group them the way
+# the stables' Financials does). "regular" ones count towards free cash flow: the money that comes in and goes out every
+# year, leaving out one-offs like moving money into a stable, buying a house or shares, and prizes.
+PF_IN = (("pay", ("Salary", "Freelance Jockey Fee", "Severance", "Income")), ("win_shares", ("Win Share",)),
+         ("sponsorship", ("Sponsorship", "Sponsorship Win Bonus")),
+         ("dividends", ("Dividend", "Syndication Distribution")),
+         ("shares_and_syndicates", ("Share Deal", "Share Purchase", "Syndication Sale Distribution", "IPO proceeds", "Secondary offering proceeds")),
+         ("awards", ("Award Prize",)), ("sales", ("House Sale", "Asset Sale")),
+         ("transfers", ("Transfer", "transfer", "Start of life", "Personal savings", "Inheritance")),
+         ("older_years", ("Yearly Summary",)))
+PF_OUT = (("tax", ("Tax Prepayment", "Tax Payment", "Tax Accountant Fee")), ("living_and_upkeep", ("Expense",)),
+          ("houses_and_assets", ("House Purchase", "Asset Purchase")),
+          ("shares_and_syndicates", ("Share Purchase", "Public share purchase", "Syndication Share Purchase", "IPO proceeds", "Secondary offering proceeds")),
+          ("social", ("Social", "Civic", "Ceremony", "Memorial", "Anniversary")), ("legal", ("Legal", "Investigation costs")),
+          ("transfers", ("Transfer", "transfer", "Inheritance", "Estate closure")), ("older_years", ("Yearly Summary",)))
+PF_IN_MAP = {t: c for c, ts in PF_IN for t in ts}
+PF_OUT_MAP = {t: c for c, ts in PF_OUT for t in ts}
+PF_REGULAR_IN = {"pay", "win_shares", "sponsorship", "dividends"}
+PF_REGULAR_OUT = {"living_and_upkeep"}
+
+
+def pf_cat(typ, incoming):
+    typ = typ or "Other"
+    m = PF_IN_MAP if incoming else PF_OUT_MAP
+    if typ in m:
+        return m[typ]
+    if typ.startswith("Social") and not incoming:
+        return "social"
+    if typ.startswith("Random Event"):
+        return "random_events"
+    return "other"
+
+
+def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
+    """The Financials-style figures for a person: years and months by category, the payment detail for one year (or
+    month), and their regular yearly cash flow."""
+    MS = 86400
+    gy = datetime.datetime.fromtimestamp(gd, datetime.timezone.utc).year if gd else None
+    gm = datetime.datetime.fromtimestamp(gd, datetime.timezone.utc).month if gd else 12
+    years, months = {}, {}
+    cats_in, cats_out = {}, {}
+    reg = {"income": 0.0, "costs": 0.0, "in": {}, "out": {}}
+    year_ago = gd - 365 * MS
+    for incoming, cond in ((True, IN), (False, OUT)):
+        for y, mo, typ, amt, last_amt in con.execute("""select cast(strftime('%%Y', transaction_date, 'unixepoch') as int), cast(strftime('%%m', transaction_date, 'unixepoch') as int),
+                coalesce(nullif(transaction_type,''),'Other'), sum(transaction_amount), sum(case when transaction_date>=? then transaction_amount else 0 end)
+                from transactions where %s%s group by 1, 2, 3""" % (cond, SELF), (year_ago, pid)):
+            if y is None:
+                continue
+            amt = amt or 0
+            c = pf_cat(typ, incoming)
+            k, tk = ("income", "income_total") if incoming else ("expenses", "expense_total")
+            (cats_in if incoming else cats_out)[c] = (cats_in if incoming else cats_out).get(c, 0) + amt
+            yr = years.setdefault(y, {"year": y, "income": {}, "expenses": {}, "income_total": 0, "expense_total": 0, "_m": set(), "_sum": False})
+            yr[k][c] = yr[k].get(c, 0) + amt
+            yr[tk] += amt
+            if typ == "Yearly Summary":
+                yr["_sum"] = True
+            else:
+                yr["_m"].add(mo)
+                m = months.setdefault((y, mo), {"date": int(datetime.datetime(y, mo, 1, tzinfo=datetime.timezone.utc).timestamp()), "year": y,
+                                                "income": {}, "expenses": {}, "income_total": 0, "expense_total": 0})
+                m[k][c] = m[k].get(c, 0) + amt
+                m[tk] += amt
+            if last_amt and c in (PF_REGULAR_IN if incoming else PF_REGULAR_OUT):
+                reg["income" if incoming else "costs"] += last_amt
+                d = reg["in" if incoming else "out"]
+                d[typ] = d.get(typ, 0) + last_amt
+    for y, yr in years.items():
+        yr["months"] = 12 if (yr["_sum"] or y != gy) else max(gm, max(yr["_m"] or {1}))
+        if y == gy and yr["months"] < 12 and (y - 1) in years and not years[y - 1]["_sum"]:
+            keep = [mm for mm in range(1, yr["months"] + 1)]
+            ps = {"year": y - 1, "months": keep, "income": {}, "expenses": {}, "income_total": 0, "expense_total": 0}
+            for (yy, mm), m in months.items():
+                if yy == y - 1 and mm in keep:
+                    for k, tk in (("income", "income_total"), ("expenses", "expense_total")):
+                        for c, v in m[k].items():
+                            ps[k][c] = ps[k].get(c, 0) + v
+                        ps[tk] += m[tk]
+            yr["prev_same"] = ps
+    out["fin_years"] = [{k: v for k, v in years[y].items() if not k.startswith("_")} for y in sorted(years)]
+    out["fin_months"] = [months[k] for k in sorted(months)]
+    out["income_cats"] = [c for c, _ in sorted(cats_in.items(), key=lambda x: -x[1])]
+    out["expense_cats"] = [c for c, _ in sorted(cats_out.items(), key=lambda x: -x[1])]
+    reg["net"] = reg["income"] - reg["costs"]
+    out["regular"] = reg
+
+    # the payment detail for one year (or month), money in or out
+    incoming = q.get("dir") == "in"
+    cond = IN if incoming else OUT
+    out["detail_dir"] = "in" if incoming else "out"
+    yrs = con.execute("""select cast(strftime('%%Y', transaction_date, 'unixepoch') as int), min(transaction_date) from transactions
+        where %s%s and coalesce(transaction_type,'')<>'Yearly Summary' group by 1 order by 1""" % (cond, SELF), (pid,)).fetchall()
+    out["detail_years"] = [r[0] for r in yrs if r[0] is not None]
+    out["detail_from"] = min((r[1] for r in yrs if r[1] is not None), default=None)
+    year = to_int(q.get("year"), 0) or (out["detail_years"][-1] if out["detail_years"] else (max(years) if years else 0))
+    out["detail_year"] = year
+    out["detail"] = None
+    if year in out["detail_years"]:
+        y0 = int(datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
+        y1 = int(datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
+        out["detail_months"] = [r[0] for r in con.execute("""select distinct cast(strftime('%%m', transaction_date, 'unixepoch') as int) from transactions
+            where %s%s and transaction_date>=? and transaction_date<? and coalesce(transaction_type,'')<>'Yearly Summary' order by 1""" % (cond, SELF), (pid, y0, y1))]
+        month = to_int(q.get("month"), 0)
+        if month not in out["detail_months"]:
+            month = 0
+        a, b = (int(datetime.datetime(year, month, 1, tzinfo=datetime.timezone.utc).timestamp()),
+                int(datetime.datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=datetime.timezone.utc).timestamp())) if month else (y0, y1)
+        ot, oi = ("transaction_from_entity_type", "transaction_from_entity_id") if incoming else ("transaction_to_entity_type", "transaction_to_entity_id")
+        cats = {}
+        for dt, amt, typ, note, tt, ti in con.execute("""select transaction_date, transaction_amount, coalesce(nullif(transaction_type,''),'Other'), transaction_note,
+                %s, cast(%s as int) from transactions where %s%s and transaction_date>=? and transaction_date<? and coalesce(transaction_type,'')<>'Yearly Summary'
+                order by transaction_date desc""" % (ot, oi, cond, SELF), (pid, a, b)):
+            c = pf_cat(typ, incoming)
+            cc = cats.setdefault(c, {"cat": c, "total": 0, "n": 0, "types": {}})
+            t = cc["types"].setdefault(typ, {"type": typ, "n": 0, "total": 0, "items": []})
+            for x in (cc, t):
+                x["n"] += 1
+                x["total"] += amt or 0
+            if len(t["items"]) < 200:
+                t["items"].append({"date": dt, "amount": amt, "note": note, "to_type": tt, "to_id": ti})
+        items = [i for c in cats.values() for t in c["types"].values() for i in t["items"]]
+        nm = fin_names(con, [(i["to_type"], i["to_id"]) for i in items])
+        for i in items:
+            i["to_name"] = nm.get((i["to_type"], i["to_id"]))
+        for c in cats.values():
+            c["types"] = sorted(c["types"].values(), key=lambda t: -(t["total"] or 0))
+        out["detail"] = {"year": year, "month": month or None, "categories": sorted(cats.values(), key=lambda c: -(c["total"] or 0)),
+                         "total": sum(c["total"] for c in cats.values())}
+
+
+def stable_live_values(con, ids):
+    """{stable: (book value, market value)} worked out today, the way the game does between its monthly valuations: the
+    stable's cash now plus its horses at today's value (plus any racecourses and auction houses, less loans, from the last
+    valuation), and its market value moved in step with that from the last valuation (16.21.1)."""
+    out = {}
+    ids = [int(i) for i in ids if i]
+    if not ids or not has_table(con, "stable_financial_snapshots"):
+        return out
+    fc = set(columns(con, "stable_financial_snapshots"))
+    if not {"snapshot_market_cap", "snapshot_net_worth"} <= fc:
+        return out
+    q = ",".join(str(i) for i in ids)
+    snap = {}
+    for r in rows(con, """select f.* from stable_financial_snapshots f join (select snapshot_stable_id as sid, max(snapshot_date) as d
+            from stable_financial_snapshots where snapshot_stable_id in (%s) group by 1) m on m.sid=f.snapshot_stable_id and m.d=f.snapshot_date""" % q):
+        snap[r["snapshot_stable_id"]] = r
+    cash = {}
+    if has_table(con, "accounts"):
+        for sid, v in con.execute("select account_owner_id, sum(account_balance) from accounts where account_owner_type='stable' and account_type='cash' "
+                                  "and account_owner_id in (%s) group by 1" % q):
+            cash[sid] = v
+    horses = {}
+    if "horse_value_calculated" in columns(con, "horses"):
+        for sid, v in con.execute("select horse_stable_id, sum(horse_value_calculated) from horses where horse_stable_id in (%s) "
+                                  "and horse_deceased_date is null group by 1" % q):
+            horses[sid] = v
+    for sid in ids:
+        f = snap.get(sid)
+        if not f:
+            continue
+        other = sum((f.get(k) or 0) for k in ("snapshot_racecourses_value", "snapshot_auction_houses_value")) - (f.get("snapshot_loans") or 0)
+        book = (cash[sid] if sid in cash else (f.get("snapshot_cash") or 0)) + (horses[sid] if sid in horses else (f.get("snapshot_horses_value") or 0)) + other
+        nw, mc = f.get("snapshot_net_worth") or 0, f.get("snapshot_market_cap")
+        market = mc * book / nw if (mc and nw and nw > 0 and book > 0) else mc
+        out[sid] = (book, market)
+    return out
+
+
+def api_person_finance(con, pid, q=None):
+    q = q or {}
     if not one(con, "select 1 as x from persons where person_person_id=?", (pid,)):
         return None
     pcols = set(columns(con, "persons"))
@@ -8093,6 +8263,7 @@ def api_person_finance(con, pid):
             r["name"] = names.get((r["etype"], r["eid"]))
         for r in out["recent"]:
             r["other"] = names.get((r["other_type"], r["other_id"]))
+        pf_ledger(con, pid, q, out, IN, OUT, SELF, gd)
 
     # ---- pay: jobs now, and sponsors
     out["jobs"] = []
@@ -8134,11 +8305,18 @@ def api_person_finance(con, pid):
                 div[sid] = (amt, n)
         holders = name_map(con, "stables", "stable_stable_id", "stable_name", [r["holder_id"] for r in out["shares"] if r["holder_id"]])
         seen_div = set()
+        live = stable_live_values(con, ids)
         for r in out["shares"]:
             p_, d_ = price.get(r["id"], (None, None))
             r["price"], r["price_date"] = p_, d_
-            r["value"] = (p_ * r["shares"]) if p_ else None
             r["pct"] = (100.0 * r["shares"] / r["total"]) if r["total"] else None
+            book, market = live.get(r["id"], (None, None))
+            part = (r["shares"] / r["total"]) if r["total"] else None
+            # worth today: their part of the stable's market value now (the share price only changes once a month)
+            r["value"] = (market * part) if (market and part) else ((p_ * r["shares"]) if p_ else None)
+            r["value_month"] = (p_ * r["shares"]) if p_ else None
+            r["price_now"] = (r["value"] / r["shares"]) if (r["value"] and r["shares"]) else p_
+            r["book"] = (book * part) if (book is not None and part) else None
             r["dividends"], r["dividend_n"] = div.get(r["id"], (0, 0)) if r["id"] not in seen_div else (0, 0)
             seen_div.add(r["id"])
             r["holder"] = holders.get(r["holder_id"]) if r["holder_id"] else None
@@ -8185,8 +8363,11 @@ def api_person_finance(con, pid):
     assets_val = sum((r["price"] or 0) for r in out["assets"])
     synd = sum((r.get("paid") or 0) for r in out["syndicates"] if not r.get("died"))
     owed = sum((r.get("owed") or 0) for r in out["loans"] if (r.get("owed") or 0) > 0)
+    book_val = sum((r.get("book") or 0) for r in out["shares"])
     out["totals"] = {"cash": out["cash"], "shares": shares_val, "assets": assets_val, "syndicates": synd, "loans": owed,
                      "net_worth": (out["cash"] or 0) + shares_val + assets_val + synd - owed,
+                     "shares_book": book_val, "book_worth": (out["cash"] or 0) + book_val + assets_val + synd - owed,
+                     "fcf": out.get("regular", {}).get("net"),
                      "income_year": sum((r["last_year"] or 0) for r in out["income"]), "expenses_year": sum((r["last_year"] or 0) for r in out["expenses"]),
                      "income_all": sum((r["total"] or 0) for r in out["income"]), "expenses_all": sum((r["total"] or 0) for r in out["expenses"]),
                      "pay_year": sum((j.get("salary") or 0) for j in out["jobs"]), "upkeep_year": sum((a["upkeep"] or 0) for a in out["assets"]),
@@ -11565,7 +11746,7 @@ ROUTES = [
     (re.compile(r"^/api/race/(-?\d+)$"), lambda con, m, q: api_race(con, int(m.group(1)))),
     (re.compile(r"^/api/stable/(-?\d+)$"), lambda con, m, q: api_stable(con, int(m.group(1)))),
     (re.compile(r"^/api/person/(-?\d+)$"), lambda con, m, q: api_person(con, int(m.group(1)))),
-    (re.compile(r"^/api/person_finance/(-?\d+)$"), lambda con, m, q: api_person_finance(con, int(m.group(1)))),
+    (re.compile(r"^/api/person_finance/(-?\d+)$"), lambda con, m, q: api_person_finance(con, int(m.group(1)), q)),
     (re.compile(r"^/api/course/(-?\d+)$"), lambda con, m, q: api_course(con, int(m.group(1)))),
     (re.compile(r"^/api/meeting/(-?\d+)$"), lambda con, m, q: api_meeting(con, int(m.group(1)))),
     (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
@@ -13520,7 +13701,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.21.0"
+VERSION = "16.21.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

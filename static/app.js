@@ -3013,22 +3013,20 @@ function stableMorePanels(m, d) {
 // ------------------------------------------------------------------ 16.21: a person's Finances tab
 const FIN_TIPS = {
   cash: "The money in their bank account now.",
-  worth: "A rough total of what they own: cash, plus their stable shares at today's share price, plus what they paid for their houses and other assets and their horse syndicate shares, less any loans.",
-  inYear: "Everything paid to them in the last 12 months (game time).",
-  outYear: "Everything they paid out in the last 12 months (game time).",
+  market: "What everything they own is worth at market prices today: cash, plus their stable shares at each stable's value today, plus houses and other assets and horse syndicate shares, less loans. The bank calls this Market value. The share price only changes on the 1st of each month, so this uses today's stable cash and horse values the way the game does in between.",
+  book: "The same, but with each stable counted at what it actually owns (its cash and horses, plus any racecourses or auction houses, less loans) rather than its share price. Closer to the bank's Cash & assets, which the game works out its own way.",
+  fcf: "Money that comes in and goes out every year, over the last 12 months: pay, win shares, sponsorship and dividends, less living costs and upkeep. One-offs like moving money into a stable, buying a house or shares, prizes and tax are left out. The bank uses something like this (Free cash flow) to judge a loan.",
+  inYear: "Everything paid to them in the last 12 months (game time), one-offs included.",
+  outYear: "Everything they paid out in the last 12 months (game time), one-offs included.",
   pay: "What their jobs pay each year now, before bonuses and win shares.",
-  sharesV: "Their stable shares at each stable's latest share price.",
-  assetsV: "What they paid for their houses, yachts, cars and other assets. The yearly upkeep is what they cost to keep.",
   tax: "Tax they've paid, from the game's tax records.",
-  chart: "Cash at the end of each month, worked back from today's balance using their payments, with money in and out each month. Older years the game rolled up into one yearly payment show as one big month.",
-  inTypes: "Every kind of payment they've received, biggest first. A \"Yearly Summary\" is older payments the game has rolled into one total per year.",
-  outTypes: "Every kind of payment they've made, biggest first.",
-  years: "Money in and out each year, and the biggest kind of payment each way.",
+  years: "Money in and out each year. Older years the game keeps only as one yearly total, so those show as Older years.",
+  cash_chart: "Cash at the end of each month, worked back from today's balance using their payments.",
   payers: "Who has paid them the most (stables, the bank, sponsors and others).",
   payees: "Who they've paid the most.",
   jobs: "Their jobs now and what each pays: yearly salary, the most bonus they can earn, healthcare, and their share of prize money (win share) or of the stable (equity).",
   sponsors: "Personal sponsorship deals: what the sponsor pays each month, the bonus share for wins, and what's been paid so far.",
-  shares: "Shares they hold in stables: how many, their part of the stable, what they paid, what they're worth at the latest share price, and the dividends those stables have paid them.",
+  shares: "Shares they hold in stables: how many, their part of the stable, what they paid, what they're worth today and at the last monthly share price, their part of what the stable owns, and the dividends those stables have paid them.",
   trades: "Every time they bought or sold stable shares.",
   synd: "Shares in horse syndicates (several owners sharing one horse).",
   assets: "Houses, yachts, cars, planes and other things they own, what they paid, and what each costs to keep each year.",
@@ -3036,99 +3034,125 @@ const FIN_TIPS = {
   loans: "Money they've borrowed and still owe.",
   crimes: "Money they've taken from a stable (fraud or embezzlement) and whether they've been caught.",
   gains: "Profit or loss when they sold shares.",
-  recent: "Their latest payments in and out, newest first (up to 300).",
 };
 const finWho = (t, id, name) => (t === "stable" ? L.stable(id, name) : t === "person" ? L.person(id, name) : t === "racecourse" ? L.course(id, name)
   : `${esc(name || nice(t || ""))}${t && t !== "bank" && t !== "sponsor" ? ` <span class="muted small">${esc(nice(t))}</span>` : ""}`);
 const pfType = (t) => (t === "Yearly Summary" ? "Yearly summary (older payments)" : t || "Other");
-const pfAmt = (v, incoming) => `<span class="${incoming ? "up" : "dn"}">${incoming ? "+" : "−"}${fMoney(Math.abs(v || 0))}</span>`;
 async function personFinancePage(route) {
-  const id = route.parts[1];
-  const [d, f] = await Promise.all([api("person/" + id), api("person_finance/" + id)]);
+  const id = route.parts[1], q = route.q || {};
+  const fq = new URLSearchParams({ ...(q.year ? { year: q.year } : {}), ...(q.month ? { month: q.month } : {}), ...(q.dir === "in" ? { dir: "in" } : {}) });
+  const [d, f] = await Promise.all([api("person/" + id), api(`person_finance/${id}?` + fq)]);
   let html = personHead(d, "finances");
-  const T = f.totals || {};
+  const T = f.totals || {}, R = f.regular || {};
+  const regTip = (o) => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${pfType(k)} ${fMoney(v)}`).join(" · ");
   html += tiles([
-    [tipT("Cash", FIN_TIPS.cash), fMoney(f.cash), "in the bank now"],
-    [tipT("Worth (roughly)", FIN_TIPS.worth), fMoney(T.net_worth), "cash, shares, assets and syndicates"],
-    [tipT("Money in", FIN_TIPS.inYear), fMoney(T.income_year), `last 12 months · ${fMoneyShort(T.income_all)} in all`],
-    [tipT("Money out", FIN_TIPS.outYear), fMoney(T.expenses_year), `last 12 months · ${fMoneyShort(T.expenses_all)} in all`],
-    [tipT("Pay", FIN_TIPS.pay), fMoney(T.pay_year), (f.jobs || []).length ? `a year, from ${fNum(f.jobs.length)} job${f.jobs.length === 1 ? "" : "s"}` : "no job now"],
-    [tipT("Stable shares", FIN_TIPS.sharesV), fMoney(T.shares), `${fNum((f.shares || []).length)} stable${(f.shares || []).length === 1 ? "" : "s"} · ${fMoneyShort(T.dividends)} in dividends`],
-    [tipT("Assets", FIN_TIPS.assetsV), fMoney(T.assets), `${fNum((f.assets || []).length)} owned · ${fMoneyShort(T.upkeep_year)} a year to keep`],
-    [tipT("Tax paid", FIN_TIPS.tax), fMoney(T.tax_paid), `${fNum((f.tax || []).length)} tax year${(f.tax || []).length === 1 ? "" : "s"} on record`],
-  ]);
-  // month by month
-  const mDate = (m) => Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 15) / 1000;
-  const M = f.months || [];
-  html += `<div style="margin-top:16px">${panel(tipT("Money month by month", FIN_TIPS.chart), lineChart([
-    { name: "Cash at month end", color: "#1d63d6", points: M.filter((m) => isNum(m.cash_end)).map((m) => [mDate(m.month), m.cash_end]) },
-    { name: "Money in", color: "#1f8a4c", points: M.map((m) => [mDate(m.month), m.income]) },
-    { name: "Money out", color: "#c0392b", points: M.map((m) => [mDate(m.month), m.expenses]) },
-  ], { yFmt: fMoneyShort, tipFmt: fMoney, height: 260, width: 1400 }), "Hover for values")}</div>`;
-  const typeCols = [
-    { h: "Kind of payment", f: (r) => esc(pfType(r.type)) }, { h: "Payments", cls: "num", f: (r) => fNum(r.n) },
-    { h: "In all", cls: "num", f: (r) => fMoney(r.total) }, { h: "Last 12 months", cls: "num", f: (r) => (r.last_year ? fMoney(r.last_year) : "—") },
-    { h: "Latest", cls: "num nowrap", f: (r) => fDate(r.last) },
-  ];
-  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Money in", FIN_TIPS.inTypes), table(typeCols, f.income, { empty: "No payments to them recorded." }), fMoney(T.income_all) + " in all", "tall")}
-    ${panel(tipT("Money out", FIN_TIPS.outTypes), table(typeCols, f.expenses, { empty: "No payments from them recorded." }), fMoney(T.expenses_all) + " in all", "tall")}</div>`;
-  html += `<div style="margin-top:16px">${panel(tipT("Year by year", FIN_TIPS.years), table([
-    { h: "Year", f: (r) => r.year }, { h: "Money in", cls: "num", f: (r) => fMoney(r.income) }, { h: "Money out", cls: "num", f: (r) => fMoney(r.expenses) },
-    { h: "Net", cls: "num", f: (r) => `<span class="${r.net >= 0 ? "up" : "dn"}">${fMoney(r.net)}</span>` },
-    { h: "Biggest in", f: (r) => esc(r.top_in ? pfType(r.top_in) : "—") }, { h: "Biggest out", f: (r) => esc(r.top_out ? pfType(r.top_out) : "—") },
-  ], f.years, { empty: "No payments recorded." }))}</div>`;
+    [tipT("Cash", FIN_TIPS.cash), fMoneyShort(f.cash), "in the bank now"],
+    [tipT("Market value", FIN_TIPS.market), fMoneyShort(T.net_worth), (f.shares || []).length ? `${fMoneyShort(T.shares)} of it in stable shares` : "cash and assets"],
+    [tipT("At book value", FIN_TIPS.book), fMoneyShort(T.book_worth), (f.shares || []).length ? `stables at what they own` : ""],
+    [tipT("Free cash flow", FIN_TIPS.fcf), isNum(T.fcf) ? `<span class="${T.fcf >= 0 ? "up" : "down"}" data-tip="In: ${esc(regTip(R.in)) || "nothing"} — Out: ${esc(regTip(R.out)) || "nothing"}">${fMoneyShort(T.fcf)}</span>` : "—", "a year, regular money only"],
+    [tipT("Money in", FIN_TIPS.inYear), fMoneyShort(T.income_year), "last 12 months, everything"],
+    [tipT("Money out", FIN_TIPS.outYear), fMoneyShort(T.expenses_year), "last 12 months, everything"],
+    [tipT("Pay", FIN_TIPS.pay), fMoneyShort(T.pay_year), (f.jobs || []).length ? `a year, from ${fNum(f.jobs.length)} job${f.jobs.length === 1 ? "" : "s"}` : "no job now"],
+    [tipT("Tax paid", FIN_TIPS.tax), fMoneyShort(T.tax_paid), `${fNum((f.tax || []).filter((t) => t.paid).length)} tax years`],
+  ], "tiles-sm");
+  const yearsAll = (f.fin_years || []).map((y) => ({ ...y, net: (y.income_total || 0) - (y.expense_total || 0) }));
+  const monthsAll = f.fin_months || [];
+  if (!yearsAll.length) return html + `<div class="empty" style="margin-top:16px">No payments recorded for this person.</div>` + pfMorePanels(f, T);
+  const last = yearsAll[yearsAll.length - 1], lastY = last.year, spanYears = lastY - yearsAll[0].year + 1;
+  const amt = finAmt, pill = finPill;
+  // ---- yearly: as on a stable's Financials
+  const yearlyHtml = (yrsQ) => {
+    const nY = yrsQ === "all" ? 0 : +yrsQ || 0, fromY = nY ? lastY - nY + 1 : -Infinity;
+    const years = yearsAll.filter((y) => y.year >= fromY);
+    const bar = finRangeBar("yrs", yrsQ, [["all", "All years"]].concat([10, 5, 3, 2, 1].filter((n) => n < spanYears || String(n) === yrsQ).map((n) => [String(n), n === 1 ? "Last year" : `Last ${n} years`])));
+    const yrRows = years.slice().reverse().map((y) => {
+      const pv0 = finPrev(yearsAll, y), pv = pv0 && { income: pv0.income_total, expenses: pv0.expense_total, label: pv0.label };
+      const margin = y.income_total ? (100 * y.net) / y.income_total : null;
+      return `<tr class="${y === last ? "fy-latest" : ""}">
+        <td class="fy-year">${y.year}${y.months < 12 ? ` <span class="fy-part" data-tip="Only ${y.months} of 12 months so far${pv ? ` · changes compare with ${esc(pv.label)}` : ""}">${y.months} mo</span>` : ""}</td>
+        <td class="num">${amt(y.income_total)}${pv ? pill(y.income_total, pv.income, false, pv.label) : ""}</td>
+        <td class="num">${amt(y.expense_total)}${pv ? pill(y.expense_total, pv.expenses, true, pv.label) : ""}</td>
+        <td class="num">${amt(y.net, y.net >= 0 ? "pos" : "neg")}${isNum(margin) ? `<span class="fy-margin" data-tip="Net as a share of money in">${fNum(margin, 0)}% kept</span>` : ""}</td></tr>`;
+    }).join("");
+    const yearTable = `<div class="tbl-wrap fin-scroll"><table class="data fy"><thead><tr><th>Year</th><th class="num">Money in</th><th class="num">Money out</th><th class="num">Net</th></tr></thead><tbody>${yrRows}</tbody></table></div>`;
+    return finSect("Yearly", "Each year's totals, and both broken down by category", bar) + `<div class="grid cols-2">${panel(tipT("Year by year", FIN_TIPS.years), yearTable, "▲▼ vs the year before · hover for exact amounts")}
+      ${years.length >= 2 ? panel("Money in vs out by year", lineChart([
+        { name: "Money in", color: "#1f5240", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.income_total]) },
+        { name: "Money out", color: "#c0504d", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.expense_total]) },
+        { name: "Net", color: "#3e6e9e", dash: true, dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.net]) }],
+        { ...STABLE_LOG, ranges: false, years: true, height: 240, partialYears: Object.fromEntries(years.filter((y) => y.months < 12).map((y) => [y.year, y.months])) }),
+        years.some((y) => y.months < 12) ? "One dot per year · hollow dots are part years" : "One dot per year") : ""}</div>
+      <div style="margin-top:16px">${panel("Money in by category", finYearTable(years, f.income_cats || [], "income", "income_total"), "Pay, win shares, sponsorship and dividends come in every year; the rest are one-offs")}</div>
+      <div style="margin-top:16px">${panel("Money out by category", finYearTable(years, f.expense_cats || [], "expenses", "expense_total", true), "The detail below breaks each one down")}</div>`;
+  };
+  // ---- monthly: cash, and money in vs out
+  const cashM = (f.months || []).filter((m) => isNum(m.cash_end)).map((m) => [Date.UTC(+m.month.slice(0, 4), +m.month.slice(5, 7) - 1, 28) / 1000, m.cash_end]);
+  const lastM = monthsAll.length ? monthsAll[monthsAll.length - 1].date : 0, spanDays = monthsAll.length ? (lastM - monthsAll[0].date) / 86400 : 0;
+  const monthlyHtml = (mrsQ) => {
+    const mR = RANGES.find((r) => r[0] === mrsQ) || RANGES[0];
+    const cut = mR[2] ? lastM - mR[2] * 86400 : -Infinity;
+    const m = monthsAll.filter((x) => x.date > cut), c = cashM.filter((x) => x[0] > cut);
+    const bar = finRangeBar("mrs", mR[0], RANGES.filter((r) => !r[2] || r[2] < spanDays + 31 || r[0] === mR[0]).filter((r) => ["all", "10y", "5y", "3y", "2y", "1y", "6m", "3m"].includes(r[0]) || r[0] === mR[0])
+      .map((r) => [r[0], r[2] ? `Last ${r[1]}` : "All"]));
+    const MO = { ...STABLE_LOG, ranges: false };
+    return finSect("Monthly", "Cash, and money in and out, month by month", bar) + `<div class="grid cols-2">${panel(tipT("Cash", FIN_TIPS.cash_chart), lineChart([{ name: "Cash", points: c }], MO))}
+      ${panel("Money in vs out", lineChart([
+        { name: "Money in", color: "#1f5240", points: m.map((x) => [x.date, x.income_total]) }, { name: "Money out", color: "#c0504d", points: m.map((x) => [x.date, x.expense_total]) }], MO),
+        "Monthly · older years the game only keeps as yearly totals aren't in here")}</div>`;
+  };
+  FIN_VIEW = { yrs: (v) => yearlyHtml(v), mrs: (v) => monthlyHtml(v) };
+  html += `<div id="fin-yrs">${yearlyHtml(q.yrs || finYearsDefault())}</div><div id="fin-mrs">${monthlyHtml(q.mrs || chartDefaultRange())}</div>`;
+  html += finDetailSection({ ...f, months: monthsAll }, q, id);
+  html += pfMorePanels(f, T);
+  return html;
+}
+// the rest of a person's money: who pays them, jobs, sponsors, shares, assets, tax, loans
+function pfMorePanels(f, T) {
+  let html = finSect("Where it comes from", "Who pays them, their pay, shares, houses and tax", "");
   const whoCols = [
     { h: "Who", f: (r) => finWho(r.etype, r.eid, r.name) }, { h: "Payments", cls: "num", f: (r) => fNum(r.n) },
-    { h: "In all", cls: "num", f: (r) => fMoney(r.total) }, { h: "For", f: (r) => { const t = (r.types || "").split(",").map(pfType);
-      return `<span class="small"${t.length > 4 ? ` data-tip="${esc(t.join(", "))}"` : ""}>${esc(t.slice(0, 4).join(", "))}${t.length > 4 ? ` and ${t.length - 4} more` : ""}</span>`; } },
+    { h: "In all", cls: "num", f: (r) => finAmt(r.total) }, { h: "For", f: (r) => { const t = (r.types || "").split(",").map(pfType);
+      return `<span class="small"${t.length > 3 ? ` data-tip="${esc(t.join(", "))}"` : ""}>${esc(t.slice(0, 3).join(", "))}${t.length > 3 ? ` and ${t.length - 3} more` : ""}</span>`; } },
     { h: "Latest", cls: "num nowrap", f: (r) => fDate(r.last) },
   ];
-  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Who pays them", FIN_TIPS.payers), table(whoCols, f.payers, { empty: "Nobody yet." }), "Top 15", "tall")}
+  html += `<div class="grid cols-2">${panel(tipT("Who pays them", FIN_TIPS.payers), table(whoCols, f.payers, { empty: "Nobody yet." }), "Top 15", "tall")}
     ${panel(tipT("Who they pay", FIN_TIPS.payees), table(whoCols, f.payees, { empty: "Nobody yet." }), "Top 15", "tall")}</div>`;
-  // pay and sponsors
   const jobs = f.jobs || [];
-  html += `<div style="margin-top:16px">${panel(tipT("Pay and contracts", FIN_TIPS.jobs), table([
+  const jobsT = table([
     { h: "Job", f: (j) => esc(j.role || "") }, { h: "Stable", f: (j) => L.stable(j.stable_id, j.stable) }, { h: "Since", cls: "num nowrap", f: (j) => fDate(j.start) },
     { h: "Salary a year", cls: "num", f: (j) => fMoney(j.salary) }, { h: "Bonus up to", cls: "num", f: (j) => (j.max_bonus ? fMoney(j.max_bonus) : "—") },
-    { h: "Healthcare", cls: "num", f: (j) => (j.healthcare ? fMoney(j.healthcare) : "—") },
     { h: "Win share", cls: "num", f: (j) => (j.win_pct ? fNum(j.win_pct, 1) + "%" : j.win_pct_stable ? fNum(j.win_pct_stable, 1) + "% of stable wins" : "—") },
-    { h: "Equity", cls: "num", f: (j) => (j.equity_pct ? fNum(j.equity_pct, 1) + "% a year" : "—") },
     { h: "Contract", f: (j) => esc(nice(j.contract || "")) },
-  ], jobs, { empty: "No job now." }), f.person && f.person.acceptable_salary ? `Would take a job for ${fMoney(f.person.acceptable_salary)} a year` : "")}</div>`;
-  if ((f.sponsors || []).length) html += `<div style="margin-top:16px">${panel(tipT("Sponsors", FIN_TIPS.sponsors), table([
+  ], jobs, { empty: "No job now." });
+  const spT = (f.sponsors || []).length ? table([
     { h: "Sponsor", f: (r) => `${esc(r.brand)} <span class="muted small">${esc(r.industry || "")}</span>` }, { h: "A month", cls: "num", f: (r) => fMoney(r.monthly) },
-    { h: "Win bonus", cls: "num", f: (r) => (r.win_bonus ? fNum(100 * r.win_bonus, 1) + "%" : "—") }, { h: "From", cls: "num nowrap", f: (r) => fDate(r.start) },
-    { h: "To", cls: "num nowrap", f: (r) => fDate(r.end) }, { h: "Paid so far", cls: "num", f: (r) => fMoney(r.paid) }, { h: "Wins", cls: "num", f: (r) => fNum(r.wins) },
-    { h: "Status", f: (r) => esc(nice(r.status || "")) },
-  ], f.sponsors))}</div>`;
-  // shares
+    { h: "Win bonus", cls: "num", f: (r) => (r.win_bonus ? fNum(100 * r.win_bonus, 1) + "%" : "—") }, { h: "To", cls: "num nowrap", f: (r) => fDate(r.end) },
+    { h: "Paid so far", cls: "num", f: (r) => fMoney(r.paid) }, { h: "Status", f: (r) => esc(nice(r.status || "")) },
+  ], f.sponsors) : '<div class="empty">No personal sponsors.</div>';
+  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Pay and contracts", FIN_TIPS.jobs), jobsT, f.person && f.person.acceptable_salary ? `Would take a job for ${fMoneyShort(f.person.acceptable_salary)} a year` : "")}
+    ${panel(tipT("Sponsors", FIN_TIPS.sponsors), spT)}</div>`;
   html += `<div style="margin-top:16px">${panel(tipT("Stable shares", FIN_TIPS.shares), table([
     { h: "Stable", f: (r) => `${L.stable(r.id, r.name)}${r.closed && r.closed !== "false" && r.closed !== 0 ? ' <span class="badge dead">Closed</span>' : ""}` },
     { h: "Shares", cls: "num", f: (r) => fNum(r.shares) }, { h: "Of the stable", cls: "num", f: (r) => (isNum(r.pct) ? fNum(r.pct, r.pct < 1 ? 2 : 1) + "%" : "—") },
-    { h: "Since", cls: "num nowrap", f: (r) => fDate(r.since) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) },
-    { h: "Price now", cls: "num", f: (r) => (r.price ? fMoney(r.price) : "—") }, { h: "Worth now", cls: "num", f: (r) => (isNum(r.value) ? fMoney(r.value) : "—") },
-    { h: "Gain", cls: "num", f: (r) => (isNum(r.value) && r.paid ? `<span class="${r.value >= r.paid ? "up" : "dn"}">${fMoney(r.value - r.paid)}</span>` : "—") },
-    { h: "Dividends", cls: "num", f: (r) => (r.dividends ? `${fMoney(r.dividends)} <span class="muted small">${fNum(r.dividend_n)}×</span>` : "—") },
+    { h: "Since", cls: "num nowrap", f: (r) => fDate(r.since) }, { h: "Paid", cls: "num", f: (r) => finAmt(r.paid) },
+    { h: "Worth today", cls: "num", f: (r) => (isNum(r.value) ? `${finAmt(r.value)}${isNum(r.value_month) && r.price_date ? `<div class="muted small" data-tip="At the share price of ${fDate(r.price_date)}: ${fMoneyDp(r.price, 2)} a share">${fMoneyShort(r.value_month)} at ${fDate(r.price_date)}</div>` : ""}` : "—") },
+    { h: "At book value", cls: "num", f: (r) => (isNum(r.book) ? finAmt(r.book) : "—") },
+    { h: "Gain", cls: "num", f: (r) => (isNum(r.value) && r.paid ? finAmt(r.value - r.paid, r.value >= r.paid ? "pos" : "neg") : "—") },
+    { h: "Dividends", cls: "num", f: (r) => (r.dividends ? `${finAmt(r.dividends)} <span class="muted small">${fNum(r.dividend_n)}×</span>` : "—") },
     { h: "Held through", f: (r) => (r.holder ? L.stable(r.holder_id, r.holder) : '<span class="muted">Themselves</span>') },
-  ], f.shares, { empty: "No stable shares." }), `${fMoney(T.shares)} at today's prices`)}</div>`;
-  if ((f.share_trades || []).length) html += `<div style="margin-top:16px">${panel(tipT("Share trades", FIN_TIPS.trades), table([
-    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) },
-    { h: "", f: (r) => `<span class="badge ${r.side === "Bought" ? "good" : ""}">${r.side}</span>` }, { h: "Shares", cls: "num", f: (r) => fNum(r.shares) },
-    { h: "Price", cls: "num", f: (r) => fMoney(r.price) }, { h: "Total", cls: "num", f: (r) => fMoney(r.total) },
-    { h: "With", f: (r) => (r.other_id && String(r.other_id) !== String(f.id) ? L.person(r.other_id, r.other) : `<span class="muted">${esc(nice(r.type || "new shares"))}</span>`) },
-  ], f.share_trades), `${fNum(f.share_trades.length)}${f.share_trades.length >= 300 ? "+ (latest 300)" : ""}`, "tall")}</div>`;
-  if ((f.syndicates || []).length) html += `<div style="margin-top:16px">${panel(tipT("Horse syndicate shares", FIN_TIPS.synd), table([
+  ], f.shares, { empty: "No stable shares." }), `${fMoneyShort(T.shares)} today · ${fMoneyShort(T.shares_book)} at book value`)}</div>`;
+  const assetsT = table([
+    { h: "Asset", f: (r) => `${esc(r.name)}${r.home ? ' <span class="badge good">Home</span>' : ""}${r.for_sale ? ' <span class="badge">For sale</span>' : ""}` },
+    { h: "Kind", f: (r) => esc(nice(r.category || "")) }, { h: "Bought", cls: "num nowrap", f: (r) => fDate(r.bought) },
+    { h: "Paid", cls: "num", f: (r) => fMoney(r.price) }, { h: "Upkeep a year", cls: "num", f: (r) => fMoney(r.upkeep) },
+  ], f.assets, { empty: "No houses or other assets." });
+  const syndT = (f.syndicates || []).length ? table([
     { h: "Horse", f: (r) => `${L.horse(r.horse_id, r.horse)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}` },
     { h: "Shares", cls: "num", f: (r) => `${fNum(r.shares)} <span class="muted small">of ${fNum(r.of)}</span>` }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) },
-    { h: "Bought", cls: "num nowrap", f: (r) => fDate(r.date) }, { h: "Managed by", f: (r) => L.stable(r.stable_id, r.stable) },
-    { h: "Syndicate", f: (r) => `<span class="badge ${r.status === "active" ? "good" : ""}">${esc(nice(r.status || ""))}</span>` },
-  ], f.syndicates))}</div>`;
-  html += `<div style="margin-top:16px">${panel(tipT("Houses, yachts and other assets", FIN_TIPS.assets), table([
-    { h: "Asset", f: (r) => `${esc(r.name)}${r.home ? ' <span class="badge good">Home</span>' : ""}${r.for_sale ? ' <span class="badge">For sale</span>' : ""}` },
-    { h: "Kind", f: (r) => `${esc(nice(r.category || ""))}${r.kind && r.kind !== r.name ? ` <span class="muted small">${esc(r.kind)}</span>` : ""}` },
-    { h: "Bought", cls: "num nowrap", f: (r) => fDate(r.bought) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.price) },
-    { h: "List price", cls: "num", f: (r) => fMoney(r.list_price) }, { h: "Upkeep a year", cls: "num", f: (r) => fMoney(r.upkeep) },
-  ], f.assets, { empty: "No houses or other assets." }), `${fMoney(T.assets)} paid · ${fMoney(T.upkeep_year)} a year to keep`)}</div>`;
+    { h: "Managed by", f: (r) => L.stable(r.stable_id, r.stable) },
+  ], f.syndicates) : '<div class="empty">No horse syndicate shares.</div>';
+  html += `<div class="grid cols-2" style="margin-top:16px">${panel(tipT("Houses, yachts and other assets", FIN_TIPS.assets), assetsT, `${fMoneyShort(T.assets)} paid · ${fMoneyShort(T.upkeep_year)} a year to keep`)}
+    ${panel(tipT("Horse syndicate shares", FIN_TIPS.synd), syndT)}</div>`;
   if ((f.tax || []).length) html += `<div style="margin-top:16px">${panel(tipT("Tax", FIN_TIPS.taxT), table([
     { h: "Year", f: (r) => r.year }, { h: "Income", cls: "num", f: (r) => fMoney(r.gross) }, { h: "Deductions", cls: "num", f: (r) => fMoney(r.deductions) },
     { h: "Owed", cls: "num", f: (r) => fMoney(r.owed) }, { h: "Paid", cls: "num", f: (r) => fMoney(r.paid) }, { h: "Paid ahead", cls: "num", f: (r) => fMoney(r.prepaid) },
@@ -3136,6 +3160,12 @@ async function personFinancePage(route) {
     { h: "Avoided", cls: "num", f: (r) => (r.evaded ? `${fMoney(r.evaded)} <span class="muted small">${esc(nice(r.evasion || ""))}</span>` : "—") },
     { h: "Status", f: (r) => esc(nice(r.status || "")) },
   ], f.tax), f.person && f.person.accountant ? `Accountant level ${fNum(f.person.accountant)}` : "")}</div>`;
+  if ((f.share_trades || []).length) html += `<div style="margin-top:16px">${panel(tipT("Share trades", FIN_TIPS.trades), table([
+    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable) },
+    { h: "", f: (r) => `<span class="badge ${r.side === "Bought" ? "good" : ""}">${r.side}</span>` }, { h: "Shares", cls: "num", f: (r) => fNum(r.shares) },
+    { h: "Price", cls: "num", f: (r) => fMoney(r.price) }, { h: "Total", cls: "num", f: (r) => fMoney(r.total) },
+    { h: "With", f: (r) => (r.other_id && String(r.other_id) !== String(f.id) ? L.person(r.other_id, r.other) : `<span class="muted">${esc(nice(r.type || "new shares"))}</span>`) },
+  ], f.share_trades), `${fNum(f.share_trades.length)}${f.share_trades.length >= 300 ? " (latest 300)" : ""}`, "tall")}</div>`;
   if ((f.loans || []).length) html += `<div style="margin-top:16px">${panel(tipT("Loans", FIN_TIPS.loans), table([
     { h: "Borrowed", cls: "num", f: (r) => fMoney(r.amount) }, { h: "Still owed", cls: "num", f: (r) => (isNum(r.owed) ? fMoney(Math.max(0, r.owed)) : "—") },
     { h: "Rate", cls: "num", f: (r) => (isNum(r.rate) ? fNum(100 * r.rate, 2) + "%" : "—") }, { h: "From", cls: "num nowrap", f: (r) => fDate(r.start) },
@@ -3149,13 +3179,8 @@ async function personFinancePage(route) {
   ], f.crimes))}</div>`;
   if ((f.gains || []).length) html += `<div style="margin-top:16px">${panel(tipT("Capital gains", FIN_TIPS.gains), table([
     { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Sold for", cls: "num", f: (r) => fMoney(r.proceeds) }, { h: "Cost", cls: "num", f: (r) => fMoney(r.cost) },
-    { h: "Gain", cls: "num", f: (r) => `<span class="${(r.proceeds || 0) >= (r.cost || 0) ? "up" : "dn"}">${fMoney((r.proceeds || 0) - (r.cost || 0))}</span>` },
+    { h: "Gain", cls: "num", f: (r) => finAmt((r.proceeds || 0) - (r.cost || 0), (r.proceeds || 0) >= (r.cost || 0) ? "pos" : "neg") },
   ], f.gains))}</div>`;
-  html += `<div style="margin-top:16px">${panel(tipT("Latest payments", FIN_TIPS.recent), table([
-    { h: "Date", cls: "nowrap", f: (r) => fDate(r.date) }, { h: "Amount", cls: "num", f: (r) => pfAmt(r.amount, r.incoming) },
-    { h: "Kind", f: (r) => esc(pfType(r.type)) }, { h: "From / to", f: (r) => finWho(r.other_type, r.other_id, r.other) },
-    { h: "Note", f: (r) => `<span class="small">${esc(r.note || "")}</span>` },
-  ], f.recent, { empty: "No payments recorded." }), `${fNum((f.recent || []).length)}${(f.recent || []).length >= 300 ? " (latest 300)" : ""}`, "tall")}</div>`;
   return html;
 }
 
@@ -4583,7 +4608,8 @@ async function stablePage(id, q = {}) {
 
 // ------------------------------------------------------------------ stable financials tab
 // category names are the game's own (snapshot_income_* / snapshot_expense_* columns, transaction_category); a few read better reworded
-const FIN_LABELS = { "": "Uncategorised", medical_vet: "Medical & vet", horse_trade: "Horse trade", racecourse_ops: "Racecourse operations", breeder_fees: "Breeder fees", breeding_fees: "Breeding fees" };
+const FIN_LABELS = { "": "Uncategorised", medical_vet: "Medical & vet", horse_trade: "Horse trade", racecourse_ops: "Racecourse operations", breeder_fees: "Breeder fees", breeding_fees: "Breeding fees", older_years: "Older years (yearly totals)", living_and_upkeep: "Living & upkeep",
+  houses_and_assets: "Houses & assets", shares_and_syndicates: "Shares & syndicates", win_shares: "Win shares" };
 const finLabel = (k) => FIN_LABELS[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ");
 // change on the year before; for expenses a rise is the bad direction, so the colours swap (costUp)
 function finChange(cur, prev, costUp = false) {
@@ -4763,79 +4789,9 @@ function groupSwitch(d, q, what) {
   return `<div class="grp-bar">${seg("group", q, [["", "This stable"], ["1", `Whole group · ${g.stables.length} stables`]], "")}
     <div class="grp-about small">${on ? `<b>${what} for the whole group, added together.</b> ` : ""}${about}:</div><ul class="grp-list small">${list}</ul></div>`;
 }
-async function stableFinancePage(route) {
-  const id = route.parts[1], q = route.q;
-  const grpOn = q.group === "1";
-  const [d, fin, more] = await Promise.all([api("stable/" + id), api(`stable_finance/${id}?` + new URLSearchParams({ ...(q.year ? { year: q.year } : {}), ...(q.month ? { month: q.month } : {}), ...(q.dir === "in" ? { dir: "in" } : {}), ...(grpOn ? { group: "1" } : {}) })), api("stable_more/" + id).catch(() => ({}))]);
-  let html = stableHead(d, "financials") + finTopRow(d, q, more);
-  const G = !!(fin.group && fin.group_monthly);
-  const lf = (G ? fin.group_latest : d.latest_finance) || {};
-  let monthly = (G ? fin.group_monthly : d.finance) || [];
-  if (G) {
-    const moved = (fin.internal || []).filter((x) => x.total);
-    html += `<div class="note-line grp-note">The monthly figures below are each stable's own, added up, so money moved between the group's stables counts as income in one and spending in another (the net is unaffected). The payment detail leaves those moves out.${moved.length ? ` Moved between them: ${moved.map((x) => `${x.year} ${fMoneyShort(x.total)} (${fNum(x.n)} payment${x.n === 1 ? "" : "s"})`).join(" · ")}.` : ""}</div>`;
-  }
-  const yearsAll = (fin.years || []).map((y) => ({ ...y, net: (y.income_total || 0) - (y.expense_total || 0) }));
-  const last = yearsAll[yearsAll.length - 1], prev = yearsAll[yearsAll.length - 2];
-  if (!yearsAll.length && !(monthly || []).length) return html + `<div class="empty">No financial records for this stable.</div>`;
-  // 16.8.2: the yearly reports show the last few years (yrs) and the monthly charts the last few months or years (mrs); both start
-  // on the charts' setting in Settings, and switch in place (16.8.3: no reload of the whole tab, which was slow on a big save).
-  // Month by month and the payment detail always show everything.
-  const lastY = last ? last.year : new Date().getUTCFullYear();
-  const spanYears = yearsAll.length ? lastY - yearsAll[0].year + 1 : 0;
-  const monthlyAll = monthly, lastM = monthlyAll.length ? monthlyAll[monthlyAll.length - 1].date : 0;
-  const spanDays = monthlyAll.length ? (lastM - monthlyAll[0].date) / 86400 : 0;
-  const rangeBar = (name, cur, opts) => `<div class="fin-range"><div class="seg">${opts.map(([v, t]) => `<button data-fsel="${name}" data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>
-    <span class="small muted">Starts on <a href="#/settings?s=pages">your chart setting</a></span></div>`;
-  const sect = (title, sub, bar) => `<div class="fin-sect"><div class="fin-sect-h"><h2>${title}</h2><span class="muted small">${sub}</span></div>${bar}</div>`;
-  if (last) html += tiles([
-    [`Income ${last.year}`, fMoneyShort(last.income_total), prev ? `${finChange(last.income_total, prev.income_total)} on ${prev.year}` : ""],
-    [`Expenses ${last.year}`, fMoneyShort(last.expense_total), prev ? `${finChange(last.expense_total, prev.expense_total, true)} on ${prev.year}` : ""],
-    [`Net ${last.year}`, `<span class="${last.net >= 0 ? "up" : "down"}">${fMoneyShort(last.net)}</span>`, last.months < 12 ? `${last.months} months so far` : "Full year"],
-    ["Cash", fMoneyShort(lf.snapshot_cash), lf.snapshot_date ? "at " + fDate(lf.snapshot_date) : ""],
-    ["Net worth", fMoneyShort(lf.snapshot_net_worth)],
-    sharePriceTile(d.finance),
-  ], "tiles-sm");
-  const amt = finAmt, pill = finPill;
-  const yearlyHtml = (yrsQ) => {
-    const nY = yrsQ === "all" ? 0 : +yrsQ || 0, fromY = nY ? lastY - nY + 1 : -Infinity;
-    const years = yearsAll.filter((y) => y.year >= fromY);
-    const bar = rangeBar("yrs", yrsQ, [["all", "All years"]].concat([10, 5, 3, 2, 1].filter((n) => n < spanYears || String(n) === yrsQ).map((n) => [String(n), n === 1 ? "Last year" : `Last ${n} years`])));
-    const yrRows = years.slice().reverse().map((y) => {
-      const pv0 = finPrev(yearsAll, y), pv = pv0 && { income: pv0.income_total, expenses: pv0.expense_total, label: pv0.label };
-      const margin = y.income_total ? (100 * y.net) / y.income_total : null;
-      return `<tr class="${y === last ? "fy-latest" : ""}">
-        <td class="fy-year">${y.year}${y.months < 12 ? ` <span class="fy-part" data-tip="Only ${y.months} of 12 months recorded so far${pv ? ` · changes compare with ${esc(pv.label)}` : ""}">${y.months} mo</span>` : ""}</td>
-        <td class="num">${amt(y.income_total)}${pv ? pill(y.income_total, pv.income, false, pv.label) : ""}</td>
-        <td class="num">${amt(y.expense_total)}${pv ? pill(y.expense_total, pv.expenses, true, pv.label) : ""}</td>
-        <td class="num">${amt(y.net, y.net >= 0 ? "pos" : "neg")}${isNum(margin) ? `<span class="fy-margin" data-tip="Net as a share of income">${fNum(margin, 0)}% margin</span>` : ""}</td></tr>`;
-    }).join("");
-    const yearTable = years.length ? `<div class="tbl-wrap fin-scroll"><table class="data fy"><thead><tr><th>Year</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Net</th></tr></thead>
-      <tbody>${yrRows}</tbody></table></div>` : '<div class="empty">No yearly figures.</div>';
-    return sect("Yearly", "Each year's totals, and both broken down by category", bar) + `<div class="grid cols-2">${panel("Year by year", yearTable, "▲▼ vs the year before · hover for exact amounts")}
-      ${years.length >= 2 ? panel("Income vs expenses by year", lineChart([
-        { name: "Income", color: "#1f5240", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.income_total]) },
-        { name: "Expenses", color: "#c0504d", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.expense_total]) },
-        { name: "Net", color: "#3e6e9e", dash: true, dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.net]) }],
-        { ...STABLE_LOG, ranges: false, years: true, height: 240, partialYears: Object.fromEntries(years.filter((y) => y.months < 12).map((y) => [y.year, y.months])) }),
-        years.some((y) => y.months < 12) ? "One dot per year · hollow dots are part years" : "One dot per year") : ""}</div>
-      <div style="margin-top:16px">${panel("Income by category", finYearTable(years, fin.income_cats || [], "income", "income_total"))}</div>
-      <div style="margin-top:16px">${panel("Expenses by category", finYearTable(years, fin.expense_cats || [], "expenses", "expense_total", true), "The game's own expense categories · the detail below breaks them down")}</div>`;
-  };
-  const monthlyHtml = (mrsQ) => {
-    const mR = RANGES.find((r) => r[0] === mrsQ) || RANGES[0];
-    const m = mR[2] ? monthlyAll.filter((f) => f.date > lastM - mR[2] * 86400) : monthlyAll;
-    const bar = rangeBar("mrs", mR[0], RANGES.filter((r) => !r[2] || r[2] < spanDays + 31 || r[0] === mR[0]).filter((r) => ["all", "10y", "5y", "3y", "2y", "1y", "6m", "3m"].includes(r[0]) || r[0] === mR[0])
-      .map((r) => [r[0], r[2] ? `Last ${r[1]}` : "All"]));
-    // the section's range picks the months, so the charts don't have range buttons of their own
-    const MO = { ...STABLE_LOG, ranges: false };
-    return sect("Monthly", "Cash, net worth, income and expenses month by month", bar) + `<div class="grid cols-2">${panel("Net worth & cash", lineChart([
-      { name: "Net worth", points: m.map((f) => [f.date, f.net_worth]) }, { name: "Cash", points: m.map((f) => [f.date, f.cash]) }], MO))}
-      ${panel("Income vs expenses", lineChart([
-        { name: "Income", color: "#1f5240", points: m.map((f) => [f.date, f.income]) }, { name: "Expenses", color: "#c0504d", points: m.map((f) => [f.date, f.expenses]) }], MO), lf.snapshot_date ? "Monthly · latest " + fDate(lf.snapshot_date) : "Monthly")}</div>`;
-  };
-  FIN_VIEW = { yrs: (v) => yearlyHtml(v), mrs: (v) => monthlyHtml(v) };
-  html += `<div id="fin-yrs">${yearlyHtml(q.yrs || finYearsDefault())}</div><div id="fin-mrs">${monthlyHtml(q.mrs || chartDefaultRange())}</div>`;
+// 16.21: the payment detail (category → type → each payment, for a year or month) and the month-by-month table, shared by a
+// stable's Financials and a person's Finances. fin: {detail, detail_years, detail_year, detail_months, detail_from, detail_dir, months}
+function finDetailSection(fin, q, id) {
   // detail: the transaction log, one year at a time: category → type → each payment
   const det = fin.detail, dys = fin.detail_years || [];
   const inc = fin.detail_dir === "in";
@@ -4924,10 +4880,88 @@ async function stableFinancePage(route) {
       <div class="tbl-wrap"><table class="data fin-detail nosort${inc ? " is-in" : ""}"><thead><tr><th>Category / type</th><th class="num">Payments</th><th class="num">Total</th><th class="num">Average</th><th class="fd-share">Share</th></tr></thead>
       <tbody>${rowsHtml}</tbody><tfoot><tr><td>${W.total}</td><td class="num">${fNum(nPay)}</td><td class="num">${finAmt(det.total)}</td><td class="num">${nPay ? finAmt(det.total / nPay) : "—"}</td><td></td></tr></tfoot></table></div>`;
   }
-  html += sect("Payments &amp; months", "Every payment for the year or month you pick, and each month's figures", "");
+  let html = finSect("Payments &amp; months", "Every payment for the year or month you pick, and each month's figures", "");
   html += `<div>${panel(`${W.what} detail${allYears.length ? " · " + esc(period) : ""}`, body,
     fromLog ? "From the game's payment log, so it can differ a little from the monthly totals above · ▸ shows each payment" : "From the game's monthly figures, by category")}</div>`;
   html += `<div style="margin-top:16px">${panel("Month by month", finMonthly(fin.months || []), "Each month's income and expenses · ▸ shows the categories")}</div>`;
+  return html;
+}
+const finSect = (title, sub, bar) => `<div class="fin-sect"><div class="fin-sect-h"><h2>${title}</h2><span class="muted small">${sub}</span></div>${bar}</div>`;
+const finRangeBar = (name, cur, opts) => `<div class="fin-range"><div class="seg">${opts.map(([v, t]) => `<button data-fsel="${name}" data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>
+    <span class="small muted">Starts on <a href="#/settings?s=pages">your chart setting</a></span></div>`;
+async function stableFinancePage(route) {
+  const id = route.parts[1], q = route.q;
+  const grpOn = q.group === "1";
+  const [d, fin, more] = await Promise.all([api("stable/" + id), api(`stable_finance/${id}?` + new URLSearchParams({ ...(q.year ? { year: q.year } : {}), ...(q.month ? { month: q.month } : {}), ...(q.dir === "in" ? { dir: "in" } : {}), ...(grpOn ? { group: "1" } : {}) })), api("stable_more/" + id).catch(() => ({}))]);
+  let html = stableHead(d, "financials") + finTopRow(d, q, more);
+  const G = !!(fin.group && fin.group_monthly);
+  const lf = (G ? fin.group_latest : d.latest_finance) || {};
+  let monthly = (G ? fin.group_monthly : d.finance) || [];
+  if (G) {
+    const moved = (fin.internal || []).filter((x) => x.total);
+    html += `<div class="note-line grp-note">The monthly figures below are each stable's own, added up, so money moved between the group's stables counts as income in one and spending in another (the net is unaffected). The payment detail leaves those moves out.${moved.length ? ` Moved between them: ${moved.map((x) => `${x.year} ${fMoneyShort(x.total)} (${fNum(x.n)} payment${x.n === 1 ? "" : "s"})`).join(" · ")}.` : ""}</div>`;
+  }
+  const yearsAll = (fin.years || []).map((y) => ({ ...y, net: (y.income_total || 0) - (y.expense_total || 0) }));
+  const last = yearsAll[yearsAll.length - 1], prev = yearsAll[yearsAll.length - 2];
+  if (!yearsAll.length && !(monthly || []).length) return html + `<div class="empty">No financial records for this stable.</div>`;
+  // 16.8.2: the yearly reports show the last few years (yrs) and the monthly charts the last few months or years (mrs); both start
+  // on the charts' setting in Settings, and switch in place (16.8.3: no reload of the whole tab, which was slow on a big save).
+  // Month by month and the payment detail always show everything.
+  const lastY = last ? last.year : new Date().getUTCFullYear();
+  const spanYears = yearsAll.length ? lastY - yearsAll[0].year + 1 : 0;
+  const monthlyAll = monthly, lastM = monthlyAll.length ? monthlyAll[monthlyAll.length - 1].date : 0;
+  const spanDays = monthlyAll.length ? (lastM - monthlyAll[0].date) / 86400 : 0;
+  const rangeBar = finRangeBar;
+  const sect = finSect;
+  if (last) html += tiles([
+    [`Income ${last.year}`, fMoneyShort(last.income_total), prev ? `${finChange(last.income_total, prev.income_total)} on ${prev.year}` : ""],
+    [`Expenses ${last.year}`, fMoneyShort(last.expense_total), prev ? `${finChange(last.expense_total, prev.expense_total, true)} on ${prev.year}` : ""],
+    [`Net ${last.year}`, `<span class="${last.net >= 0 ? "up" : "down"}">${fMoneyShort(last.net)}</span>`, last.months < 12 ? `${last.months} months so far` : "Full year"],
+    ["Cash", fMoneyShort(lf.snapshot_cash), lf.snapshot_date ? "at " + fDate(lf.snapshot_date) : ""],
+    ["Net worth", fMoneyShort(lf.snapshot_net_worth)],
+    sharePriceTile(d.finance),
+  ], "tiles-sm");
+  const amt = finAmt, pill = finPill;
+  const yearlyHtml = (yrsQ) => {
+    const nY = yrsQ === "all" ? 0 : +yrsQ || 0, fromY = nY ? lastY - nY + 1 : -Infinity;
+    const years = yearsAll.filter((y) => y.year >= fromY);
+    const bar = rangeBar("yrs", yrsQ, [["all", "All years"]].concat([10, 5, 3, 2, 1].filter((n) => n < spanYears || String(n) === yrsQ).map((n) => [String(n), n === 1 ? "Last year" : `Last ${n} years`])));
+    const yrRows = years.slice().reverse().map((y) => {
+      const pv0 = finPrev(yearsAll, y), pv = pv0 && { income: pv0.income_total, expenses: pv0.expense_total, label: pv0.label };
+      const margin = y.income_total ? (100 * y.net) / y.income_total : null;
+      return `<tr class="${y === last ? "fy-latest" : ""}">
+        <td class="fy-year">${y.year}${y.months < 12 ? ` <span class="fy-part" data-tip="Only ${y.months} of 12 months recorded so far${pv ? ` · changes compare with ${esc(pv.label)}` : ""}">${y.months} mo</span>` : ""}</td>
+        <td class="num">${amt(y.income_total)}${pv ? pill(y.income_total, pv.income, false, pv.label) : ""}</td>
+        <td class="num">${amt(y.expense_total)}${pv ? pill(y.expense_total, pv.expenses, true, pv.label) : ""}</td>
+        <td class="num">${amt(y.net, y.net >= 0 ? "pos" : "neg")}${isNum(margin) ? `<span class="fy-margin" data-tip="Net as a share of income">${fNum(margin, 0)}% margin</span>` : ""}</td></tr>`;
+    }).join("");
+    const yearTable = years.length ? `<div class="tbl-wrap fin-scroll"><table class="data fy"><thead><tr><th>Year</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Net</th></tr></thead>
+      <tbody>${yrRows}</tbody></table></div>` : '<div class="empty">No yearly figures.</div>';
+    return sect("Yearly", "Each year's totals, and both broken down by category", bar) + `<div class="grid cols-2">${panel("Year by year", yearTable, "▲▼ vs the year before · hover for exact amounts")}
+      ${years.length >= 2 ? panel("Income vs expenses by year", lineChart([
+        { name: "Income", color: "#1f5240", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.income_total]) },
+        { name: "Expenses", color: "#c0504d", dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.expense_total]) },
+        { name: "Net", color: "#3e6e9e", dash: true, dots: true, points: years.map((y) => [yearStart(y.year) + YEAR_S / 2, y.net]) }],
+        { ...STABLE_LOG, ranges: false, years: true, height: 240, partialYears: Object.fromEntries(years.filter((y) => y.months < 12).map((y) => [y.year, y.months])) }),
+        years.some((y) => y.months < 12) ? "One dot per year · hollow dots are part years" : "One dot per year") : ""}</div>
+      <div style="margin-top:16px">${panel("Income by category", finYearTable(years, fin.income_cats || [], "income", "income_total"))}</div>
+      <div style="margin-top:16px">${panel("Expenses by category", finYearTable(years, fin.expense_cats || [], "expenses", "expense_total", true), "The game's own expense categories · the detail below breaks them down")}</div>`;
+  };
+  const monthlyHtml = (mrsQ) => {
+    const mR = RANGES.find((r) => r[0] === mrsQ) || RANGES[0];
+    const m = mR[2] ? monthlyAll.filter((f) => f.date > lastM - mR[2] * 86400) : monthlyAll;
+    const bar = rangeBar("mrs", mR[0], RANGES.filter((r) => !r[2] || r[2] < spanDays + 31 || r[0] === mR[0]).filter((r) => ["all", "10y", "5y", "3y", "2y", "1y", "6m", "3m"].includes(r[0]) || r[0] === mR[0])
+      .map((r) => [r[0], r[2] ? `Last ${r[1]}` : "All"]));
+    // the section's range picks the months, so the charts don't have range buttons of their own
+    const MO = { ...STABLE_LOG, ranges: false };
+    return sect("Monthly", "Cash, net worth, income and expenses month by month", bar) + `<div class="grid cols-2">${panel("Net worth & cash", lineChart([
+      { name: "Net worth", points: m.map((f) => [f.date, f.net_worth]) }, { name: "Cash", points: m.map((f) => [f.date, f.cash]) }], MO))}
+      ${panel("Income vs expenses", lineChart([
+        { name: "Income", color: "#1f5240", points: m.map((f) => [f.date, f.income]) }, { name: "Expenses", color: "#c0504d", points: m.map((f) => [f.date, f.expenses]) }], MO), lf.snapshot_date ? "Monthly · latest " + fDate(lf.snapshot_date) : "Monthly")}</div>`;
+  };
+  FIN_VIEW = { yrs: (v) => yearlyHtml(v), mrs: (v) => monthlyHtml(v) };
+  html += `<div id="fin-yrs">${yearlyHtml(q.yrs || finYearsDefault())}</div><div id="fin-mrs">${monthlyHtml(q.mrs || chartDefaultRange())}</div>`;
+  html += finDetailSection(fin, q, id);
   html += sharePriceSection(d);
   return html;
 }
