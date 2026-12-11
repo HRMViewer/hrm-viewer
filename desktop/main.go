@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -36,8 +37,18 @@ const (
 )
 
 var (
-	port     = firstPort
-	base     = fmt.Sprintf("http://127.0.0.1:%d/", firstPort)
+	portMu         sync.RWMutex
+	port           = firstPort
+	base           = fmt.Sprintf("http://127.0.0.1:%d/", firstPort)
+	probeTransport = &http.Transport{Proxy: nil}
+	probeClient    = &http.Client{Timeout: 1500 * time.Millisecond, Transport: probeTransport}
+	pollClient     = &http.Client{
+		Timeout: 250 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy:       nil,
+			DialContext: (&net.Dialer{Timeout: 100 * time.Millisecond}).DialContext,
+		},
+	}
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	shell32  = windows.NewLazySystemDLL("shell32.dll")
 	pMsgBox  = user32.NewProc("MessageBoxW")
@@ -46,6 +57,7 @@ var (
 	pFore    = user32.NewProc("SetForegroundWindow")
 	pShellEx = shell32.NewProc("ShellExecuteW")
 	appDir   string
+	logMu    sync.Mutex
 	logFile  *os.File
 )
 
@@ -61,9 +73,11 @@ func openURL(u string) {
 }
 
 func logf(format string, a ...interface{}) {
+	logMu.Lock()
 	if logFile != nil {
 		fmt.Fprintf(logFile, "%s  "+format+"\n", append([]interface{}{time.Now().Format("2006-01-02 15:04:05")}, a...)...)
 	}
+	logMu.Unlock()
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -92,37 +106,44 @@ func swapInNewExe() bool {
 	return cmd.Start() == nil
 }
 
-// Which port to use: one where HRM Viewer is already running, otherwise the first one nothing else is using.
-// (Another program sitting on 8765 used to leave the window stuck on "Almost there…".)
-func choosePort() {
-	// the port the viewer used last time comes first, so its address (and the settings kept for it) stays the same
-	if last := lastPortUsed(); last > 0 {
-		setPort(last)
-		if serverUp() {
+func portFree(p int) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+func choosePort() (int, bool) {
+	last := lastPortUsed()
+	if last > 0 {
+		if portFree(last) {
+			return last, false
+		}
+		if serverUp(last) {
 			logf("HRM Viewer is already running on port %d", last)
-			return
+			return last, true
 		}
-		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", last)); err == nil {
-			l.Close()
-			return
-		}
+		logf("port %d is used by another program", last)
 	}
 	for p := firstPort; p <= lastPort; p++ {
-		setPort(p)
-		if serverUp() {
-			logf("HRM Viewer is already running on port %d", p)
-			return
+		if p == last {
+			continue
 		}
-		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p)); err == nil {
-			l.Close()
+		if portFree(p) {
 			if p != firstPort {
 				logf("port %d is used by another program, so port %d is used instead", firstPort, p)
 			}
-			return
+			return p, false
+		}
+		if serverUp(p) {
+			logf("HRM Viewer is already running on port %d", p)
+			return p, true
 		}
 		logf("port %d is used by another program", p)
 	}
-	setPort(firstPort)
+	return firstPort, false
 }
 
 func portFile() string { return filepath.Join(appDir, "data", "port.json") }
@@ -143,20 +164,68 @@ func lastPortUsed() int {
 }
 
 func setPort(p int) {
+	portMu.Lock()
 	port = p
 	base = fmt.Sprintf("http://127.0.0.1:%d/", p)
+	portMu.Unlock()
 }
 
-// Is the viewer already answering on its port?
-func serverUp() bool {
-	c := http.Client{Timeout: 1500 * time.Millisecond}
-	r, err := c.Get(base + "api/status")
+func currentPort() int {
+	portMu.RLock()
+	p := port
+	portMu.RUnlock()
+	return p
+}
+
+func currentBase() string {
+	portMu.RLock()
+	b := base
+	portMu.RUnlock()
+	return b
+}
+
+func probeServer(c *http.Client, p int) bool {
+	u := fmt.Sprintf("http://127.0.0.1:%d/", p)
+	r, err := c.Get(u + "api/ping")
 	if err != nil {
 		return false
 	}
-	defer r.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	r.Body.Close()
+	if r.StatusCode == 200 && strings.HasPrefix(r.Header.Get("Server"), "HRMViewer/") && bytes.Contains(b, []byte(`"ok":true`)) {
+		return true
+	}
+	if r.StatusCode != 404 {
+		return false
+	}
+	r, err = probeClient.Get(u + "api/status")
+	if err != nil {
+		return false
+	}
+	b, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	r.Body.Close()
 	return r.StatusCode == 200 && bytes.Contains(b, []byte(`"app"`))
+}
+
+func serverUp(p int) bool   { return probeServer(probeClient, p) }
+func serverPing(p int) bool { return probeServer(pollClient, p) }
+
+func pollDelay(attempt int) time.Duration {
+	switch {
+	case attempt < 20:
+		return 25 * time.Millisecond
+	case attempt < 40:
+		return 50 * time.Millisecond
+	default:
+		return 150 * time.Millisecond
+	}
+}
+
+func exitErr(cmd *exec.Cmd) error {
+	if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
+		return fmt.Errorf("portbusy")
+	}
+	return fmt.Errorf("stopped")
 }
 
 func findPython() (string, []string) {
@@ -182,12 +251,12 @@ func findPython() (string, []string) {
 	return "", nil
 }
 
-func startServer(importPath string) (*exec.Cmd, error) {
+func startServer(p int, importPath string) (*exec.Cmd, error) {
 	py, pre := findPython()
 	if py == "" {
 		return nil, fmt.Errorf("nopython")
 	}
-	args := append(append([]string{}, pre...), "app.py", "--no-browser", "--port", fmt.Sprint(port))
+	args := append(append([]string{}, pre...), "app.py", "--no-browser", "--port", fmt.Sprint(p))
 	if importPath != "" {
 		args = append(args, "--import", importPath)
 	}
@@ -205,17 +274,23 @@ func startServer(importPath string) (*exec.Cmd, error) {
 	return cmd, cmd.Start()
 }
 
-func stopServer(cmd *exec.Cmd) {
-	c := http.Client{Timeout: 2 * time.Second}
-	if r, err := c.Post(base+"api/quit", "application/json", strings.NewReader("{}")); err == nil {
+type viewer struct {
+	cmd    *exec.Cmd
+	exited chan struct{}
+}
+
+func stopServer(v *viewer) {
+	if v == nil {
+		return
+	}
+	c := http.Client{Timeout: 2 * time.Second, Transport: probeTransport}
+	if r, err := c.Post(currentBase()+"api/quit", "application/json", strings.NewReader("{}")); err == nil {
 		r.Body.Close()
 	}
-	done := make(chan struct{})
-	go func() { cmd.Wait(); close(done) }()
 	select {
-	case <-done:
+	case <-v.exited:
 	case <-time.After(6 * time.Second):
-		k := exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprint(cmd.Process.Pid))
+		k := exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprint(v.cmd.Process.Pid))
 		k.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: noWindow}
 		k.Run()
 	}
@@ -307,60 +382,86 @@ func main() {
 		importPath = os.Args[1] // a database.db dropped onto the exe
 	}
 
+	var (
+		serverMu sync.Mutex
+		server   *viewer
+		closing  bool
+	)
+	ready := make(chan error, 1)
+	go func() {
+		p, reused := choosePort()
+		setPort(p)
+		if reused {
+			if importPath != "" {
+				body, _ := json.Marshal(map[string]string{"path": importPath})
+				c := http.Client{Timeout: 5 * time.Second, Transport: probeTransport}
+				if r, err := c.Post(currentBase()+"api/import/path", "application/json", bytes.NewReader(body)); err == nil {
+					r.Body.Close()
+				}
+			}
+			ready <- nil
+			return
+		}
+		serverMu.Lock()
+		if closing {
+			serverMu.Unlock()
+			return
+		}
+		serverMu.Unlock()
+		cmd, err := startServer(p, importPath)
+		if err != nil {
+			ready <- err
+			return
+		}
+		exited := make(chan struct{})
+		go func() { cmd.Wait(); close(exited) }()
+		v := &viewer{cmd: cmd, exited: exited}
+		serverMu.Lock()
+		if closing {
+			serverMu.Unlock()
+			stopServer(v)
+			return
+		}
+		server = v
+		serverMu.Unlock()
+		limit := time.Now().Add(15 * time.Minute)
+		timer := time.NewTimer(time.Hour)
+		timer.Stop()
+		defer timer.Stop()
+		for attempt := 0; time.Now().Before(limit); attempt++ {
+			select {
+			case <-exited:
+				ready <- exitErr(cmd)
+				return
+			default:
+			}
+			if lp := lastPortUsed(); lp > 0 && lp != p {
+				logf("the viewer opened on port %d", lp)
+				p = lp
+				setPort(p)
+			}
+			if serverPing(p) {
+				ready <- nil
+				return
+			}
+			timer.Reset(pollDelay(attempt))
+			select {
+			case <-exited:
+				ready <- exitErr(cmd)
+				return
+			case <-timer.C:
+			}
+		}
+		ready <- fmt.Errorf("timeout")
+	}()
+
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus: true,
 		DataPath:  filepath.Join(appDir, "data", "webview2"),
 		WindowOptions: webview2.WindowOptions{Title: title, Width: 1440, Height: 920, IconId: 1, Center: true},
 	})
 
-	var server *exec.Cmd
-	owned := false
-	ready := make(chan error, 1)
-	go func() {
-		choosePort()
-		if serverUp() {
-			if importPath != "" {
-				body, _ := json.Marshal(map[string]string{"path": importPath})
-				http.Post(base+"api/import/path", "application/json", bytes.NewReader(body))
-			}
-			ready <- nil
-			return
-		}
-		cmd, err := startServer(importPath)
-		if err != nil {
-			ready <- err
-			return
-		}
-		server, owned = cmd, true
-		exited := make(chan struct{})
-		go func() { cmd.Wait(); close(exited) }()
-		limit := time.Now().Add(15 * time.Minute) // loading a database first can take a while
-		for time.Now().Before(limit) {
-			select {
-			case <-exited:
-				if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
-					ready <- fmt.Errorf("portbusy") // another program took the port in the meantime
-					return
-				}
-				ready <- fmt.Errorf("stopped")
-				return
-			default:
-			}
-			if p := lastPortUsed(); p > 0 && p != port {
-				logf("the viewer opened on port %d", p)
-				setPort(p)
-			}
-			if serverUp() {
-				ready <- nil
-				return
-			}
-			time.Sleep(400 * time.Millisecond)
-		}
-		ready <- fmt.Errorf("timeout")
-	}()
-
 	if w == nil {
-		// no WebView2 runtime: use the browser instead
 		logf("WebView2 runtime not available")
 		err := <-ready
 		if err != nil {
@@ -370,46 +471,75 @@ func main() {
 		if msgBox("HRM Viewer couldn't open its own window because the Microsoft Edge WebView2 Runtime isn't installed.\n\nIt will open in your browser this time. Click OK to also open the free WebView2 download page (choose \"Evergreen Bootstrapper\"), then start HRM Viewer again.", 0x1|0x30) == 1 {
 			openURL("https://developer.microsoft.com/microsoft-edge/webview2/")
 		}
-		openURL(base)
+		openURL(currentBase())
 		return
 	}
 	defer w.Destroy()
-	w.SetHtml(splash)
 	if h := w.Window(); h != nil {
 		placeWindow(uintptr(h)) // (16.19) the size and place it was left, not always maximised
 		go keepWindowState(uintptr(h))
 	}
-	go func() {
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		msgs := []string{"Starting…", "Starting the viewer…", "Opening your database…", "Getting your data ready…", "Almost there…"}
-		n := 0
-		for {
-			select {
-			case err := <-ready:
-				if err != nil {
-					w.Dispatch(func() { reportFailure(w, err) })
-					return
-				}
-				w.Dispatch(func() { w.Navigate(base) })
-				go maybeOfferShortcut()
+	done := make(chan struct{})
+	select {
+	case err := <-ready:
+		if err != nil {
+			if err.Error() == "nopython" {
+				reportFailure(nil, err)
 				return
-			case <-t.C:
-				n++
-				if n%4 == 0 && n/4 < len(msgs) {
-					m := msgs[n/4]
-					if importPath != "" && n/4 == 2 {
-						m = "Loading " + filepath.Base(importPath) + " (this can take a few minutes)…"
+			}
+			reportFailure(w, err)
+			w.SetHtml(splash)
+		} else {
+			w.Navigate(currentBase())
+			go maybeOfferShortcut()
+		}
+	default:
+		w.SetHtml(splash)
+		go func() {
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			msgs := []string{"Starting…", "Starting the viewer…", "Opening your database…", "Getting your data ready…", "Almost there…"}
+			n := 0
+			for {
+				select {
+				case <-done:
+					return
+				case err := <-ready:
+					if err != nil {
+						w.Dispatch(func() { reportFailure(w, err) })
+						return
 					}
-					w.Dispatch(func() { w.Eval("document.getElementById('s').textContent=" + jsStr(m)) })
+					u := currentBase()
+					w.Dispatch(func() { w.Navigate(u) })
+					go maybeOfferShortcut()
+					return
+				case <-t.C:
+					n++
+					if n%4 == 0 && n/4 < len(msgs) {
+						m := msgs[n/4]
+						if importPath != "" && n/4 == 2 {
+							m = "Loading " + filepath.Base(importPath) + " (this can take a few minutes)…"
+						}
+						w.Dispatch(func() { w.Eval("var s=document.getElementById('s');if(s)s.textContent=" + jsStr(m)) })
+					}
 				}
 			}
-		}
-	}()
-	w.Run()
-	if owned && server != nil {
-		stopServer(server)
+		}()
 	}
+	w.Run()
+	close(done)
+	serverMu.Lock()
+	closing = true
+	s := server
+	serverMu.Unlock()
+	stopServer(s)
+}
+
+func failJS(msg string) string {
+	return `(function(){var f=function(){var b=document.querySelector('.bar');if(b)b.style.display='none';` +
+		`var s=document.getElementById('s');if(s)s.textContent='Something went wrong';` +
+		`var e=document.getElementById('e');if(e){e.style.display='block';e.textContent=` + jsStr(msg) + `}};` +
+		`if(document.getElementById('e'))f();else window.addEventListener('DOMContentLoaded',f,{once:true})})()`
 }
 
 func reportFailure(w webview2.WebView, err error) {
@@ -425,7 +555,7 @@ func reportFailure(w webview2.WebView, err error) {
 		}
 		return
 	case "portbusy":
-		msg = fmt.Sprintf("Another program on this computer is using the viewer's address (port %d), so it couldn't start. Close that program or restart your PC, then open HRM Viewer again.", port)
+		msg = fmt.Sprintf("Another program on this computer is using the viewer's address (port %d), so it couldn't start. Close that program or restart your PC, then open HRM Viewer again.", currentPort())
 	case "timeout":
 		msg = "The viewer is taking too long to start."
 	default:
@@ -434,7 +564,9 @@ func reportFailure(w webview2.WebView, err error) {
 	msg += " Details are in data\\desktop.log in the HRM Viewer folder."
 	logf("failed: %v", err)
 	if w != nil {
-		w.Eval("document.querySelector('.bar').style.display='none';document.getElementById('s').textContent='Something went wrong';var e=document.getElementById('e');e.style.display='block';e.textContent=" + jsStr(msg))
+		js := failJS(msg)
+		w.Init(js)
+		w.Eval(js)
 		return
 	}
 	msgBox(msg, 0x10)

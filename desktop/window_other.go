@@ -5,6 +5,7 @@ package main
 /*
 #cgo pkg-config: gtk+-3.0
 #include <gtk/gtk.h>
+#include <pthread.h>
 #include <stdlib.h>
 
 // can GTK reach a screen? (DISPLAY can be set while the screen behind it is gone)
@@ -12,18 +13,29 @@ static int hrmvCanShow(void) { return gtk_init_check(NULL, NULL) ? 1 : 0; }
 
 // (16.19) the window opens the size and place it was left, maximised or not: GTK reports changes here and the Go side
 // saves them (see keepWindowState)
+static pthread_mutex_t hrmvMu = PTHREAD_MUTEX_INITIALIZER;
 static int hrmvX, hrmvY, hrmvW, hrmvH, hrmvMax, hrmvSeen;
 static gboolean hrmvConfigure(GtkWidget *w, GdkEventConfigure *e, gpointer d) {
-	if (!hrmvMax) {
-		gtk_window_get_position(GTK_WINDOW(w), &hrmvX, &hrmvY);
-		gtk_window_get_size(GTK_WINDOW(w), &hrmvW, &hrmvH);
+	pthread_mutex_lock(&hrmvMu);
+	int maxed = hrmvMax;
+	pthread_mutex_unlock(&hrmvMu);
+	if (!maxed) {
+		int x, y, ww, wh;
+		gtk_window_get_position(GTK_WINDOW(w), &x, &y);
+		gtk_window_get_size(GTK_WINDOW(w), &ww, &wh);
+		pthread_mutex_lock(&hrmvMu);
+		hrmvX = x; hrmvY = y; hrmvW = ww; hrmvH = wh;
 		hrmvSeen = 1;
+		pthread_mutex_unlock(&hrmvMu);
 	}
 	return FALSE;
 }
 static gboolean hrmvWinState(GtkWidget *w, GdkEventWindowState *e, gpointer d) {
-	hrmvMax = (e->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) ? 1 : 0;
+	int maxed = (e->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) ? 1 : 0;
+	pthread_mutex_lock(&hrmvMu);
+	hrmvMax = maxed;
 	hrmvSeen = 1;
+	pthread_mutex_unlock(&hrmvMu);
 	return FALSE;
 }
 static void hrmvSetup(void *w, const char *icon, int x, int y, int ww, int wh, int max) {
@@ -33,12 +45,20 @@ static void hrmvSetup(void *w, const char *icon, int x, int y, int ww, int wh, i
 		gtk_window_resize(win, ww, wh);
 		if (x >= 0 && y >= 0) gtk_window_move(win, x, y);
 	}
+	pthread_mutex_lock(&hrmvMu);
 	hrmvMax = max;
+	pthread_mutex_unlock(&hrmvMu);
 	if (max) gtk_window_maximize(win);
 	g_signal_connect(win, "configure-event", G_CALLBACK(hrmvConfigure), NULL);
 	g_signal_connect(win, "window-state-event", G_CALLBACK(hrmvWinState), NULL);
 }
-static int hrmvGetState(int *o) { o[0] = hrmvX; o[1] = hrmvY; o[2] = hrmvW; o[3] = hrmvH; o[4] = hrmvMax; return hrmvSeen; }
+static int hrmvGetState(int *o) {
+	pthread_mutex_lock(&hrmvMu);
+	o[0] = hrmvX; o[1] = hrmvY; o[2] = hrmvW; o[3] = hrmvH; o[4] = hrmvMax;
+	int seen = hrmvSeen;
+	pthread_mutex_unlock(&hrmvMu);
+	return seen;
+}
 */
 import "C"
 
@@ -101,7 +121,10 @@ func windowStateFile() string {
 func keepWindowState() {
 	var last savedWindow
 	var o [5]C.int
-	for range time.Tick(time.Second) {
+	path := windowStateFile()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for range t.C {
 		if C.hrmvGetState(&o[0]) == 0 {
 			continue
 		}
@@ -111,10 +134,10 @@ func keepWindowState() {
 		}
 		last = s
 		if b, err := json.Marshal(s); err == nil {
-			os.MkdirAll(filepath.Dir(windowStateFile()), 0o755)
-			tmp := windowStateFile() + ".tmp"
+			os.MkdirAll(filepath.Dir(path), 0o755)
+			tmp := path + ".tmp"
 			if os.WriteFile(tmp, b, 0o644) == nil {
-				os.Rename(tmp, windowStateFile())
+				os.Rename(tmp, path)
 			}
 		}
 	}

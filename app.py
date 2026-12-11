@@ -10,7 +10,11 @@ next to this file. Loading a new database replaces it.
 import argparse
 import bisect
 import calendar
+from collections import Counter, OrderedDict, deque
 import datetime
+import gzip
+import hashlib
+import heapq
 import json
 import os
 import pickle
@@ -38,7 +42,6 @@ CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
 REQUIRED_TABLES = ["horses", "persons", "stables", "races", "race_days", "race_results", "racecourses"]
 
-# Indexes added to the stored copy so the pages load quickly. (table, column)
 INDEXES = [
     ("horses", "horse_stable_id"),
     ("horses", "horse_breeding_parent_mare_id"),
@@ -46,107 +49,194 @@ INDEXES = [
     ("horses", "horse_name"),
     ("horses", "horse_career_earnings"),
     ("horses", "horse_international_rating"),
+    ("horses", "horse_birth_date"),
+    ("horses", "horse_value_calculated"),
     ("persons", "person_full_name"),
+    ("persons", "person_jockey_wins"),
+    ("persons", "person_trainer_wins"),
+    ("persons", "person_fame_calculated"),
+    ("stables", "stable_owner_id"),
+    ("stables", "stable_parent_stable_id"),
+    ("stables", "stable_name"),
     ("races", "races_race_day_id"),
     ("races", "races_race_date_time"),
     ("races", "races_prize_money_total"),
-    # (transactions: the two lookups in MULTI_INDEXES below cover every payment query, 16.9.4)
+    ("races", "races_calendar_id"),
+    ("races", "races_race_name"),
+    ("transactions", "transaction_date"),
     ("training_fee_months", "tfm_horse_id"),
-    ("travel_history", "travel_history_entity_id"),
     ("breeding", "breeding_stallion_id"),
     ("breeding", "breeding_mare_id"),
-    ("race_days", "raceday_racecourse_id"),
+    ("breeding", "breeding_horse_id"),
     ("race_days", "raceday_date"),
-    ("race_results", "race_result_race_id"),
-    ("race_results", "race_result_horse_id"),
-    ("race_results", "race_result_person_jockey_id"),
-    ("race_results", "race_result_stable_id"),
-    ("race_results", "race_result_trainer_id"),
-    ("race_results", "race_result_stable_head_trainer_id"),     # People overview: trainers' races
-    ("race_results", "race_result_stable_manager_id"),          # People overview: managers' races
-    ("race_results", "race_result_date"),                        # News: a period's results and stats (16.11)
+    ("race_results", "race_result_stable_head_trainer_id"),
+    ("race_results", "race_result_stable_manager_id"),
+    ("race_results", "race_result_date"),
     ("race_participants", "race_participant_race_id"),
     ("race_participants", "race_participant_horse_id"),
     ("race_participants", "race_participant_person_jockey_id"),
-    # 16.5: sponsors, rankings, syndicates, languages, facilities, plans and ride offers
     ("horse_sponsors", "sponsor_horse_id"),
     ("horse_pedigree_percentiles", "pedigree_horse_id"),
     ("horse_earnings_percentiles", "percentile_horse_id"),
+    ("horse_earnings_rankings", "horse_id"),
     ("horse_syndications", "syndication_horse_id"),
     ("horse_syndicate_shareholders", "shareholder_syndication_id"),
     ("horse_syndicate_shareholders", "shareholder_person_id"),
     ("person_languages", "person_id"),
-    ("constructed_facilities", "constructed_facility_entity_id"),
+    ("person_languages", "language"),
     ("farm_sponsors", "fs_stable_id"),
     ("venue_sponsors", "vs_venue_id"),
     ("horse_qualification_points", "hqp_horse_id"),
+    ("horse_qualification_points", "hqp_target_calendar_id"),
     ("campaign_suggestions", "cs_horse_id"),
     ("ride_offers", "ride_offer_person_id"),
     ("horse_training", "ht_horse_id"),
     ("horse_shoes", "shoe_horse_id"),
     ("horse_yearly_schedule", "hys_horse_id"),
-    ("races", "races_calendar_id"),
-    ("horse_qualification_points", "hqp_target_calendar_id"),
     ("staff", "staff_stable_id"),
     ("staff", "staff_person_id"),
     ("horse_stats_snapshots", "snapshot_horse_id"),
     ("horse_valuation_history", "valuation_history_horse_id"),
-    ("illness_injury_history", "illness_injury_entity_id"),
-    ("entity_traits", "entity_id"),
-    ("stable_financial_snapshots", "snapshot_stable_id"),
-    ("stable_financial_snapshots", "snapshot_date"),  # News (16.12): share prices at a date
-    ("share_transactions", "transaction_date"),       # News (16.12): the period's share dealings
+    ("horse_financial_history", "hfh_stable_id"),
+    ("horse_travel_cost_archive", "archive_horse_id"),
+    ("share_transactions", "transaction_date"),
     ("stable_investors", "investor_stable_id"),
+    ("stable_investors", "investor_person_id"),
+    ("stable_investors", "investor_holder_stable_id"),
+    ("story_events", "event_timestamp"),
     ("story_events", "event_primary_actor_id"),
-    ("story_events", "event_timestamp"),          # News (16.10): a week's stories
     ("story_events", "event_secondary_actor_id"),
-    ("awards", "award_entity_id"),
+    ("awards", "award_stable_id"),
+    ("inbox", "inbox_type"),
+    ("prestige_log", "prestige_log_date"),
     ("children", "child_person_id"),
     ("children", "child_parent_1_id"),
     ("children", "child_parent_2_id"),
-    ("timing_trials", "tt_horse_id"),       # a horse's trials (16.7.11)
-    ("timing_trials", "tt_date"),           # everyone else in the same trial session
-    ("auction_results", "auction_result_shell_id"),          # auctions, share offerings and assets (16.7.15)
+    ("timing_trials", "tt_horse_id"),
+    ("timing_trials", "tt_date"),
+    ("auction_results", "auction_result_shell_id"),
     ("auction_results", "auction_result_auctionhouse_id"),
     ("auction_results", "auction_result_from_stable_id"),
     ("auction_results", "auction_result_to_stable_id"),
+    ("auction_results", "auction_result_horse_id"),
     ("auction_participants", "auction_participant_shell_id"),
+    ("auction_participants", "auction_participant_horse_id"),
     ("auction_shell", "auction_shell_house_id"),
     ("auction_house", "auction_house_owner_id"),
     ("share_offerings", "so_stable_id"),
     ("share_offering_rights", "sor_offering_id"),
     ("pending_investor_offers", "offer_stable_id"),
     ("owned_assets", "asset_owner_id"),
+    ("owned_assets", "asset_catalog_id"),
 ]
-# 16.9.1: lookups on several columns. Payments are nearly always picked by who sent or got them (a stable, a racecourse...)
-# and a date range: with these the racecourse league and a stable's money read a few thousand rows instead of every payment.
+
 MULTI_INDEXES = [
     ("hrmv_tx_to", "transactions", ("transaction_to_entity_type", "transaction_to_entity_id", "transaction_date")),
     ("hrmv_tx_from", "transactions", ("transaction_from_entity_type", "transaction_from_entity_id", "transaction_date")),
+    ("hrmv_rr_race_rank", "race_results", ("race_result_race_id", "race_result_rank")),
+    ("hrmv_rr_horse_date", "race_results", ("race_result_horse_id", "race_result_date")),
+    ("hrmv_rr_jockey_date", "race_results", ("race_result_person_jockey_id", "race_result_date")),
+    ("hrmv_rr_stable_date", "race_results", ("race_result_stable_id", "race_result_date")),
+    ("hrmv_rr_trainer_date", "race_results", ("race_result_trainer_id", "race_result_date")),
+    ("hrmv_rd_course_date", "race_days", ("raceday_racecourse_id", "raceday_date")),
+    ("hrmv_races_type_date", "races", ("races_type_of_race", "races_race_date_time")),
+    ("hrmv_races_type_day", "races", ("races_type_of_race", "races_race_day_id")),
+    ("hrmv_sfs_stable_date", "stable_financial_snapshots", ("snapshot_stable_id", "snapshot_date")),
+    ("hrmv_sfs_date_stable", "stable_financial_snapshots", ("snapshot_date", "snapshot_stable_id", "snapshot_share_price", "snapshot_market_cap")),
+    ("hrmv_et_type_id", "entity_traits", ("entity_type", "entity_id")),
+    ("hrmv_aw_type_id", "awards", ("award_entity_type", "award_entity_id")),
+    ("hrmv_aw_date_cat", "awards", ("award_date", "award_category")),
+    ("hrmv_aw_cat_type_date", "awards", ("award_category", "award_entity_type", "award_date")),
+    ("hrmv_aw_type_date", "awards", ("award_entity_type", "award_date")),
+    ("hrmv_iih_type_id", "illness_injury_history", ("illness_injury_entity_type", "illness_injury_entity_id")),
+    ("hrmv_cf_type_id", "constructed_facilities", ("constructed_facility_entity_type", "constructed_facility_entity_id")),
+    ("hrmv_trades_ent", "trades", ("trades_entity_type", "trades_entity_id", "trades_date")),
+    ("hrmv_breed_stable", "breeding", ("breeding_stable_id", "breeding_horse_id")),
+    ("hrmv_tt_course", "timing_trials", ("tt_racecourse_id", "tt_date", "tt_distance", "tt_time_result")),
+    ("hrmv_tt_dist_time", "timing_trials", ("tt_distance", "tt_time_result")),
+    ("hrmv_acc_owner", "accounts", ("account_owner_type", "account_owner_id", "account_type")),
+    ("hrmv_so_type_date", "share_offerings", ("so_type", "so_created_date")),
+    ("hrmv_staff_role_end", "staff", ("staff_current_role", "staff_end_date")),
+    ("hrmv_vms_venue", "venue_monthly_snapshots", ("vms_venue_type", "vms_venue_id", "vms_date")),
 ]
+
+NEWS_TYPES = ("HORSE_SALE", "AUCTION_WIN", "STABLE_DEAL", "HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "HORSE_DEATH", "HORSE_INJURY",
+              "HORSE_ILLNESS", "DISASTER", "HORSE_BIRTH", "PREGNANCY_LOSS", "TRADE_OFFER_ACCEPTED", "AWARD_RECEIVED")
+PO_NEWS_TYPES = ("HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "STAFF_ROLE_CHANGE", "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST",
+                 "SECRET_EXPOSED", "RUMOR", "TRAINING_SUCCESS", "PRAISE")
+
+PARTIAL_INDEXES = [
+    ("hrmv_horses_alive_earn", "horses", ("horse_career_earnings", "horse_deceased_date"), "horse_career_earnings desc", "horse_deceased_date is null"),
+    ("hrmv_horses_alive_rat", "horses", ("horse_international_rating", "horse_deceased_date"), "horse_international_rating desc", "horse_deceased_date is null"),
+    ("hrmv_horses_g1_pos", "horses", ("horse_g1_wins",), "horse_g1_wins desc", "horse_g1_wins > 0"),
+    ("hrmv_th_horse", "travel_history", ("travel_history_entity_type", "travel_history_entity_id"),
+     "travel_history_entity_id", "travel_history_entity_type='horse'"),
+    ("hrmv_tx_trade", "transactions", ("transaction_category", "transaction_date", "transaction_from_entity_id", "transaction_to_entity_id"),
+     "transaction_date, transaction_from_entity_id, transaction_to_entity_id", "transaction_category='horse_trade'"),
+    ("hrmv_se_news", "story_events", ("event_type", "event_timestamp"),
+     "event_timestamp", "event_type in (%s)" % ",".join("'%s'" % t for t in NEWS_TYPES)),
+]
+
+INDEXES_SIG = hashlib.sha1(repr((INDEXES, MULTI_INDEXES, PARTIAL_INDEXES)).encode("utf-8")).hexdigest()[:12]
+
+
+def _con_schema(con):
+    tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+    return {t: tuple(r[1] for r in con.execute("pragma table_info(" + qident(t) + ")")) for t in tables}
 
 
 def index_plan(con):
-    """Every lookup the viewer adds that this database can have: (name, table, columns)."""
+    """Every lookup the viewer adds that this database can have: (name, table, cols_or_expr, where)."""
+    sch = _con_schema(con)
     out = []
     for table, col in INDEXES:
-        if has_table(con, table) and col in columns(con, table):
-            out.append(("hrmv_%s_%s" % (table, col), table, (col,)))
+        if table in sch and col in sch[table]:
+            out.append(("hrmv_%s_%s" % (table, col), table, (col,), None))
     for name, table, cols in MULTI_INDEXES:
-        if has_table(con, table) and all(c in columns(con, table) for c in cols):
-            out.append((name, table, cols))
+        if table in sch and all(c in sch[table] for c in cols):
+            out.append((name, table, cols, None))
+    for name, table, req, expr, where in PARTIAL_INDEXES:
+        if table in sch and all(c in sch[table] for c in req):
+            out.append((name, table, expr, where))
     return out
 
 
-def make_index(con, name, table, cols):
-    con.execute("create index if not exists %s on %s(%s)" % (qident(name), qident(table), ", ".join(qident(c) for c in cols)))
+def make_index(con, name, table, cols, where=None):
+    expr = cols if isinstance(cols, str) else ", ".join(qident(c) for c in cols)
+    sql = "create index if not exists %s on %s(%s)" % (qident(name), qident(table), expr)
+    if where:
+        sql += " where " + where
+    con.execute(sql)
 
 PAGE_SIZE = 50
 
 
 # --------------------------------------------------------------------------- helpers
 
+CONFIG_CACHE = {"path": None, "sig": None, "data": None}
+CONFIG_LOCK = threading.Lock()
+
+
 def read_json(path, default):
+    if path == CONFIG_FILE:
+        try:
+            st = os.stat(path)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return default
+        with CONFIG_LOCK:
+            if CONFIG_CACHE["path"] == path and CONFIG_CACHE["sig"] == sig:
+                return dict(CONFIG_CACHE["data"])
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return default
+        if isinstance(data, dict):
+            with CONFIG_LOCK:
+                CONFIG_CACHE.update(path=path, sig=sig, data=data)
+            return dict(data)
+        return data
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
@@ -157,10 +247,11 @@ def read_json(path, default):
 def write_json(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    # (16.13.5) Windows can hold the file for a moment (a virus scanner, another reader): a load once failed at the very end
-    # over that, so wait and try again rather than give up
+        json.dump(data, f, separators=(",", ":"), ensure_ascii=False)
     replace_retry(tmp, path)
+    if path == CONFIG_FILE:
+        with CONFIG_LOCK:
+            CONFIG_CACHE["sig"] = None
 
 
 def qident(name):
@@ -184,7 +275,8 @@ class RWLock:
     def release_read(self):
         with self._cond:
             self._readers -= 1
-            self._cond.notify_all()
+            if self._readers == 0 and self._writer:
+                self._cond.notify_all()
 
     def acquire_write(self):
         with self._cond:
@@ -203,6 +295,7 @@ class RWLock:
 DB_LOCK = RWLock()
 META = {}
 META_MTIME = None
+META_CHECK_AT = [0.0]
 META_LOCK = threading.Lock()
 
 
@@ -217,23 +310,71 @@ def load_meta():
     global META, META_MTIME
     with META_LOCK:
         META_MTIME = meta_mtime()
+        META_CHECK_AT[0] = time.monotonic()
         META = read_json(META_FILE, {}) if os.path.exists(CURRENT_DB) else {}
     db_changed()
+
+
+def write_meta_keep_cache(meta):
+    global META, META_MTIME
+    with META_LOCK:
+        write_json(META_FILE, meta)
+        META_MTIME = meta_mtime()
+        META_CHECK_AT[0] = time.monotonic()
+        META = meta
 
 
 # --------------------------------------------------------------------------- speed: pooled connections + page cache
 
 DB_GEN = 0
 PORT = None
+ACTIVE_REQS = [0]
+ACTIVE_REQS_LOCK = threading.Lock()
+GEN_CACHE_LOCK = threading.Lock()
+GEN_CACHES = {}
+SCHEMA_CACHE = {}
+
+
+def apply_read_pragmas(con):
+    for p in ("pragma mmap_size=%d" % MMAP_BYTES, "pragma cache_size=-65536", "pragma temp_store=memory", "pragma threads=4"):
+        try:
+            con.execute(p)
+        except sqlite3.Error:
+            pass
+
+
+def apply_staging_pragmas(con):
+    for p in ("pragma synchronous=off", "pragma journal_mode=off", "pragma locking_mode=exclusive",
+              "pragma temp_store=memory", "pragma cache_size=-262144", "pragma mmap_size=%d" % MMAP_BYTES, "pragma threads=4"):
+        try:
+            con.execute(p)
+        except sqlite3.Error:
+            pass
+
+
+def finish_staging_db(con):
+    try:
+        con.commit()
+    except sqlite3.Error:
+        pass
+    for p in ("pragma journal_mode=delete", "pragma locking_mode=normal", "select 1 from sqlite_master limit 1"):
+        try:
+            con.execute(p)
+        except sqlite3.Error:
+            pass
+
+
+def _decode_fallback(b):
+    return b.decode("utf-8", errors="replace")
 
 
 class ConnPool:
-    """Keeps a few read-only connections open between requests (their caches stay warm).
-    Idle ones are closed after a few seconds so Windows can still replace the file."""
+    """Keeps read-only connections open between requests with warm caches."""
 
-    def __init__(self):
+    def __init__(self, max_idle_conns=12):
         self.lock = threading.Lock()
         self.idle = []
+        self.max_idle_conns = max_idle_conns
 
     def get(self):
         with self.lock:
@@ -245,23 +386,27 @@ class ConnPool:
                     con.close()
                 except Exception:
                     pass
-        con = sqlite3.connect(ro_uri(CURRENT_DB), uri=True, check_same_thread=False, factory=PooledConnection)
+        gen = DB_GEN
+        con = sqlite3.connect(ro_uri(CURRENT_DB, immutable=True), uri=True, check_same_thread=False, cached_statements=512, factory=PooledConnection)
         con.row_factory = sqlite3.Row
-        con.text_factory = lambda b: b.decode("utf-8", errors="replace")
-        try:
-            con.execute("pragma mmap_size=%d" % MMAP_BYTES)
-            con.execute("pragma cache_size=-32768")
-        except sqlite3.Error:
-            pass
-        con.hrmv_gen = DB_GEN
+        con.text_factory = str
+        apply_read_pragmas(con)
+        con.hrmv_gen = gen
+        con.hrmv_current = True
         return con
 
     def put(self, con):
-        if getattr(con, "hrmv_gen", None) != DB_GEN:
-            con.close()
-            return
+        drop = None
         with self.lock:
-            self.idle.append((con, con.hrmv_gen, time.time()))
+            if getattr(con, "hrmv_gen", None) != DB_GEN or len(self.idle) >= self.max_idle_conns:
+                drop = con
+            else:
+                self.idle.append((con, con.hrmv_gen, time.time()))
+        if drop is not None:
+            try:
+                drop.close()
+            except Exception:
+                pass
 
     def close_all(self, max_idle=None):
         now = time.time()
@@ -281,17 +426,26 @@ class ConnPool:
 class PooledConnection(sqlite3.Connection):
     """A read-only connection that remembers which stored database it belongs to."""
     hrmv_gen = None
+    hrmv_current = False
 
 
 POOL = ConnPool()
 
 
-from collections import OrderedDict
-
 CACHE = OrderedDict()
 CACHE_LOCK = threading.Lock()
 CACHE_LIMIT = 96 * 1024 * 1024
 CACHE_SIZE = [0]
+GZIP_MIN = 512
+
+
+def cache_pack(body):
+    etag = '"%x-%s"' % (DB_GEN, hashlib.blake2b(body, digest_size=8).hexdigest())
+    if len(body) >= GZIP_MIN:
+        gz = gzip.compress(body, compresslevel=1)
+        if len(gz) < len(body):
+            return (None, gz, etag, len(gz))
+    return (body, None, etag, len(body))
 
 
 def cache_get(key):
@@ -302,16 +456,16 @@ def cache_get(key):
         return v
 
 
-def cache_put(key, body):
+def cache_put(key, entry):
     with CACHE_LOCK:
         k = (DB_GEN, key)
         if k in CACHE:
             return
-        CACHE[k] = body
-        CACHE_SIZE[0] += len(body)
+        CACHE[k] = entry
+        CACHE_SIZE[0] += entry[3]
         while CACHE_SIZE[0] > CACHE_LIMIT and CACHE:
             _, old = CACHE.popitem(last=False)
-            CACHE_SIZE[0] -= len(old)
+            CACHE_SIZE[0] -= old[3]
 
 
 COUNTS = OrderedDict()
@@ -332,42 +486,52 @@ def count_rows(con, sql, params=()):
     return n
 
 
+def gen_cache_get(name, loader):
+    gen = DB_GEN
+    with GEN_CACHE_LOCK:
+        entry = GEN_CACHES.get(name)
+        if entry is not None and entry[0] == gen:
+            return entry[1]
+    val = loader()
+    with GEN_CACHE_LOCK:
+        if DB_GEN == gen:
+            GEN_CACHES[name] = (gen, val)
+    return val
+
+
 def db_changed():
     """The stored database was replaced: forget cached pages and open connections."""
     global DB_GEN
-    DB_GEN += 1
     with CACHE_LOCK:
+        DB_GEN += 1
         CACHE.clear()
         CACHE_SIZE[0] = 0
         COUNTS.clear()
+    with GEN_CACHE_LOCK:
+        GEN_CACHES.clear()
+        SCHEMA_CACHE.clear()
     POOL.close_all()
 
 
 def reaper():
     while True:
-        time.sleep(3)
-        POOL.close_all(max_idle=8)
+        time.sleep(15)
+        POOL.close_all(max_idle=120)
 
 
-def warm_up(delay=1.0):
-    """After start-up or a load: open the common pages in the background and read the save file once,
-    so the first clicks don't wait for the disk."""
+def warm_up(delay=1.5):
+    """After start-up or a load: warm common pages in-process in the background."""
     gen = DB_GEN
 
     def run():
-        import urllib.request
         time.sleep(delay)
-        if not PORT or not os.path.exists(CURRENT_DB):
+        if not os.path.exists(CURRENT_DB):
             return
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        # the Stables pages come before People overview (16.7.11): that one reads every race result and takes a while,
-        # and anything clicked while it runs waits behind it
         pages = ["home", "meetings", "horse_table", "races", "races?when=upcoming", "stables", "stable_rankings", "stable_table"]
         if META.get("player_stable_id"):
             ps = META["player_stable_id"]
             pages += ["stable/%s" % ps, "stable_more/%s" % ps, "horse_table?stable=%s" % ps, "stable_races/%s" % ps, "stable_courses/%s" % ps, "stable_breeding/%s" % ps,
                       "stable_horses/%s" % ps, "stable_horses/%s?scope=yours" % ps,
-                      # your stable's money pages, alone and for its whole ownership group
                       "stable_finance/%s" % ps, "stable_finance/%s?group=1" % ps, "stable_horse_money/%s" % ps, "stable_horse_money/%s?group=1" % ps]
         pages += ["news", "people", "people_overview", "awards", "courses", "pedigrees", "pedigrees?kind=dams", "pedigrees?kind=damsires", "tables"]
         if META.get("player_id"):
@@ -375,59 +539,117 @@ def warm_up(delay=1.0):
         for pg in pages:
             if DB_GEN != gen:
                 return
+            while ACTIVE_REQS[0] > 0 and DB_GEN == gen:
+                time.sleep(0.05)
+            if DB_GEN != gen:
+                return
             try:
-                opener.open("http://127.0.0.1:%d/api/%s" % (PORT, pg), timeout=120).read()
+                url = urlparse("/api/" + pg)
+                path = unquote(url.path)
+                q = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+                key = path + "?" + "&".join("%s=%s" % kv for kv in sorted(q.items()) if kv[1] != "")
+                if cache_get(key) is not None:
+                    continue
+                hit = match_route(path)
+                if not hit:
+                    continue
+                fn, m = hit
+                DB_LOCK.acquire_read()
+                con = None
+                try:
+                    if DB_GEN != gen or not os.path.exists(CURRENT_DB):
+                        return
+                    con = POOL.get()
+                    result = fn(con, m, q)
+                finally:
+                    if con:
+                        POOL.put(con)
+                    DB_LOCK.release_read()
+                if result is not None and DB_GEN == gen:
+                    body = json.dumps(result, default=str, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                    cache_put(key, cache_pack(body))
             except Exception:
                 pass
-        # read the file once so the operating system keeps it in memory
-        try:
-            with open(CURRENT_DB, "rb") as f:
-                while DB_GEN == gen and f.read(8 * 1024 * 1024):
-                    time.sleep(0.005)
-        except OSError:
-            pass
 
     threading.Thread(target=run, daemon=True).start()
 
 
 def refresh_meta_if_changed():
     """Pick up a database loaded by another window (e.g. 'Load database.bat')."""
-    if meta_mtime() != META_MTIME:
-        load_meta()
+    now = time.monotonic()
+    if now - META_CHECK_AT[0] < 0.5 and META_MTIME is not None:
+        return
+    with META_LOCK:
+        now = time.monotonic()
+        if now - META_CHECK_AT[0] < 0.5 and META_MTIME is not None:
+            return
+        META_CHECK_AT[0] = now
+        mt = meta_mtime()
+        if mt == META_MTIME:
+            return
+    load_meta()
 
 
-def ro_uri(path):
+def ro_uri(path, immutable=False):
     """Read-only SQLite URI that works for Windows drive paths, spaces and odd characters."""
-    return Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+    return Path(os.path.abspath(path)).as_uri() + ("?mode=ro&immutable=1" if immutable else "?mode=ro")
 
 
-# how much of the stored data is read straight from memory (16.10.2: asks for 2.5 GB, was 1 GB). Windows keeps the pages in its
-# own file cache. SQLite as shipped with Python stops at 2 GB (its built-in limit), so 2 GB is what's used in practice.
-# (Release re-run: GitHub had no Mac machine for the first 16.10.2 build.)
 MMAP_BYTES = int(2.5 * 1024 ** 3)
 
 
 def connect_ro():
-    con = sqlite3.connect(ro_uri(CURRENT_DB), uri=True, check_same_thread=False)
+    con = sqlite3.connect(ro_uri(CURRENT_DB, immutable=True), uri=True, check_same_thread=False, cached_statements=512)
     con.row_factory = sqlite3.Row
-    con.text_factory = lambda b: b.decode("utf-8", errors="replace")
+    con.text_factory = str
+    apply_read_pragmas(con)
     return con
 
 
 def rows(con, sql, params=()):
-    return [dict(r) for r in con.execute(sql, params).fetchall()]
+    cur = con.cursor()
+    cur.row_factory = None
+    cur.execute(sql, params)
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
 def one(con, sql, params=()):
-    r = con.execute(sql, params).fetchone()
-    return dict(r) if r else None
+    cur = con.cursor()
+    cur.row_factory = None
+    cur.execute(sql, params)
+    r = cur.fetchone()
+    return dict(zip((d[0] for d in cur.description), r)) if r else None
+
+
+def _current_schema(con):
+    gen = getattr(con, "hrmv_gen", None)
+    if gen is None or not getattr(con, "hrmv_current", False):
+        return None
+    with GEN_CACHE_LOCK:
+        sch = SCHEMA_CACHE.get(gen)
+        if sch is not None:
+            return sch
+    sch = _con_schema(con)
+    with GEN_CACHE_LOCK:
+        if DB_GEN == gen:
+            SCHEMA_CACHE.clear()
+            SCHEMA_CACHE[gen] = sch
+    return sch
 
 
 def has_table(con, name):
+    sch = _current_schema(con)
+    if sch is not None:
+        return name in sch
     return con.execute("select 1 from sqlite_master where type='table' and name=?", (name,)).fetchone() is not None
 
 
 def columns(con, table):
+    sch = _current_schema(con)
+    if sch is not None:
+        c = sch.get(table)
+        return list(c) if c is not None else []
     return [r[1] for r in con.execute("pragma table_info(" + qident(table) + ")")]
 
 
@@ -507,10 +729,15 @@ def copy_with_backup(src_path):
     src = sqlite3.connect(ro_uri(src_path), uri=True)
     dst = sqlite3.connect(INCOMING_DB)
     try:
+        for p in ("pragma synchronous=off", "pragma journal_mode=off", "pragma locking_mode=exclusive"):
+            try:
+                dst.execute(p)
+            except sqlite3.Error:
+                pass
         def progress(status, remaining, total):
             if total:
                 set_job(pct=int(40 * (total - remaining) / total))
-        src.backup(dst, pages=4096, progress=progress)
+        src.backup(dst, pages=16384, progress=progress)
     finally:
         dst.close()
         src.close()
@@ -550,26 +777,30 @@ def ensure_removed_table(con):
     con.execute("create table if not exists hrmv_removed (tbl text not null, pk integer not null, last_seen real, primary key (tbl, pk))")
 
 
+def read_save_info_con(con):
+    info = {"save_id": None, "game_date": None, "player": None}
+    if has_table(con, "settings"):
+        r = con.execute("select settings_value from settings where settings_name='export_save_id'").fetchone()
+        if r and r[0]:
+            info["save_id"] = r[0]
+        else:
+            r = con.execute("select settings_value from settings where settings_name='start_date'").fetchone()
+            info["save_id"] = "start:" + str(r[0]) if r else None
+    if has_table(con, "player"):
+        info["game_date"] = con.execute("select max(player_date) from player").fetchone()[0]
+    if info["game_date"] is None:
+        info["game_date"] = con.execute("select max(race_result_date) from race_results").fetchone()[0]
+    if "person_is_player" in columns(con, "persons"):
+        r = con.execute("select person_full_name from persons where person_is_player in ('true',1,'1') limit 1").fetchone()
+        info["player"] = r[0] if r else None
+    return info
+
+
 def read_save_info(path):
     """Identify the career a database belongs to, and its in-game date."""
     con = sqlite3.connect(ro_uri(path), uri=True)
     try:
-        info = {"save_id": None, "game_date": None, "player": None}
-        if has_table(con, "settings"):
-            r = con.execute("select settings_value from settings where settings_name='export_save_id'").fetchone()
-            if r and r[0]:
-                info["save_id"] = r[0]
-            else:
-                r = con.execute("select settings_value from settings where settings_name='start_date'").fetchone()
-                info["save_id"] = "start:" + str(r[0]) if r else None
-        if has_table(con, "player"):
-            info["game_date"] = con.execute("select max(player_date) from player").fetchone()[0]
-        if info["game_date"] is None:
-            info["game_date"] = con.execute("select max(race_result_date) from race_results").fetchone()[0]
-        if "person_is_player" in columns(con, "persons"):
-            r = con.execute("select person_full_name from persons where person_is_player in ('true',1,'1') limit 1").fetchone()
-            info["player"] = r[0] if r else None
-        return info
+        return read_save_info_con(con)
     finally:
         con.close()
 
@@ -581,6 +812,7 @@ def merge_missing(target_path, other_path, target_gd, other_gd):
     con = sqlite3.connect(target_path)
     added = {}
     try:
+        apply_staging_pragmas(con)
         con.execute("attach database ? as other", (other_path,))
         ensure_removed_table(con)
         tables = [t for t in KEEP_TABLES if has_table_in(con, "main", t) and has_table_in(con, "other", t)]
@@ -598,13 +830,20 @@ def merge_missing(target_path, other_path, target_gd, other_gd):
             if t in FUTURE_COLS and FUTURE_COLS[t] in cols and target_gd is not None:
                 cond += " and (o.%s is null or o.%s<=?)" % (qident(FUTURE_COLS[t]), qident(FUTURE_COLS[t]))
                 params.append(target_gd)
+            if t not in KEEP_ENTITIES and t != "staff":
+                before = con.total_changes
+                con.execute("insert into main.%s (%s) select %s from other.%s o where %s" % (
+                    qident(t), cl, ", ".join("o." + qident(c) for c in cols), qident(t), cond), params)
+                n = con.total_changes - before
+                if n:
+                    added[t] = n
+                continue
             con.execute("drop table if exists temp._keep")
             con.execute("create temp table _keep as select %s from other.%s o where %s" % (", ".join("o." + qident(c) for c in cols), qident(t), cond), params)
             n = con.execute("select count(*) from temp._keep").fetchone()[0]
             if not n:
                 continue
             if t == "staff" and "staff_end_date" in cols and other_gd is not None:
-                # a job that vanished from the newer save has ended by then
                 con.execute("update temp._keep set staff_end_date=? where staff_end_date is null", (other_gd,))
             con.execute("insert into main.%s (%s) select %s from temp._keep" % (qident(t), cl, cl))
             if t in KEEP_ENTITIES:
@@ -621,7 +860,7 @@ def merge_missing(target_path, other_path, target_gd, other_gd):
     return added
 
 
-def validate_incoming():
+def validate_incoming(quick=True):
     set_job(step="Checking the file is a Horse Racing Manager database", pct=38)
     with open(INCOMING_DB, "rb") as f:
         header = f.read(16)
@@ -629,13 +868,19 @@ def validate_incoming():
         raise ValueError("That file isn't a SQLite database.")
     con = sqlite3.connect(INCOMING_DB)
     try:
-        missing = [t for t in REQUIRED_TABLES if not has_table(con, t)]
+        for p in ("pragma mmap_size=%d" % MMAP_BYTES, "pragma cache_size=-131072", "pragma temp_store=memory"):
+            try:
+                con.execute(p)
+            except sqlite3.Error:
+                pass
+        have = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+        missing = [t for t in REQUIRED_TABLES if t not in have]
         if missing:
             raise ValueError("This doesn't look like a Horse Racing Manager database (missing tables: %s)." % ", ".join(missing))
-        ok = con.execute("pragma quick_check").fetchone()[0]
-        if ok != "ok":
-            raise ValueError("The database file is damaged: %s" % ok)
-        con.execute("pragma journal_mode=delete")
+        if quick:
+            ok = con.execute("pragma quick_check").fetchone()[0]
+            if ok != "ok":
+                raise ValueError("The database file is damaged: %s" % ok)
     finally:
         con.close()
 
@@ -942,6 +1187,7 @@ def compact_early(path, prior):
     con = sqlite3.connect(path)
     rebuilt = []
     try:
+        apply_staging_pragmas(con)
         set_job(step="Compacting the save before keeping older records", pct=40)
         for t in NEVER_KEEP:
             con.execute("drop table if exists %s" % qident(t))
@@ -989,13 +1235,13 @@ def compact_post(con, info):
         con.execute("vacuum")
 
 
-def process_incoming(source_label, source_path, decision=None, validated=False):
+def process_incoming(source_label, source_path, decision=None, validated=False, quick_check=True):
     """Validate data/incoming.db, merge with the stored data, add indexes and stats, then swap it in.
 
     decision: None = merge automatically (asking first if the file is from another save or older),
     "merge" = newest wins, "add" = only add missing rows, "replace" = start fresh from this file."""
     if not validated:
-        validate_incoming()
+        validate_incoming(quick=quick_check)
     new = read_save_info(INCOMING_DB)
     mode = "fresh"
     added = {}
@@ -1054,7 +1300,9 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
     cset = compact_settings()
     carry = mode != "fresh"
     compact_info = None
+    totals = None
     try:
+        apply_staging_pragmas(con)
         ensure_removed_table(con)
         for t in NEVER_KEEP:
             con.execute("drop table if exists %s" % qident(t))
@@ -1067,18 +1315,21 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
             compact_info["rebuilt"] = early_rebuilt + compact_info["rebuilt"]
         set_job(step="Checking for data an older version of the game didn't save", pct=59)
         missing = fill_missing_fields(con)
-        todo = index_plan(con)
-        for i, ix in enumerate(todo):
-            set_job(step="Building fast lookups (%d of %d)" % (i + 1, len(todo)), pct=60 + int(22 * i / max(1, len(todo))))
-            make_index(con, *ix)
-        con.commit()
 
-        set_job(step="Working out career and stable stats", pct=84)
+        set_job(step="Working out career and stable stats", pct=62)
         build_derived(con, carried, carried_rec)
         if compact_info:
             compact_post(con, compact_info)
 
-        set_job(step="Counting rows", pct=93)
+        todo = index_plan(con)
+        for i, ix in enumerate(todo):
+            set_job(step="Building fast lookups (%d of %d)" % (i + 1, len(todo)), pct=75 + int(16 * i / max(1, len(todo))))
+            make_index(con, *ix)
+        con.execute("pragma analysis_limit=1000")
+        con.execute("analyze")
+        con.commit()
+
+        set_job(step="Counting rows", pct=92)
         tables = [r[0] for r in con.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' and name not like 'hrmv_%' order by name")]
         counts = {t: con.execute("select count(*) from " + qident(t)).fetchone()[0] for t in tables}
         removed = dict(con.execute("select tbl, count(*) from hrmv_removed group by tbl").fetchall())
@@ -1091,10 +1342,24 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
         if has_table(con, "settings"):
             r = con.execute("select settings_value from settings where settings_name='player_active_stable_id'").fetchone()
             player_stable_id = to_int(r[0]) if r else None
+        final = read_save_info_con(con)
+
+        set_job(step="Working out People totals", pct=94)
+        try:
+            totals = po_scan_build(con, manager_tenures_build(con))
+            if totals and "years" in totals and has_table(con, "hrmv_meta"):
+                con.execute("insert or replace into hrmv_meta(k, v) values ('result_years', ?)", (json.dumps(totals["years"]),))
+                con.commit()
+        except Exception as e:
+            print("Couldn't work out the People totals ahead:", e)
+        finish_staging_db(con)
     finally:
         con.close()
 
-    final = read_save_info(INCOMING_DB)
+    if totals is not None:
+        po_disk_save(po_disk_sig(INCOMING_DB), totals)
+        totals = None
+
     history = list(META.get("history") or []) if mode != "fresh" else []
     history.append({"loaded_at": time.time(), "source": source_path or source_label, "file_game_date": new["game_date"],
                     "mode": mode, "kept": sum(added.values()), "kept_by_table": added})
@@ -1114,6 +1379,7 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
         "removed": removed,
         "history": history[-50:],
         "derived_version": DERIVED_VERSION,
+        "indexes_sig": INDEXES_SIG,
         "missing": missing,
         "schema_check": SCHEMA_CHECK,
     }
@@ -1122,23 +1388,9 @@ def process_incoming(source_label, source_path, decision=None, validated=False):
         compact_info.update(at=time.time(), before=size_before, after=os.path.getsize(INCOMING_DB))
         meta["compact"] = compact_info
     elif carry and (META.get("compact_keep") or META.get("slim_keep")):
-        meta["compact_keep"] = META.get("compact_keep") or META["slim_keep"]     # its other horses' race positions are still gone
+        meta["compact_keep"] = META.get("compact_keep") or META["slim_keep"]
         if META.get("compact"):
             meta["compact"] = META["compact"]
-
-    # 16.9.4: the People totals (People overview, Rankings) for the new data, worked out now so they're ready the moment
-    # it's swapped in, instead of the first page that needs them reading every race result again
-    set_job(step="Working out People totals", pct=94)
-    try:
-        pcon = sqlite3.connect(ro_uri(INCOMING_DB), uri=True)
-        try:
-            totals = po_scan_build(pcon, manager_tenures_build(pcon))
-        finally:
-            pcon.close()
-        po_disk_save(po_disk_sig(INCOMING_DB), totals)
-        totals = None
-    except Exception as e:
-        print("Couldn't work out the People totals ahead:", e)
     if cset["disk"]:
         # before the swap: pages keep reading the old stored data at full speed meanwhile (a file Windows is
         # compressing can hardly be read until it's done, so doing it after the swap would make pages hang)
@@ -1345,11 +1597,16 @@ def ensure_fields():
 
 def ensure_indexes():
     """Lookups added in newer versions: build any the stored data doesn't have yet (a few seconds, once)."""
-    if not os.path.exists(CURRENT_DB):
+    if not os.path.exists(CURRENT_DB) or META.get("indexes_sig") == INDEXES_SIG:
         return
     try:
         con = sqlite3.connect(CURRENT_DB, timeout=30)
         try:
+            for p in ("pragma temp_store=memory", "pragma cache_size=-131072", "pragma mmap_size=%d" % MMAP_BYTES, "pragma threads=4"):
+                try:
+                    con.execute(p)
+                except sqlite3.Error:
+                    pass
             have = {r[0] for r in con.execute("select name from sqlite_master where type='index'")}
             made = 0
             for ix in index_plan(con):
@@ -1359,9 +1616,14 @@ def ensure_indexes():
                     make_index(con, *ix)
                     made += 1
             if made:
+                con.execute("pragma analysis_limit=1000")
+                con.execute("analyze")
                 con.commit()
         finally:
             con.close()
+        meta = read_json(META_FILE, {})
+        meta["indexes_sig"] = INDEXES_SIG
+        write_meta_keep_cache(meta)
     except sqlite3.Error as e:
         print("Couldn't add the newer lookups:", e)
 
@@ -1375,7 +1637,15 @@ def ensure_derived(progress=None):
         progress()
     con = sqlite3.connect(CURRENT_DB)
     try:
+        for p in ("pragma temp_store=memory", "pragma cache_size=-262144", "pragma mmap_size=%d" % MMAP_BYTES, "pragma threads=4"):
+            try:
+                con.execute(p)
+            except sqlite3.Error:
+                pass
         build_derived(con, carried_sectionals=bool(META.get("compact_keep") or META.get("slim_keep")))
+        con.execute("pragma analysis_limit=1000")
+        con.execute("analyze")
+        con.commit()
     finally:
         con.close()
     meta = read_json(META_FILE, {})
@@ -1633,6 +1903,7 @@ def load_meta_keep_cache():
     global META, META_MTIME
     with META_LOCK:
         META_MTIME = meta_mtime()
+        META_CHECK_AT[0] = time.monotonic()
         META = read_json(META_FILE, {}) if os.path.exists(CURRENT_DB) else {}
 
 
@@ -1654,10 +1925,11 @@ def auto_status():
     with AUTO_LOCK:
         a = dict(AUTO)
     a.pop("seen_sig", None)
+    js = job_snapshot()
     return dict(a, settings=st, path=path, exists=exists, file_mtime=mtime, loaded_at=META.get("loaded_at"), last_load=META.get("last_load"),
                 compressing=DISK["busy"],
-                game_date=META.get("game_date"), db=ACTIVE["id"], job=job_snapshot().get("state"),
-                job_auto=bool(job_snapshot().get("auto")), job_started=job_snapshot().get("started"))
+                game_date=META.get("game_date"), db=ACTIVE["id"], job=js.get("state"),
+                job_auto=bool(js.get("auto")), job_started=js.get("started"))
 
 
 def auto_set(**kw):
@@ -1799,12 +2071,11 @@ def run_import(kind, path=None, decision=None, label=None):
             set_job(step="Copying the database", pct=0)
             sig = file_sig(path)
             copy_with_backup(path)
-            done = process_incoming(os.path.basename(path), path, decision)
+            done = process_incoming(os.path.basename(path), path, decision, quick_check=False)
             if done and sig:
                 meta = read_json(META_FILE, {})
                 meta["source_sig"] = list(sig)
-                write_json(META_FILE, meta)
-                load_meta_keep_cache()
+                write_meta_keep_cache(meta)
         elif kind == "decision":
             done = process_incoming(label, path, decision, validated=True)
         elif kind == "compact":
@@ -1918,8 +2189,6 @@ def name_map(con, table, idcol, namecol, ids):
 # --------------------------------------------------------------------------- News (16.10)
 # A newspaper for a week (or month) of the game: the big race results, sales, stable deals, staff moves, health news,
 # births, awards and the leading sire, from the game's own story log, its races and its awards.
-NEWS_TYPES = ("HORSE_SALE", "AUCTION_WIN", "STABLE_DEAL", "HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "HORSE_DEATH", "HORSE_INJURY",
-              "HORSE_ILLNESS", "DISASTER", "HORSE_BIRTH", "PREGNANCY_LOSS", "TRADE_OFFER_ACCEPTED", "AWARD_RECEIVED")
 NEWS_KEY_ROLES = ("Manager", "Assistant manager", "Head trainer", "Head Trainer", "Trainer", "Jockey", "Apprentice jockey")
 NEWS_SERIOUS = re.compile(r"fracture|bowed|tendon|colic|laminitis|catastroph|severe|major|ruptur|pneumonia|founder", re.I)
 
@@ -1938,14 +2207,22 @@ NEWS_SPANS = {"day": 1, "week": 7, "month": 30, "year": 365}
 
 def news_last(con):
     """The game date, and the last day with stories in it (a save's date can run a few days past them)."""
-    gd = META.get("game_date") or time.time()
-    last = []
-    if has_table(con, "story_events"):
-        last.append(con.execute("select max(event_timestamp) from story_events where event_type in ('HORSE_SALE','HORSE_INJURY','FIRE_STAFF')").fetchone()[0])
-    if has_table(con, "awards"):
-        last.append(con.execute("select max(award_date) from awards where award_date<=?", (gd,)).fetchone()[0])
-    last = max([x for x in last if x] or [gd])
-    return gd, (last if gd - 21 * 86400 < last < gd else gd)
+    def load():
+        gd = META.get("game_date") or time.time()
+        last = []
+        if has_table(con, "story_events"):
+            r = con.execute("select event_timestamp from story_events where event_type in ('HORSE_SALE','HORSE_INJURY','FIRE_STAFF') order by event_timestamp desc limit 1").fetchone()
+            if r:
+                last.append(r[0])
+        if has_table(con, "awards"):
+            last.append(con.execute("select max(award_date) from awards where award_date<=?", (gd,)).fetchone()[0])
+        lm = max([x for x in last if x] or [gd])
+        return gd, (lm if gd - 21 * 86400 < lm < gd else gd)
+    return gen_cache_get("news_last", load)
+
+
+def concepts_map(con):
+    return gen_cache_get("concepts_map", lambda: dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {})
 
 
 NEWS_DAYS_MAX = 3660   # (about ten years of days)
@@ -2084,26 +2361,53 @@ def news_shares(con, frm, to, own, want):
         for m in out["risers"] + out["fallers"] + out["yours"]:
             want("stable", m["stable_id"])
     if has_table(con, "share_transactions"):
-        marks = lambda xs: ",".join("'%s'" % x for x in xs)
-        n, v = con.execute("select count(*), coalesce(sum(transaction_total_price), 0) from share_transactions where transaction_date>? and transaction_date<=? "
-                           "and transaction_type in (%s)" % marks(NEWS_TRADES), (frm, to)).fetchone()
-        out["traded"], out["traded_value"] = n, v
-        out["trades"] = rows(con, """select transaction_stable_id as stable_id, transaction_seller_person_id as seller_id, transaction_buyer_person_id as buyer_id,
-                transaction_shares as shares, transaction_price_per_share as price, transaction_total_price as total, transaction_date as date, transaction_type as type
-                from share_transactions where transaction_date>? and transaction_date<=? and transaction_type in (%s)
-                order by transaction_total_price desc limit 10""" % marks(NEWS_TRADES), (frm, to))
-        out["raises"] = rows(con, """select transaction_stable_id as stable_id, transaction_type as type, count(distinct transaction_buyer_person_id) as buyers,
-                sum(transaction_shares) as shares, sum(transaction_total_price) as total, max(transaction_date) as date
-                from share_transactions where transaction_date>? and transaction_date<=? and transaction_type in (%s)
-                group by 1, 2 having sum(transaction_total_price) > 0 order by total desc""" % marks(NEWS_RAISES), (frm, to))
-        out["raised"] = sum(r["total"] or 0 for r in out["raises"])
-        out["raises"] = out["raises"][:8]
+        trades_set = set(NEWS_TRADES)
+        raises_set = set(NEWS_RAISES)
+        traded_n = 0
+        traded_v = 0
+        top_trades = []
+        raise_agg = {}
+        cur = con.cursor()
+        cur.row_factory = None
+        for sid_, sel_, buy_, sh_, pps_, tot_, dt_, ty_ in cur.execute(
+                """select transaction_stable_id, transaction_seller_person_id, transaction_buyer_person_id,
+                   transaction_shares, transaction_price_per_share, transaction_total_price, transaction_date, transaction_type
+                   from share_transactions where transaction_date>? and transaction_date<=?""", (frm, to)):
+            if ty_ in trades_set:
+                traded_n += 1
+                traded_v += tot_ or 0
+                top_trades.append((tot_ or 0, sid_, sel_, buy_, sh_, pps_, tot_, dt_, ty_))
+            elif ty_ in raises_set:
+                rk = (sid_, ty_)
+                ra = raise_agg.get(rk)
+                if ra is None:
+                    raise_agg[rk] = [set(), sh_ or 0, tot_ or 0, dt_]
+                    ra = raise_agg[rk]
+                else:
+                    ra[1] += sh_ or 0
+                    ra[2] += tot_ or 0
+                    if dt_ is not None and (ra[3] is None or dt_ > ra[3]):
+                        ra[3] = dt_
+                if buy_ is not None:
+                    ra[0].add(buy_)
+        out["traded"], out["traded_value"] = traded_n, traded_v
+        out["trades"] = [
+            {"stable_id": sid_, "seller_id": sel_, "buyer_id": buy_, "shares": sh_, "price": pps_, "total": tot_,
+             "date": dt_, "type": ty_, "kind": NEWS_SHARE_KIND.get(ty_, ty_)}
+            for _, sid_, sel_, buy_, sh_, pps_, tot_, dt_, ty_ in heapq.nlargest(10, top_trades, key=lambda x: x[0])
+        ]
+        raises = [
+            {"stable_id": sid_, "type": ty_, "buyers": len(ra[0]), "shares": ra[1], "total": ra[2], "date": ra[3],
+             "kind": NEWS_SHARE_KIND.get(ty_, ty_)}
+            for (sid_, ty_), ra in raise_agg.items() if ra[2] > 0
+        ]
+        raises.sort(key=lambda r: -r["total"])
+        out["raised"] = sum(r["total"] or 0 for r in raises)
+        out["raises"] = raises[:8]
         for r in out["trades"]:
             want("stable", r["stable_id"]); want("person", r["seller_id"]); want("person", r["buyer_id"])
-            r["kind"] = NEWS_SHARE_KIND.get(r["type"], r["type"])
         for r in out["raises"]:
             want("stable", r["stable_id"])
-            r["kind"] = NEWS_SHARE_KIND.get(r["type"], r["type"])
     if has_table(con, "share_offerings"):
         # floats opened in the edition: a stable offering its shares to the public for the first time
         out["floats"] = rows(con, """select so_stable_id as stable_id, so_shares_offered as shares, so_price_per_share as price, so_created_date as date,
@@ -2177,7 +2481,7 @@ def api_news(con, q):
     # --- season awards given in this edition (Horse of the Year and so on)
     honours = []
     if has_table(con, "awards"):
-        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+        concepts = concepts_map(con)
         for r in rows(con, """select award_category as cat, award_entity_type as etype, award_entity_id as eid, award_date as date,
                 award_rank as rank, award_value as value from awards
                 where award_date>? and award_date<=? and award_category not in ('g1_race','g2_race','g3_race','listed_race')
@@ -2250,14 +2554,13 @@ def api_news(con, q):
                      "injuries": len(by.get("HORSE_INJURY", [])), "illnesses": len(by.get("HORSE_ILLNESS", [])),
                      "pregnancy_losses": len(by.get("PREGNANCY_LOSS", []))}
 
-    # the leading sires of the edition: their foals' wins and prize money in it (16.11)
     out["sires"] = []
     if has_table(con, "race_results") and has_table(con, "horses") and "horse_breeding_parent_stallion_id" in columns(con, "horses"):
-        out["sires"] = rows(con, """select x.horse_breeding_parent_stallion_id as sire_id, count(*) as starts, sum(r.race_result_rank=1) as wins,
-                count(distinct case when r.race_result_rank=1 then r.race_result_horse_id end) as winners, coalesce(sum(r.race_result_cash_received), 0) as prize,
-                count(distinct r.race_result_horse_id) as runners
-                from race_results r join horses x on x.horse_horse_id=r.race_result_horse_id
-                where r.race_result_date>? and r.race_result_date<=? and x.horse_breeding_parent_stallion_id>0
+        out["sires"] = rows(con, """select h.horse_breeding_parent_stallion_id as sire_id, count(*) as starts,
+                sum(r.race_result_rank=1) as wins, count(distinct case when r.race_result_rank=1 then r.race_result_horse_id end) as winners,
+                coalesce(sum(r.race_result_cash_received), 0) as prize, count(distinct r.race_result_horse_id) as runners
+                from race_results r join horses h on h.horse_horse_id=r.race_result_horse_id
+                where r.race_result_date>? and r.race_result_date<=? and h.horse_breeding_parent_stallion_id>0
                 group by 1 order by prize desc, wins desc limit 8""", (frm, to))
         for r in out["sires"]:
             want("horse", r["sire_id"])
@@ -2340,11 +2643,10 @@ def api_news_follow(con, q):
     names = {"horse": set(H), "person": set(P), "stable": set(S)}
 
     def summary(runs, key=None):
-        wins = [r for r in runs if r["rank"] == 1]
-        return {"starts": len(runs), "wins": len(wins), "places": sum(1 for r in runs if r["rank"] and r["rank"] <= 3),
-                "prize": sum(r["prize"] or 0 for r in runs), "best": max([r["rating"] or 0 for r in runs] or [0]) or None}
+        wins = sum(1 for r in runs if r["rank"] == 1)
+        return {"starts": len(runs), "wins": wins, "places": sum(1 for r in runs if r["rank"] and r["rank"] <= 3),
+                "prize": sum(r["prize"] or 0 for r in runs), "best": max((r["rating"] or 0 for r in runs), default=0) or None}
 
-    # stories that name them (the paper's kinds of story, plus awards)
     ev = []
     if has_table(con, "story_events") and (H or P or S):
         ev = rows(con, """select event_type as type, event_timestamp as date, event_primary_actor_id as a, event_primary_actor_type as at,
@@ -2352,41 +2654,82 @@ def api_news_follow(con, q):
                 where event_timestamp>? and event_timestamp<=? and event_type in (%s) order by event_timestamp desc limit 20000"""
                   % ",".join("'%s'" % t for t in NEWS_TYPES), (frm, to))
     snames = name_map(con, "stables", "stable_stable_id", "stable_name", S) if S and has_table(con, "stables") else {}
+    ev_by = {}
+    for idx, e in enumerate(ev):
+        if e["at"] and e["a"]:
+            ev_by.setdefault((e["at"], e["a"]), []).append((idx, e))
+        if e["bt"] and e["b"] and (e["bt"] != e["at"] or e["b"] != e["a"]):
+            ev_by.setdefault((e["bt"], e["b"]), []).append((idx, e))
+    sname_list = [(i, snames[i]) for i in S if snames.get(i)]
+    st_text_hits = {i: [] for i, _ in sname_list}
+    if sname_list:
+        for idx, e in enumerate(ev):
+            txt = e["text"]
+            if not txt:
+                continue
+            for si, nm in sname_list:
+                if nm in txt:
+                    st_text_hits[si].append((idx, e))
 
     def stories(kind, i):
-        got = [e for e in ev if (e["at"] == kind and e["a"] == i) or (e["bt"] == kind and e["b"] == i)]
-        if kind == "stable" and snames.get(i):
-            nm = snames[i]
-            got += [e for e in ev if nm in (e["text"] or "") and e not in got]
+        pairs = ev_by.get((kind, i)) or []
+        if kind == "stable" and i in st_text_hits:
+            seen_idx = {idx for idx, _ in pairs}
+            got = [e for _, e in pairs] + [e for idx, e in st_text_hits[i] if idx not in seen_idx]
+        else:
+            got = [e for _, e in pairs]
         got.sort(key=lambda e: -e["date"])
         return got[:15]
 
-    aw = []
-    if has_table(con, "awards"):
-        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+    aw_by = {}
+    if has_table(con, "awards") and (H or P or S):
+        concepts = concepts_map(con)
+        parts, ap = [], []
+        for et, lst in (("horse", H), ("person", P), ("stable", S)):
+            if lst:
+                parts.append("(award_entity_type=? and award_entity_id in (%s))" % marks(lst))
+                ap.append(et); ap.extend(lst)
         for r in rows(con, """select award_category as cat, award_entity_type as etype, award_entity_id as eid, award_date as date, award_rank as rank,
-                award_description as text from awards where award_date>? and award_date<=? and award_category not in ('g1_race','g2_race','g3_race','listed_race')""", (frm, to)):
+                award_description as text from awards where award_date>? and award_date<=? and award_category not in ('g1_race','g2_race','g3_race','listed_race')
+                and (%s)""" % " or ".join(parts), [frm, to] + ap):
             r["label"] = award_label(r["cat"], concepts)
-            aw.append(r)
-    recs = rows(con, """select t.course_id, c.racecourse_name as course, t.track, t.distance, t.date, t.time, t.prev_best, t.horse_id, t.jockey_id, t.stable_id
-            from hrmv_track_records t left join racecourses c on c.racecourse_racecourse_id=t.course_id
-            where t.date>? and t.date<=?""", (frm, to)) if has_table(con, "hrmv_track_records") else []
+            aw_by.setdefault((r["etype"], r["eid"]), []).append(r)
+    rec_h, rec_p, rec_s = {}, {}, {}
+    if has_table(con, "hrmv_track_records") and (H or P or S):
+        for r in rows(con, """select t.course_id, c.racecourse_name as course, t.track, t.distance, t.date, t.time, t.prev_best, t.horse_id, t.jockey_id, t.stable_id
+                from hrmv_track_records t left join racecourses c on c.racecourse_racecourse_id=t.course_id
+                where t.date>? and t.date<=?""", (frm, to)):
+            if r["horse_id"]:
+                rec_h.setdefault(r["horse_id"], []).append(r)
+            if r["jockey_id"]:
+                rec_p.setdefault(r["jockey_id"], []).append(r)
+            if r["stable_id"]:
+                rec_s.setdefault(r["stable_id"], []).append(r)
 
     items = []
     if H and rc:
         runs = rows(con, runsel + "r.race_result_horse_id in (%s) order by r.race_result_date desc" % marks(H), [frm, to] + H)
+        by_h = {}
+        for r in runs:
+            by_h.setdefault(r["horse_id"], []).append(r)
         for i in H:
-            mine = [r for r in runs if r["horse_id"] == i]
+            mine = by_h.get(i, [])
             items.append({"kind": "horse", "id": i, "sum": summary(mine), "runs": mine[:20], "stories": stories("horse", i),
-                          "awards": [a for a in aw if a["etype"] == "horse" and a["eid"] == i], "records": [x for x in recs if x["horse_id"] == i]})
+                          "awards": aw_by.get(("horse", i), []), "records": rec_h.get(i, [])})
             for r in mine[:20]:
                 names["person"].add(r["jockey_id"])
     if P and rc:
-        runs = rows(con, runsel + "(r.race_result_person_jockey_id in (%s) or r.race_result_trainer_id in (%s)) order by r.race_result_date desc"
-                    % (marks(P), marks(P)), [frm, to] + P + P)
+        mp = marks(P)
+        p_rides = rows(con, runsel + "r.race_result_person_jockey_id in (%s) order by r.race_result_date desc" % mp, [frm, to] + P)
+        p_tr = rows(con, runsel + "r.race_result_trainer_id in (%s) order by r.race_result_date desc" % mp, [frm, to] + P)
+        by_j, by_t = {}, {}
+        for r in p_rides:
+            by_j.setdefault(r["jockey_id"], []).append(r)
+        for r in p_tr:
+            by_t.setdefault(r["trainer_id"], []).append(r)
         for i in P:
-            rides = [r for r in runs if r["jockey_id"] == i]
-            trained = [r for r in runs if r["trainer_id"] == i]
+            rides = by_j.get(i, [])
+            trained = by_t.get(i, [])
             wins = sorted([r for r in rides + trained if r["rank"] == 1], key=lambda r: -(r["date"] or 0))
             seen, w2 = set(), []
             for r in wins:
@@ -2394,26 +2737,29 @@ def api_news_follow(con, q):
                     seen.add((r["race_id"], r["horse_id"]))
                     w2.append(r)
             items.append({"kind": "person", "id": i, "rides": summary(rides), "trained": summary(trained), "runs": w2[:15],
-                          "stories": stories("person", i), "awards": [a for a in aw if a["etype"] == "person" and a["eid"] == i],
-                          "records": [x for x in recs if x["jockey_id"] == i]})
+                          "stories": stories("person", i), "awards": aw_by.get(("person", i), []),
+                          "records": rec_p.get(i, [])})
             for r in w2[:15]:
                 names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
     if S:
-        sp, d0, d1 = news_share_prices(con, frm, to, S)       # (16.12) a followed stable's share price over the edition
+        sp, d0, d1 = news_share_prices(con, frm, to, S)
         out["share_dates"] = [d0, d1]
     if S and rc:
         runs = rows(con, runsel + "r.race_result_stable_id in (%s) order by r.race_result_date desc" % marks(S), [frm, to] + S)
+        by_s = {}
+        for r in runs:
+            by_s.setdefault(r["stable_id"], []).append(r)
         for i in S:
-            mine = [r for r in runs if r["stable_id"] == i]
+            mine = by_s.get(i, [])
             wins = [r for r in mine if r["rank"] == 1]
             p = sp.get(i)
             items.append({"kind": "stable", "id": i, "sum": summary(mine), "runs": wins[:15], "stories": stories("stable", i),
                           "share": {"before": p[0], "after": p[1], "change": p[1] / p[0] - 1, "cap": p[2]} if p else None,
-                          "awards": [a for a in aw if a["etype"] == "stable" and a["eid"] == i], "records": [x for x in recs if x["stable_id"] == i]})
+                          "awards": aw_by.get(("stable", i), []), "records": rec_s.get(i, [])})
             for r in wins[:15]:
                 names["horse"].add(r["horse_id"]); names["person"].add(r["jockey_id"])
     for it in items:
-        for x in it["records"]:      # (a person's or stable's record: the horse that set it, and its rider)
+        for x in it["records"]:
             names["horse"].add(x["horse_id"]); names["person"].add(x["jockey_id"])
         for e in it["stories"]:
             for k, kt in (("a", "at"), ("b", "bt")):
@@ -2484,17 +2830,106 @@ def news_sire_ad(con, h, g, now):
     return ad
 
 
+def _news_sire_ads_batch(con, ranked, now):
+    if not ranked:
+        return []
+    rids = [i for i, _ in ranked]
+    mk = ",".join("?" * len(rids))
+    hmap = {r["horse_horse_id"]: clean_blob(r) for r in rows(con, "select * from horses where horse_horse_id in (%s)" % mk, rids)}
+    stmap = ({r["horse_id"]: r for r in rows(con, "select horse_id, starts, wins, seconds, thirds, best_rating from hrmv_horse_stats where horse_id in (%s)" % mk, rids)}
+             if has_table(con, "hrmv_horse_stats") else {})
+    g1p = {}
+    for hid, rk, cnt in con.execute("""select r.race_result_horse_id, r.race_result_rank, count(*)
+            from race_results r join races x on x.races_race_id=r.race_result_race_id
+            where r.race_result_horse_id in (%s) and r.race_result_rank in (2,3) and x.races_type_of_race='G1' group by 1, 2""" % mk, rids):
+        g1p.setdefault(hid, {})[rk] = cnt
+    bmap = {}
+    if has_table(con, "breeding"):
+        for r in con.execute("""select breeding_stallion_id, sum(coalesce(breeding_horse_id,0)>0),
+                sum(coalesce(breeding_horse_id,0)=0 and breeding_failed_date is null and breeding_birth_date>? ),
+                sum(breeding_failed_date is not null), sum(coalesce(breeding_fee,0)), min(breeding_birth_date)
+                from breeding where breeding_stallion_id in (%s) group by 1""" % mk, [now] + rids):
+            bmap[r[0]] = r[1:]
+    kids_by = {}
+    if has_table(con, "hrmv_horse_stats"):
+        g1s, g2s, g3s, ls = gwins("o", "s", "g1"), gwins("o", "s", "g2"), gwins("o", "s", "g3"), gwins("o", "s", "listed")
+        for k in rows(con, """select o.horse_breeding_parent_stallion_id as sid, o.horse_horse_id as id, o.horse_name as name,
+                o.horse_sex as sex, o.horse_birth_date as birth, %s as g1, %s as g2, %s as g3, %s as listed,
+                coalesce(o.horse_career_earnings,0) as earnings
+                from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
+                where o.horse_breeding_parent_stallion_id in (%s)
+                and (%s>0 or %s>0 or %s>0 or %s>0)""" % (g1s, g2s, g3s, ls, mk, g1s, g2s, g3s, ls), rids):
+            sid_ = k.pop("sid")
+            kids_by.setdefault(sid_, []).append(k)
+    tr_by = {}
+    if has_table(con, "trades"):
+        for r in rows(con, """select t.trades_entity_id as hid, t.trades_date as date, t.trades_seller_stable_id as seller_id,
+                t.trades_buyer_stable_id as buyer_id, t.trades_cash as price, bs.stable_name as buyer, ss.stable_name as seller
+                from trades t left join stables bs on bs.stable_stable_id=t.trades_buyer_stable_id
+                left join stables ss on ss.stable_stable_id=t.trades_seller_stable_id
+                where t.trades_entity_type='horse' and t.trades_entity_id in (%s) order by t.trades_date, t.trades_trade_id""" % mk, rids):
+            tr_by.setdefault(r["hid"], []).append(r)
+    au_by = {}
+    if tr_by and has_table(con, "auction_results"):
+        tids = list(tr_by)
+        for r in rows(con, """select r.auction_result_horse_id as hid, r.auction_result_date as date, r.auction_result_final_price as price,
+                r.auction_result_shell_id as sale_id, a.auction_shell_name as sale, h.auction_house_id as house_id, h.auction_house_name as house
+                from auction_results r left join auction_shell a on a.auction_shell_id=r.auction_result_shell_id
+                left join auction_house h on h.auction_house_id=r.auction_result_auctionhouse_id
+                where r.auction_result_horse_id in (%s) and r.auction_result_accepted in (1,'1','true')""" % ",".join("?" * len(tids)), tids):
+            au_by.setdefault(r["hid"], []).append(r)
+    ads = []
+    for hid, g in ranked:
+        h = hmap.get(hid)
+        if not h:
+            continue
+        st = stmap.get(hid) or {}
+        gp = g1p.get(hid) or {}
+        ad = {"id": hid, "name": h["horse_name"], "color": h.get("horse_color"), "birth": h.get("horse_birth_date"), "stable_id": h.get("horse_stable_id"),
+              "fee": h.get("horse_stud_fee"), "stud_date": h.get("horse_stud_date"), "rating": h.get("horse_peak_rating") or h.get("horse_international_rating"),
+              "race": {"starts": st.get("starts") or 0, "wins": st.get("wins") or 0, "seconds": st.get("seconds") or 0, "thirds": st.get("thirds") or 0,
+                       "earnings": h.get("horse_career_earnings") or 0, "g1": h.get("horse_g1_wins") or 0, "g2": h.get("horse_g2_wins") or 0,
+                       "g3": h.get("horse_g3_wins") or 0, "listed": h.get("horse_listed_wins") or 0, "g1_seconds": gp.get(2, 0), "g1_thirds": gp.get(3, 0)}}
+        b = bmap.get(hid) or (0, 0, 0, 0, None)
+        born, pending, lost, fees, first = [x or 0 for x in b[:4]] + [b[4]]
+        g = g or {}
+        ad["stud"] = {"foals": g.get("foals") or 0, "born_here": born, "pending": pending, "lost": lost,
+                      "foaling_rate": (born / (born + lost)) if (born + lost) else None, "fees": fees,
+                      "runners": g.get("runners") or 0, "winners": g.get("winners") or 0, "earnings": g.get("earnings") or 0,
+                      "stakes_winners": g.get("stakes_winners") or 0, "g1_winners": g.get("g1_winners") or 0,
+                      "first_crop": first or ad["stud_date"]}
+        kids = kids_by.get(hid) or []
+        kids.sort(key=lambda k: (-(k["g1"] or 0), -(k["g2"] or 0), -(k["g3"] or 0), -(k["listed"] or 0), -(k["earnings"] or 0)))
+        ad["stud"]["g1_wins"] = sum(k["g1"] or 0 for k in kids)
+        ad["stud"]["group_winners"] = sum(1 for k in kids if (k["g1"] or 0) + (k["g2"] or 0) + (k["g3"] or 0) > 0)
+        ad["stud"]["gsw_ex_g1"] = sum(1 for k in kids if not (k["g1"] or 0))
+        ad["stakes"] = kids[:14]
+        ad["stakes_more"] = max(0, len(kids) - 14)
+        tr = tr_by.get(hid)
+        if tr:
+            tlast = tr[-1]
+            sales = au_by.get(hid) or []
+            sale = next((x for x in sales if x["date"] is not None and tlast["date"] is not None and abs(x["date"] - tlast["date"]) < 4 * 86400), None)
+            how = "auction" if sale else ("free" if not tlast["price"] else "private")
+            prev_id = tr[-2]["buyer_id"] if len(tr) > 1 else tr[0]["seller_id"]
+            prev_name = tr[-2]["buyer"] if len(tr) > 1 else tr[0]["seller"]
+            rec = con.execute("""select count(*), sum(race_result_rank=1), sum(race_result_rank=2), sum(race_result_rank=3) from race_results
+                    where race_result_horse_id=? and race_result_date<?""", (hid, tlast["date"] or 0)).fetchone()
+            ad["bought"] = {"by_id": tlast["buyer_id"], "by": tlast["buyer"], "from_id": prev_id, "from": prev_name,
+                            "date": tlast["date"], "price": tlast["price"], "how": how, "record": [x or 0 for x in rec]}
+        ads.append(ad)
+    return ads
+
+
 def api_news_sires(con, q):
-    out = news_range(con, {})                     # (the masthead's date: the stallion book is as of the latest day)
-    sort = q.get("sort") if q.get("sort") in NEWS_SIRE_SORTS and q.get("sort") != "stakes" else "foals"   # (16.15.2: no stakes sort)
+    out = news_range(con, {})
+    sort = q.get("sort") if q.get("sort") in NEWS_SIRE_SORTS and q.get("sort") != "stakes" else "foals"
     stud = q.get("all") != "1"
     page = max(1, to_int(q.get("page"), 1))
     now = out["to"]
-    # page 1: the top 25 (the banner) and the next 30; later pages: 30 more each
     first = 0 if page == 1 else NEWS_SIRE_TOP + (page - 1) * NEWS_SIRE_PAGE
     count = NEWS_SIRE_TOP + NEWS_SIRE_PAGE if page == 1 else NEWS_SIRE_PAGE
     if sort == "race":
-        # by their own race record: every stallion standing (or every sire), whether or not his foals have run yet
         w = "h.horse_sex='Male' and h.horse_deceased_date is null and coalesce(h.horse_stud_fee,0)>0" if stud else \
             "h.horse_horse_id in (select distinct horse_breeding_parent_stallion_id from horses where horse_breeding_parent_stallion_id>0)"
         total = con.execute("select count(*) from horses h where " + w).fetchone()[0]
@@ -2514,11 +2949,7 @@ def api_news_sires(con, q):
         got = rows(con, sql + " limit %d offset %d" % (count, first), params)
         total = got[0]["_total"] if got else 0
         ranked = [(r["id"], r) for r in got]
-    ads = []
-    for i, g in ranked:
-        h = one(con, "select * from horses where horse_horse_id=?", (i,))
-        if h:
-            ads.append(news_sire_ad(con, clean_blob(h), g, now))
+    ads = _news_sire_ads_batch(con, ranked, now)
     sids = {a["stable_id"] for a in ads} | {a["bought"][k] for a in ads if a.get("bought") for k in ("by_id", "from_id")}
     sids = [x for x in sids if x and x > 0]
     out["names"] = {"stable": {str(k): v for k, v in (name_map(con, "stables", "stable_stable_id", "stable_name", sids) if sids else {}).items() if v}}
@@ -2546,65 +2977,110 @@ def api_news_stats(con, q):
         out["boards"] = {}
         return out
     rc = set(columns(con, "race_results"))
-    col = lambda c: ("r." + c) if c in rc else "null"
+    col = lambda c: c if c in rc else "null"
     hc = set(columns(con, "horses")) if has_table(con, "horses") else set()
-    sire = "x.horse_breeding_parent_stallion_id" if "horse_breeding_parent_stallion_id" in hc else "null"
-    cur = con.execute("""select r.race_result_horse_id, %s, %s, %s, r.race_result_rank, %s, %s, %s, r.race_result_race_id
-        from race_results r left join horses x on x.horse_horse_id=r.race_result_horse_id
-        where r.race_result_date>? and r.race_result_date<=?""" % (col("race_result_person_jockey_id"), col("race_result_trainer_id"),
-                                                                     col("race_result_stable_id"), col("race_result_cash_received"),
-                                                                     col("race_result_rating"), sire), (frm, to))
-    # per entity: [starts, wins, places, prize, best rating, rating total, rated runs]
-    T = {"horse": {}, "jockey": {}, "trainer": {}, "stable": {}, "sire": {}}
+    has_sire = "horse_breeding_parent_stallion_id" in hc
+    cur = con.cursor()
+    cur.row_factory = None
+    cur.execute("""select race_result_horse_id, %s, %s, %s, race_result_rank, %s, %s, race_result_race_id
+        from race_results where race_result_date>? and race_result_date<=?""" % (
+        col("race_result_person_jockey_id"), col("race_result_trainer_id"),
+        col("race_result_stable_id"), col("race_result_cash_received"), col("race_result_rating")), (frm, to))
+    H, J, TR, ST, SI = {}, {}, {}, {}, {}
     races = set()
     runs = 0
-    for h, j, t, st, rk, cash, rt, sr, race in cur:
+    for h, j, t, st, rk, cash, rt, race in cur:
         runs += 1
         races.add(race)
-        win = rk == 1
-        place = rk is not None and 1 <= rk <= 3
-        for kind, i in (("horse", h), ("jockey", j), ("trainer", t), ("stable", st), ("sire", sr)):
-            if not i or i <= 0:
-                continue
-            a = T[kind].get(i)
+        w = 1 if rk == 1 else 0
+        p = 1 if (rk is not None and 1 <= rk <= 3) else 0
+        c = cash or 0
+        if h and h > 0:
+            a = H.get(h)
             if a is None:
-                a = T[kind][i] = [0, 0, 0, 0, None, 0, 0]
-            a[0] += 1
-            if win:
-                a[1] += 1
-            if place:
-                a[2] += 1
-            if cash:
-                a[3] += cash
-            if rt:
-                a[4] = rt if a[4] is None or rt > a[4] else a[4]
-                a[5] += rt
-                a[6] += 1
+                H[h] = [1, w, p, c, rt if rt else None, rt or 0, 1 if rt else 0]
+            else:
+                a[0] += 1; a[1] += w; a[2] += p; a[3] += c
+                if rt:
+                    if a[4] is None or rt > a[4]:
+                        a[4] = rt
+                    a[5] += rt; a[6] += 1
+        if j and j > 0:
+            a = J.get(j)
+            if a is None:
+                J[j] = [1, w, p, c, rt if rt else None, rt or 0, 1 if rt else 0]
+            else:
+                a[0] += 1; a[1] += w; a[2] += p; a[3] += c
+                if rt:
+                    if a[4] is None or rt > a[4]:
+                        a[4] = rt
+                    a[5] += rt; a[6] += 1
+        if t and t > 0:
+            a = TR.get(t)
+            if a is None:
+                TR[t] = [1, w, p, c, rt if rt else None, rt or 0, 1 if rt else 0]
+            else:
+                a[0] += 1; a[1] += w; a[2] += p; a[3] += c
+                if rt:
+                    if a[4] is None or rt > a[4]:
+                        a[4] = rt
+                    a[5] += rt; a[6] += 1
+        if st and st > 0:
+            a = ST.get(st)
+            if a is None:
+                ST[st] = [1, w, p, c, rt if rt else None, rt or 0, 1 if rt else 0]
+            else:
+                a[0] += 1; a[1] += w; a[2] += p; a[3] += c
+                if rt:
+                    if a[4] is None or rt > a[4]:
+                        a[4] = rt
+                    a[5] += rt; a[6] += 1
+    if has_sire and H:
+        hids = list(H)
+        for i in range(0, len(hids), 500):
+            chunk = hids[i:i + 500]
+            for hid_, sid_ in con.execute(
+                    "select horse_horse_id, horse_breeding_parent_stallion_id from horses where horse_horse_id in (%s) and horse_breeding_parent_stallion_id>0"
+                    % ",".join("?" * len(chunk)), chunk):
+                ha = H[hid_]
+                sa = SI.get(sid_)
+                if sa is None:
+                    SI[sid_] = list(ha)
+                else:
+                    sa[0] += ha[0]; sa[1] += ha[1]; sa[2] += ha[2]; sa[3] += ha[3]
+                    if ha[4] is not None and (sa[4] is None or ha[4] > sa[4]):
+                        sa[4] = ha[4]
+                    sa[5] += ha[5]; sa[6] += ha[6]
+    T = {"horse": H, "jockey": J, "trainer": TR, "stable": ST, "sire": SI}
     out.update({"runs": runs, "races": len(races)})
 
-    def top(kind, key, n=10, keep=lambda a: True):
-        items = [(i, a) for i, a in T[kind].items() if keep(a)]
-        items.sort(key=lambda x: key(x[1]), reverse=True)
-        return [{"id": i, "starts": a[0], "wins": a[1], "places": a[2], "prize": a[3], "best": a[4],
-                 "avg": round(a[5] / a[6], 1) if a[6] else None, "sr": round(100.0 * a[1] / a[0], 1) if a[0] else 0} for i, a in items[:n]]
+    def fmt_top(kind, pairs):
+        d = T[kind]
+        res = []
+        for t in pairs:
+            i = t[-1]
+            a = d[i]
+            res.append({"id": i, "starts": a[0], "wins": a[1], "places": a[2], "prize": a[3], "best": a[4],
+                        "avg": round(a[5] / a[6], 1) if a[6] else None, "sr": round(100.0 * a[1] / a[0], 1) if a[0] else 0})
+        return res
 
-    sr = lambda a: (a[1] / a[0], a[1]) if a[0] else (0, 0)
+    nl = heapq.nlargest
     out["boards"] = {
-        "horse_best": top("horse", lambda a: (a[4] or 0, a[1]), keep=lambda a: a[4]),
-        "horse_avg": top("horse", lambda a: (a[5] / a[6], a[6]), keep=lambda a: a[6] >= hmin) if hmin else [],
-        "horse_prize": top("horse", lambda a: a[3], keep=lambda a: a[3] > 0),
-        "horse_wins": top("horse", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
-        "horse_sr": top("horse", sr, keep=lambda a: a[0] >= hmin and a[1] > 0) if hmin else [],
-        "jockey_wins": top("jockey", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
-        "jockey_prize": top("jockey", lambda a: a[3], keep=lambda a: a[3] > 0),
-        "jockey_sr": top("jockey", sr, keep=lambda a: a[0] >= pmin and a[1] > 0),
-        "trainer_wins": top("trainer", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
-        "trainer_prize": top("trainer", lambda a: a[3], keep=lambda a: a[3] > 0),
-        "trainer_sr": top("trainer", sr, keep=lambda a: a[0] >= pmin and a[1] > 0),
-        "stable_prize": top("stable", lambda a: a[3], keep=lambda a: a[3] > 0),
-        "stable_wins": top("stable", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
-        "sire_wins": top("sire", lambda a: (a[1], a[3]), keep=lambda a: a[1] > 0),
-        "sire_prize": top("sire", lambda a: a[3], keep=lambda a: a[3] > 0),
+        "horse_best": fmt_top("horse", nl(10, ((a[4], a[1], -idx, i) for idx, (i, a) in enumerate(H.items()) if a[4]))),
+        "horse_avg": fmt_top("horse", nl(10, ((a[5] / a[6], a[6], -idx, i) for idx, (i, a) in enumerate(H.items()) if a[6] >= hmin))) if hmin else [],
+        "horse_prize": fmt_top("horse", nl(10, ((a[3], -idx, i) for idx, (i, a) in enumerate(H.items()) if a[3] > 0))),
+        "horse_wins": fmt_top("horse", nl(10, ((a[1], a[3], -idx, i) for idx, (i, a) in enumerate(H.items()) if a[1] > 0))),
+        "horse_sr": fmt_top("horse", nl(10, ((a[1] / a[0], a[1], -idx, i) for idx, (i, a) in enumerate(H.items()) if a[0] >= hmin and a[1] > 0))) if hmin else [],
+        "jockey_wins": fmt_top("jockey", nl(10, ((a[1], a[3], -idx, i) for idx, (i, a) in enumerate(J.items()) if a[1] > 0))),
+        "jockey_prize": fmt_top("jockey", nl(10, ((a[3], -idx, i) for idx, (i, a) in enumerate(J.items()) if a[3] > 0))),
+        "jockey_sr": fmt_top("jockey", nl(10, ((a[1] / a[0], a[1], -idx, i) for idx, (i, a) in enumerate(J.items()) if a[0] >= pmin and a[1] > 0))),
+        "trainer_wins": fmt_top("trainer", nl(10, ((a[1], a[3], -idx, i) for idx, (i, a) in enumerate(TR.items()) if a[1] > 0))),
+        "trainer_prize": fmt_top("trainer", nl(10, ((a[3], -idx, i) for idx, (i, a) in enumerate(TR.items()) if a[3] > 0))),
+        "trainer_sr": fmt_top("trainer", nl(10, ((a[1] / a[0], a[1], -idx, i) for idx, (i, a) in enumerate(TR.items()) if a[0] >= pmin and a[1] > 0))),
+        "stable_prize": fmt_top("stable", nl(10, ((a[3], -idx, i) for idx, (i, a) in enumerate(ST.items()) if a[3] > 0))),
+        "stable_wins": fmt_top("stable", nl(10, ((a[1], a[3], -idx, i) for idx, (i, a) in enumerate(ST.items()) if a[1] > 0))),
+        "sire_wins": fmt_top("sire", nl(10, ((a[1], a[3], -idx, i) for idx, (i, a) in enumerate(SI.items()) if a[1] > 0))),
+        "sire_prize": fmt_top("sire", nl(10, ((a[3], -idx, i) for idx, (i, a) in enumerate(SI.items()) if a[3] > 0))),
     }
     want = {"horse": set(), "person": set(), "stable": set()}
     for k, lst in out["boards"].items():
@@ -2616,70 +3092,73 @@ def api_news_stats(con, q):
     for kind, (t, idc, nc) in tables.items():
         m = name_map(con, t, idc, nc, list(want[kind])) if has_table(con, t) else {}
         out["names"][kind] = {str(i): n for i, n in m.items() if n}
-    out["first"] = con.execute("select min(race_result_date) from race_results").fetchone()[0]
+    out["first"] = gen_cache_get("rr_min_date", lambda: con.execute("select min(race_result_date) from race_results").fetchone()[0])
     return out
 
 
 # --------------------------------------------------------------------------- API: endpoints
 
 def my_stables(con, player_id, active_id):
-    """Stables the player manages, owns (and their sub-stables) or holds shares in, directly or through one of their stables.
-    Stables the player manages come first."""
+    """Stables the player manages, owns (and their sub-stables) or holds shares in."""
     if not player_id:
         return []
-    managed = [r[0] for r in con.execute("""select distinct staff_stable_id from staff where staff_person_id=? and staff_end_date is null
-        and staff_current_role in ('Manager','Assistant manager') order by staff_current_role='Assistant manager', staff_start_date""", (player_id,))] \
-        if has_table(con, "staff") else []
-    jobs = dict(con.execute("""select staff_stable_id, staff_current_role from staff where staff_person_id=? and staff_end_date is null
-        and staff_current_role in ('Manager','Assistant manager')""", (player_id,)).fetchall()) if managed else {}
-    owned = [r[0] for r in con.execute("select stable_stable_id from stables where stable_owner_id=?", (player_id,))]
-    if active_id and active_id not in owned:
-        owned.append(active_id)
-    if owned:
-        q = ",".join("?" * len(owned))
-        owned += [r[0] for r in con.execute("select stable_stable_id from stables where stable_parent_stable_id in (%s)" % q, owned) if r[0] not in owned]
-    shares = {}
-    if has_table(con, "stable_investors"):
-        q = ",".join("?" * len(owned)) if owned else "null"
-        for sid, n, holder in con.execute("""select investor_stable_id, investor_shares_owned, investor_holder_stable_id from stable_investors
-                where investor_person_id=? or investor_holder_stable_id in (%s)""" % q, [player_id] + owned):
-            shares.setdefault(sid, [0, set()])
-            shares[sid][0] += n or 0
-            if holder and holder != sid:
-                shares[sid][1].add(holder)
-    ids = list(dict.fromkeys(managed + owned + list(shares)))
-    if not ids:
-        return []
-    q = ",".join("?" * len(ids))
-    info = {r["id"]: r for r in rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner_id,
-        s.stable_total_shares as total_shares, s.stable_liquidated as closed, s.stable_parent_stable_id as parent_id,
-        coalesce(t.horses,0) as horses, coalesce(t.starts,0) as starts, coalesce(t.wins,0) as wins, t.prize, t.net_worth
-        from stables s left join hrmv_stable_stats t on t.stable_id=s.stable_stable_id where s.stable_stable_id in (%s)""" % q, ids)}
-    names = {i: info[i]["name"] for i in info}
-    out = []
-    for i in ids:
-        r = info.get(i)
-        if not r:
-            continue
-        mine = r["owner_id"] == player_id or i in owned or i in jobs
-        n, via = shares.get(i, [0, set()])
-        pct_ = (100.0 * n / r["total_shares"]) if r["total_shares"] else None
-        job = jobs.get(i)
-        if job and r["owner_id"] == player_id:
-            role = "Owner & %s" % job.lower()
-        elif job:
-            role = job
-        elif r["owner_id"] == player_id:
-            role = "Owner"
-        elif i in owned:
-            role = "Part of %s" % names.get(r["parent_id"], "your stable")
-        else:
-            role = "Shareholder"
-        out.append(dict(r, role=role, mine=mine, managed=bool(job), shares=n, share_pct=pct_, via=[{"id": v, "name": names.get(v)} for v in via if v in names],
-                        active=i == active_id, closed=r["closed"] in (1, "1", "true", True)))
-    order = {i: n for n, i in enumerate(managed)}
-    out.sort(key=lambda r: (not r["managed"], not r["active"], order.get(r["id"], 99), not r["mine"], r["closed"], -(r["share_pct"] or 0), r["name"] or ""))
-    return out
+    def load():
+        managed, jobs = [], {}
+        if has_table(con, "staff"):
+            for sid_, role_ in con.execute("""select staff_stable_id, staff_current_role from staff where staff_person_id=? and staff_end_date is null
+                    and staff_current_role in ('Manager','Assistant manager') order by staff_current_role='Assistant manager', staff_start_date""", (player_id,)):
+                if sid_ not in jobs:
+                    managed.append(sid_)
+                jobs[sid_] = role_
+        owned = [r[0] for r in con.execute("select stable_stable_id from stables where stable_owner_id=?", (player_id,))]
+        if active_id and active_id not in owned:
+            owned.append(active_id)
+        if owned:
+            q = ",".join("?" * len(owned))
+            owned += [r[0] for r in con.execute("select stable_stable_id from stables where stable_parent_stable_id in (%s)" % q, owned) if r[0] not in owned]
+        shares = {}
+        if has_table(con, "stable_investors"):
+            q = ",".join("?" * len(owned)) if owned else "null"
+            for sid, n, holder in con.execute("""select investor_stable_id, investor_shares_owned, investor_holder_stable_id from stable_investors
+                    where investor_person_id=? or investor_holder_stable_id in (%s)""" % q, [player_id] + owned):
+                shares.setdefault(sid, [0, set()])
+                shares[sid][0] += n or 0
+                if holder and holder != sid:
+                    shares[sid][1].add(holder)
+        ids = list(dict.fromkeys(managed + owned + list(shares)))
+        if not ids:
+            return []
+        q = ",".join("?" * len(ids))
+        info = {r["id"]: r for r in rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner_id,
+            s.stable_total_shares as total_shares, s.stable_liquidated as closed, s.stable_parent_stable_id as parent_id,
+            coalesce(t.horses,0) as horses, coalesce(t.starts,0) as starts, coalesce(t.wins,0) as wins, t.prize, t.net_worth
+            from stables s left join hrmv_stable_stats t on t.stable_id=s.stable_stable_id where s.stable_stable_id in (%s)""" % q, ids)}
+        names = {i: info[i]["name"] for i in info}
+        out = []
+        for i in ids:
+            r = info.get(i)
+            if not r:
+                continue
+            mine = r["owner_id"] == player_id or i in owned or i in jobs
+            n, via = shares.get(i, [0, set()])
+            pct_ = (100.0 * n / r["total_shares"]) if r["total_shares"] else None
+            job = jobs.get(i)
+            if job and r["owner_id"] == player_id:
+                role = "Owner & %s" % job.lower()
+            elif job:
+                role = job
+            elif r["owner_id"] == player_id:
+                role = "Owner"
+            elif i in owned:
+                role = "Part of %s" % names.get(r["parent_id"], "your stable")
+            else:
+                role = "Shareholder"
+            out.append(dict(r, role=role, mine=mine, managed=bool(job), shares=n, share_pct=pct_, via=[{"id": v, "name": names.get(v)} for v in via if v in names],
+                            active=i == active_id, closed=r["closed"] in (1, "1", "true", True)))
+        order = {i: n for n, i in enumerate(managed)}
+        out.sort(key=lambda r: (not r["managed"], not r["active"], order.get(r["id"], 99), not r["mine"], r["closed"], -(r["share_pct"] or 0), r["name"] or ""))
+        return out
+    return gen_cache_get(("my_stables", player_id, active_id), load)
 
 
 def owned_stable_ids(con):
@@ -2779,29 +3258,38 @@ AWARD_ROLE_ORDER = ["Owner", "Manager", "Head trainer", "Trainer", "Jockey", "Ca
 
 
 def person_horse_awards(con, pids, races=False):
-    """Horse awards (season and concept awards; with races=True also Group/Listed race-win awards) that these people share in:
-    as the horse's jockey, trainer, head trainer, manager or caretaker that the game wrote on the award, or as anyone who managed
-    the horse's stable on the award date (the game writes one manager only, as on race results).
-    {person: [award row + "roles": [...]]}"""
     pids = {p for p in pids if p}
     out = {p: [] for p in pids}
     if not pids or not has_table(con, "awards"):
         return out
     acols = columns(con, "awards")
     roles = [(c, r) for c, r in AWARD_ROLE_COLS if c in acols]
-    by_st, _ = manager_tenures(con)
+    by_st, by_p = manager_tenures(con)
+    own = ownership(con)["pct"]
     sql = """select a.award_id as id, a.award_category as cat, a.award_year as year, a.award_date as date, a.award_rank as rank,
         a.award_value as value, a.award_description as description, a.award_race_id as race_id, a.award_entity_type as etype,
         a.award_entity_id as eid, case when a.award_entity_type='horse' then coalesce(a.award_horse_id, a.award_entity_id) end as horse_id,
         coalesce(a.award_stable_id, case when a.award_entity_type='stable' then a.award_entity_id end) as stable_id,
         a.award_jockey_id as jockey_id%s from awards a where a.award_entity_type in ('horse', 'stable')""" % "".join(", a.%s as %s" % (c, c) for c, _ in roles)
-    own = ownership(con)["pct"]       # stable awards (Stable of the Year, the Thravang Award…) also go to the stable's owner
     if not races:
         sql += " and a.award_category not in ('g1_race','g2_race','g3_race','listed_race')"
+    rel_stables = {st for p in pids for st, _, _ in by_p.get(p, ())}
+    for st, h in own.items():
+        if h and h[0] == "person" and h[1] in pids:
+            rel_stables.add(st)
+    if len(pids) <= 400 and len(rel_stables) <= 400:
+        plist = ",".join(str(int(p)) for p in pids)
+        conds = ["a.%s in (%s)" % (c, plist) for c, _ in roles]
+        if rel_stables:
+            slist = ",".join(str(int(st)) for st in rel_stables)
+            conds.append("a.award_stable_id in (%s)" % slist)
+            conds.append("(a.award_entity_type='stable' and a.award_entity_id in (%s))" % slist)
+        if conds:
+            sql += " and (" + " or ".join(conds) + ")"
     for r in rows(con, sql):
         got = {}
         for c, role in roles:
-            if r["etype"] == "stable" and role != "Manager":      # stable awards: only its owner and managers
+            if r["etype"] == "stable" and role != "Manager":
                 continue
             if r.get(c) in pids:
                 got.setdefault(r[c], set()).add(role)
@@ -2822,11 +3310,9 @@ def person_horse_awards(con, pids, races=False):
 
 
 def api_awards_of(con, kind, eid):
-    """The Awards tab of a horse or a person: every season award, and every Group/Listed race win.
-    A person's race wins are the ones they rode, trained, managed or looked after (the role is given)."""
     if not has_table(con, "awards"):
         return {"awards": []}
-    concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+    concepts = concepts_map(con)
     sel = """select a.award_id as id, a.award_category as cat, a.award_year as year, a.award_date as date, a.award_rank as rank,
         a.award_value as value, a.award_description as description, a.award_race_id as race_id, a.award_entity_type as etype,
         a.award_entity_id as eid, a.award_horse_id as horse_id, a.award_stable_id as stable_id, a.award_jockey_id as jockey_id %s
@@ -2837,32 +3323,31 @@ def api_awards_of(con, kind, eid):
             r["horse_id"] = r["horse_id"] or eid
     else:
         data = rows(con, sel % "" + " where a.award_entity_type='person' and a.award_entity_id=?", (eid,))
-        # horse awards and Group/Listed race wins they shared in, with their role(s)
         for r in person_horse_awards(con, [eid], races=True).get(eid, []):
             r["role"] = " & ".join(r.pop("roles"))
             r["horse_award"] = r["cat"] not in AWARD_RACE_CATS.values()
             r["stable_award"] = r["etype"] == "stable"
             data.append(r)
-    # Group 2/3 and Listed wins the awards table doesn't hold, from the results (for a person: the races they rode)
     have = {r["race_id"] for r in data if r.get("race_id")}
     rcols = set(columns(con, "race_results")) if has_table(con, "race_results") else set()
     params = [eid]
     if kind == "horse":
         who = "r.race_result_horse_id=?"
-    else:     # rode, head-trained or managed (by the result, or by managing the stable that day)
+        from_sql = "from race_results r join races x on x.races_race_id=r.race_result_race_id"
+    else:
         who = "(" + " or ".join("r.%s=?1" % c for c in ("race_result_person_jockey_id", "race_result_stable_head_trainer_id", "race_result_trainer_id", "race_result_stable_manager_id") if c in rcols)
         mgr = [(st, a, b) for st, a, b in manager_tenures(con)[1].get(eid, ())]
         if mgr:
             who += " or r.race_result_stable_id in (%s)" % ",".join(str(int(st)) for st in {m[0] for m in mgr})
         who += ")"
+        from_sql = "from races x cross join race_results r on r.race_result_race_id=x.races_race_id"
     extra = ", r.race_result_stable_head_trainer_id as ht_id" if "race_result_stable_head_trainer_id" in rcols else ", null as ht_id"
     extra += ", r.race_result_stable_manager_id as mg_id" if "race_result_stable_manager_id" in rcols else ", null as mg_id"
     extra += ", r.race_result_trainer_id as tr_id" if "race_result_trainer_id" in rcols else ", null as tr_id"
     for w in rows(con, """select r.race_result_date as date, r.race_result_cash_received as value, x.races_race_name as description,
             x.races_race_id as race_id, x.races_type_of_race as race_type, r.race_result_horse_id as horse_id,
             r.race_result_person_jockey_id as jockey_id, r.race_result_stable_id as stable_id%s
-            from race_results r join races x on x.races_race_id=r.race_result_race_id
-            where %s and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')""" % (extra, who), params) if "race_result_stable_id" in rcols else []:
+            %s where %s and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')""" % (extra, from_sql, who), params) if "race_result_stable_id" in rcols else []:
         if w["race_id"] in have:
             continue
         ht, mg, tr = w.pop("ht_id"), w.pop("mg_id"), w.pop("tr_id")
@@ -2872,14 +3357,14 @@ def api_awards_of(con, kind, eid):
                 rs.add("Manager")
             if ht == eid:
                 rs.add("Head trainer")
-            if tr == eid:       # 16.8.1: the horse's own trainer too, as on the Overview's "As a trainer"
+            if tr == eid:
                 rs.add("Trainer")
             if w["jockey_id"] == eid:
                 rs.add("Jockey")
             if not rs:
                 continue
             w["role"] = " & ".join(x for x in AWARD_ROLE_ORDER if x in rs)
-        yr = (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=w["date"])).year if w["date"] is not None else None
+        yr = utc_year(w["date"]) if w["date"] is not None else None
         data.append(dict(w, id=None, cat=AWARD_RACE_CATS[w.pop("race_type")], year=yr, rank=None, etype=kind, eid=eid))
     hn = name_map(con, "horses", "horse_horse_id", "horse_name", [r["horse_id"] for r in data])
     sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in data])
@@ -2895,10 +3380,9 @@ def api_awards_of(con, kind, eid):
 
 
 def api_awards(con, q):
-    """Season awards year by year (Group and Listed race wins are left out)."""
     if not has_table(con, "awards"):
         return {"groups": [], "years": [], "winners": []}
-    concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+    concepts = concepts_map(con)
     data = rows(con, """select award_category as cat, award_entity_type as etype, award_entity_id as eid, award_year as year, award_rank as rank,
         award_value as value, award_description as description, award_stable_id as stable_id, award_horse_id as horse_id
         from awards where award_category not like '%\\_race' escape '\\' and award_category not in ('g1_race','g2_race','g3_race','listed_race')
@@ -2982,17 +3466,31 @@ def api_status(con, q):
     return out
 
 
-def home_leaders(con):
-    """Leader boards for the whole save, shown on the home page."""
+def home_leaders(con, with_top=False):
     hsel = """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth, h.horse_deceased_date as died,
         h.horse_stable_id as stable_id, st.stable_name as stable, h.horse_international_rating as rating, h.horse_peak_rating as peak,
         h.horse_career_earnings as earnings, coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins, %s as g1
         from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id left join stables st on st.stable_stable_id=h.horse_stable_id """ % gwins("h", "s", "g1")
-    # every horse board comes as {all, alive, dead}; the home page switches between them
+    esel = ("""select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_gender as gender, h.horse_birth_date as birth, h.horse_deceased_date as died,
+        h.horse_stable_id as stable_id, st.stable_name as stable, h.horse_international_rating as rating, h.horse_peak_rating as peak,
+        h.horse_career_earnings as earnings, h.horse_form as form, coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins, %s as g1
+        from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id left join stables st on st.stable_stable_id=h.horse_stable_id """ % gwins("h", "s", "g1")) if with_top else hsel
+    earners_raw = horse_status_lists(lambda w: rows(con, esel + "where %s order by h.horse_career_earnings desc limit 10" % w))
+    top_horses = None
+    if with_top:
+        top_horses = {}
+        earners = {}
+        for k, lst in earners_raw.items():
+            top_horses[k] = [{"id": r["id"], "name": r["name"], "sex": r["sex"], "gender": r["gender"], "birth": r["birth"],
+                              "died": r["died"], "earnings": r["earnings"], "rating": r["rating"], "stable_id": r["stable_id"],
+                              "stable_name": r["stable"], "form": r["form"]} for r in lst]
+            earners[k] = [{kk: vv for kk, vv in r.items() if kk not in ("sex", "form")} for r in lst]
+    else:
+        earners = earners_raw
     out = {
         "rated": horse_status_lists(lambda w: rows(con, hsel + "where %s order by h.horse_international_rating desc limit 10" % w)),
         "wins": horse_status_lists(lambda w: rows(con, hsel + "where h.horse_horse_id in (select s2.horse_id from hrmv_horse_stats s2 join horses h on h.horse_horse_id=s2.horse_id where %s order by s2.wins desc limit 10) order by wins desc, starts" % w)),
-        "earners": horse_status_lists(lambda w: rows(con, hsel + "where %s order by h.horse_career_earnings desc limit 10" % w)),
+        "earners": earners,
         "g1": horse_status_lists(lambda w: home_g1(con, hsel, w)),
     }
     pc = columns(con, "persons")
@@ -3004,20 +3502,29 @@ def home_leaders(con):
             person_trainer_winnings as prize from persons order by person_trainer_wins desc limit 10""")
     out["stables"] = rows(con, """select s.stable_stable_id as id, s.stable_name as name, t.starts, t.wins, t.prize, t.g1, t.horses
         from hrmv_stable_stats t join stables s on s.stable_stable_id=t.stable_id order by t.wins desc limit 10""")
-    sires = rows(con, """select g.sid as id, p.horse_name as name, g.foals, g.winners, g.earnings, p.horse_deceased_date as died,
-            (g.sid in (select pk from hrmv_removed where tbl='horses')) as removed from (
-            select h.horse_breeding_parent_stallion_id as sid, count(*) as foals, sum(coalesce(s.wins,0) > 0) as winners,
-                sum(coalesce(h.horse_career_earnings,0)) as earnings
-            from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id where h.horse_breeding_parent_stallion_id > 0 group by 1
-            order by earnings desc limit 400) g left join horses p on p.horse_horse_id=g.sid order by g.earnings desc""")
+    if has_table(con, "hrmv_horse_foals") and "sire_earnings" in columns(con, "hrmv_horse_foals"):
+        sires = rows(con, """select g.horse_id as id, p.horse_name as name, g.sire_foals as foals, g.sire_winners as winners, g.sire_earnings as earnings,
+                p.horse_deceased_date as died, (g.horse_id in (select pk from hrmv_removed where tbl='horses')) as removed
+                from (select horse_id, sire_foals, sire_winners, sire_earnings from hrmv_horse_foals where as_sire=1 order by sire_earnings desc limit 400) g
+                left join horses p on p.horse_horse_id=g.horse_id order by g.sire_earnings desc""")
+    else:
+        sires = rows(con, """select g.sid as id, p.horse_name as name, g.foals, g.winners, g.earnings, p.horse_deceased_date as died,
+                (g.sid in (select pk from hrmv_removed where tbl='horses')) as removed from (
+                select h.horse_breeding_parent_stallion_id as sid, count(*) as foals, sum(coalesce(s.wins,0) > 0) as winners,
+                    sum(coalesce(h.horse_career_earnings,0)) as earnings
+                from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id where h.horse_breeding_parent_stallion_id > 0 group by 1
+                order by earnings desc limit 400) g left join horses p on p.horse_horse_id=g.sid order by g.earnings desc""")
     out["sires"] = {"all": sires[:10], "alive": [r for r in sires if r["died"] is None and not r["removed"]][:10],
                     "dead": [r for r in sires if r["died"] is not None][:10]}
-    return out
+    return (out, top_horses) if with_top else out
 
 
 def home_g1(con, hsel, w):
-    """The most Group 1 wins: only horses with one are sorted (16.9.1, quicker), unless fewer than ten have any."""
-    out = rows(con, hsel + "where %s and (coalesce(h.horse_g1_wins,0) > 0 or s.g1 > 0) order by g1 desc, h.horse_career_earnings desc limit 10" % w)
+    out = rows(con, hsel + """where h.horse_horse_id in (
+            select horse_horse_id from horses where horse_g1_wins > 0
+            union
+            select horse_id from hrmv_horse_stats where g1 > 0
+        ) and %s order by g1 desc, h.horse_career_earnings desc limit 10""" % w)
     if len(out) < 10:
         out = rows(con, hsel + "where %s order by g1 desc, h.horse_career_earnings desc limit 10" % w)
     return out
@@ -3029,17 +3536,12 @@ HORSE_STATUS_SQL = {"all": "1=1",
 
 
 def horse_status_lists(fetch):
-    """The same horse list three ways: every horse, horses still alive, and horses that have died."""
     return {k: fetch(w) for k, w in HORSE_STATUS_SQL.items()}
 
 
 def api_home(con, q):
     gd = META.get("game_date") or time.time()
-    top_horses = horse_status_lists(lambda w: rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_gender as gender,
-        h.horse_birth_date as birth, h.horse_deceased_date as died, h.horse_career_earnings as earnings, h.horse_international_rating as rating,
-        h.horse_stable_id as stable_id, s.stable_name as stable_name, h.horse_form as form
-        from horses h left join stables s on s.stable_stable_id=h.horse_stable_id
-        where %s order by h.horse_career_earnings desc limit 10""" % w))
+    leaders, top_horses = home_leaders(con, with_top=True)
     recent_big = rows(con, """select %s, c.racecourse_name as course, c.racecourse_racecourse_id as course_id,
         (select r.race_result_horse_id from race_results r where r.race_result_race_id=x.races_race_id and r.race_result_rank=1 limit 1) as winner_id
         from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
@@ -3061,9 +3563,15 @@ def api_home(con, q):
         where x.races_race_date_time>? order by x.races_race_date_time limit 10""" % RACE_COLS, (gd,))
     sid = META.get("player_stable_id")
     if sid:
-        out["my_horses"] = horse_status_lists(lambda w: rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_gender as gender,
+        all_mine = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_sex as sex, h.horse_gender as gender,
             h.horse_birth_date as birth, h.horse_deceased_date as died, h.horse_career_earnings as earnings, h.horse_international_rating as rating, h.horse_form as form
-            from horses h where h.horse_stable_id=? and %s order by h.horse_career_earnings desc""" % w, (sid,)))
+            from horses h where h.horse_stable_id=? order by h.horse_career_earnings desc""", (sid,))
+        rem = {r[0] for r in con.execute("select pk from hrmv_removed where tbl='horses'")} if has_table(con, "hrmv_removed") else set()
+        out["my_horses"] = {
+            "all": all_mine,
+            "alive": [r for r in all_mine if r["died"] is None and r["id"] not in rem],
+            "dead": [r for r in all_mine if r["died"] is not None],
+        }
     pid = META.get("player_id")
     if pid:
         out["me"] = one(con, """select person_person_id as id, person_full_name as name, person_jockey_starts as jockey_starts,
@@ -3086,7 +3594,6 @@ def api_home(con, q):
             left join horses h on h.horse_horse_id=p.race_participant_horse_id
             where p.race_participant_person_jockey_id=? and x.races_race_date_time>? order by x.races_race_date_time limit 10""" % RACE_COLS,
                                  (pid, gd)) if has_table(con, "race_participants") else []
-    # race cards: your next rides first, then the next Group races
     card_ids = []
     for r in out.get("my_upcoming") or []:
         if r["race_id"] not in card_ids:
@@ -3111,9 +3618,8 @@ def api_home(con, q):
             where p.race_participant_race_id=? order by p.race_participant_starting_position""", (rid,)) if has_table(con, "race_participants") else []
         cards.append(race)
     out["race_cards"] = cards
-    _out = out
-    _out["leaders"] = home_leaders(con)
-    return _out
+    out["leaders"] = leaders
+    return out
 
 
 def api_search(con, q):
@@ -3122,22 +3628,26 @@ def api_search(con, q):
         return {"results": []}
     like = "%" + term + "%"
     res = []
-    for r in rows(con, "select horse_horse_id as id, horse_name as name, horse_gender as extra from horses where horse_name like ? order by horse_career_earnings desc limit 8", (like,)):
+    for r in rows(con, "select horse_horse_id as id, horse_name as name, horse_gender as extra from horses where horse_name like ? order by +horse_career_earnings desc limit 8", (like,)):
         res.append({"type": "horse", **r})
-    for r in rows(con, "select person_person_id as id, person_full_name as name, '' as extra from persons where person_full_name like ? order by person_fame_calculated desc limit 6", (like,)):
+    for r in rows(con, "select person_person_id as id, person_full_name as name, '' as extra from persons where person_full_name like ? order by +person_fame_calculated desc limit 6", (like,)):
         res.append({"type": "person", **r})
     for r in rows(con, "select stable_stable_id as id, stable_name as name, '' as extra from stables where stable_name like ? order by stable_prestige desc limit 5", (like,)):
         res.append({"type": "stable", **r})
     for r in rows(con, "select racecourse_racecourse_id as id, racecourse_name as name, racecourse_location_country as extra from racecourses where racecourse_name like ? or racecourse_nickname like ? limit 5", (like, like)):
         res.append({"type": "course", **r})
-    for r in rows(con, """select max(x.races_race_id) as id, x.races_race_name as name,
-        coalesce(x.races_type_of_race,'') || ' · ' || coalesce(max(c.racecourse_name),'') as extra
-        from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
-        left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
-        where x.races_race_name like ? and x.races_race_date_time<=?
-        group by coalesce(nullif(x.races_calendar_id,''), x.races_race_name || '@' || d.raceday_racecourse_id || '@' || coalesce(x.races_type_of_race,''))
-        order by min(coalesce(x.races_grade,9)) limit 6""", (like, META.get("game_date") or 4e9)):
-        res.append({"type": "race", **r})
+    if has_table(con, "hrmv_search_races"):
+        for r in rows(con, "select id, name, extra from hrmv_search_races where name like ? order by grade limit 6", (like,)):
+            res.append({"type": "race", **r})
+    else:
+        for r in rows(con, """select max(x.races_race_id) as id, x.races_race_name as name,
+            coalesce(x.races_type_of_race,'') || ' · ' || coalesce(max(c.racecourse_name),'') as extra
+            from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
+            left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+            where x.races_race_name like ? and x.races_race_date_time<=?
+            group by coalesce(nullif(x.races_calendar_id,''), x.races_race_name || '@' || d.raceday_racecourse_id || '@' || coalesce(x.races_type_of_race,''))
+            order by min(coalesce(x.races_grade,9)) limit 6""", (like, META.get("game_date") or 4e9)):
+            res.append({"type": "race", **r})
     have = {(r["type"], r["id"]) for r in res}
     res += [r for r in notes_search(con, term) if ("horse", r["id"]) not in have]
     return {"results": res}
@@ -3151,28 +3661,29 @@ HORSE_ROLES = ("racing", "breeding", "retired", "unraced")
 
 
 def horse_role_where(con, q, where):
-    """The Role and Sires & dams filters on the horse lists (16.7.14). The save has no racing / retired / breeding status,
-    so it's worked out: breeding = at stud, leased out, in foal, or had a foal in the last two years; racing = ran in the
-    last 12 months; not raced yet = no starts and under 5; retired = the rest. A horse you've pinned to one of the game's
-    lists (racing, breeding, retired) goes there. Uses the hrmv_horse_stats join "s". Returns True when it needs it."""
     role, parent = q.get("role"), q.get("parent")
     if role not in HORSE_ROLES and parent not in ("sires", "dams"):
         return False
     gd = float(META.get("game_date") or time.time())
     hc = set(columns(con, "horses"))
     col = lambda c: ("h.%s is not null" % c) if c in hc else "0"
-    # a pin is the date you put the horse on that list in the game; if it's on more than one, the latest counts
     pv = lambda c: ("coalesce(h.%s, 0)" % c) if c in hc else "0"
     b_, r_, ra_ = pv("horse_breeding_pinned"), pv("horse_retired_pinned"), pv("horse_racing_pinned")
     pin_b = "(%s > 0 and %s >= %s and %s >= %s)" % (b_, b_, r_, b_, ra_)
     pin_r = "(%s > 0 and %s > %s and %s >= %s)" % (r_, r_, b_, r_, ra_)
     pin_ra = "(%s > 0 and %s > %s and %s > %s)" % (ra_, ra_, b_, ra_, r_)
     nopin = "(%s = 0 and %s = 0 and %s = 0)" % (b_, r_, ra_)
-    foal_any = """(exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id%s)
-        or exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id%s))"""
-    recent = " and o.horse_birth_date > %r" % (gd - 2 * YEAR)
+    use_foals = has_table(con, "hrmv_horse_foals")
+    if use_foals:
+        # coalesce prevents NULL breaking outer NOT(...) under 3-valued logic
+        recent_foal = "(coalesce(f.last_foal, -1e18) > %r)" % (gd - 2 * YEAR)
+    else:
+        foal_any = """(exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id%s)
+            or exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id%s))"""
+        recent = " and o.horse_birth_date > %r" % (gd - 2 * YEAR)
+        recent_foal = foal_any % (recent, recent)
     breeding_auto = "(%s or %s or %s or %s)" % (col("horse_stud_date"), col("horse_lease_date"),
-                                                 pregnant_sql("h") if "horse_is_pregnant" in hc else "0", foal_any % (recent, recent))
+                                                 pregnant_sql("h") if "horse_is_pregnant" in hc else "0", recent_foal)
     alive = "h.horse_deceased_date is null and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')"
     ran_recently = "coalesce(s.last_run, 0) >= %r" % (gd - YEAR)
     unraced = "coalesce(s.starts, 0) = 0 and h.horse_birth_date > %r" % (gd - 5 * YEAR)
@@ -3185,30 +3696,72 @@ def horse_role_where(con, q, where):
     elif role == "retired":
         where.append("(%s and (%s or (%s and not %s and not %s and not (%s))))" % (alive, pin_r, nopin, breeding_auto, ran_recently, unraced))
     if parent == "sires":
-        where.append("(h.horse_sex='Male' and (%s or exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id)))" % col("horse_stud_date"))
+        has_s = "coalesce(f.as_sire, 0) = 1" if use_foals else "exists (select 1 from horses o where o.horse_breeding_parent_stallion_id=h.horse_horse_id)"
+        where.append("(h.horse_sex='Male' and (%s or %s))" % (col("horse_stud_date"), has_s))
     elif parent == "dams":
-        where.append("(h.horse_sex='Female' and (%s or exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id)))" % (pregnant_sql("h") if "horse_is_pregnant" in hc else "0"))
+        has_d = "coalesce(f.as_dam, 0) = 1" if use_foals else "exists (select 1 from horses o where o.horse_breeding_parent_mare_id=h.horse_horse_id)"
+        where.append("(h.horse_sex='Female' and (%s or %s))" % (pregnant_sql("h") if "horse_is_pregnant" in hc else "0", has_d))
     return True
 
 
 def rank_select(sort_expr, natural_asc, d="desc"):
-    """Each row's rank in the sorted column, over every row the filters keep: the best is 1 whichever way it's sorted,
-    equal figures share a rank (16.7.11 on the Stable table; 16.7.14 on the horse lists). 16.13.4: rows with an empty
-    figure (listed last either way) carry on the count after the rest, in the order they're listed, instead of having no
-    number. (Its window has the list's own order, so a page still reads only as far as it needs.)"""
     return (", case when %s is null then row_number() over (order by %s) else rank() over (order by %s) end as _rank "
             % (sort_expr, order_sql(sort_expr, d), order_sql(sort_expr, "asc" if natural_asc else "desc")))
 
 
 def ranked_ids(con, id_col, from_sql, joins, w, params, sort, d, natural_asc, size, off):
-    """The ids on one page of a sorted list, with each row's rank, in a small first query (16.9.2): only the joins the
-    filters and the sort need, and none of the page's other columns, so a sort no index covers (by name, stable, sire…)
-    sorts a list of ids rather than every row with all its columns. joins: [(alias, join sql)]."""
     used = w + " " + sort
     need = " ".join(j for a, j in joins if re.search(r"\b%s\." % re.escape(a), used))
-    sql = "select %s as id %s from %s %s %s order by %s limit %d offset %d" % (
-        id_col, rank_select(sort, natural_asc, d), from_sql, need, w, order_sql(sort, d), size, off)
-    return [(r[0], r[1]) for r in con.execute(sql, params)]
+    if "select " in sort.lower():
+        sql = "select %s as id %s from %s %s %s order by %s limit %d offset %d" % (
+            id_col, rank_select(sort, natural_asc, d), from_sql, need, w, order_sql(sort, d), size, off)
+        return [(r[0], r[1]) for r in con.execute(sql, params)]
+    page_rows = con.execute("select %s as id, %s from %s %s %s order by %s limit %d offset %d" % (
+        id_col, sort, from_sql, need, w, order_sql(sort, d), size, off), params).fetchall()
+    if not page_rows:
+        return []
+    natural_d = "asc" if natural_asc else "desc"
+    better_op = "<" if natural_asc else ">"
+    wa = (w + " and ") if w else " where "
+    if d == natural_d:
+        out = []
+        prev_v = None
+        prev_rk = None
+        first_nn = True
+        for i, (rid, v) in enumerate(page_rows):
+            if v is None:
+                out.append((rid, off + i + 1))
+                continue
+            if first_nn:
+                first_nn = False
+                if off == 0:
+                    rk = i + 1
+                else:
+                    rk = con.execute("select count(*) from %s %s%s%s %s ?" % (from_sql, need, wa, sort, better_op),
+                                     list(params) + [v]).fetchone()[0] + 1
+            elif v == prev_v:
+                rk = prev_rk
+            else:
+                rk = off + i + 1
+            prev_v, prev_rk = v, rk
+            out.append((rid, rk))
+        return out
+    vals = list(dict.fromkeys(v for _, v in reversed(page_rows) if v is not None))
+    rk_map = {}
+    if vals:
+        v_best, v_worst = vals[0], vals[-1]
+        above = con.execute("select count(*) from %s %s%s%s %s ?" % (from_sql, need, wa, sort, better_op),
+                            list(params) + [v_best]).fetchone()[0]
+        if len(vals) == 1:
+            rk_map[v_best] = above + 1
+        else:
+            lo, hi = (v_best, v_worst) if natural_asc else (v_worst, v_best)
+            cum = above
+            for v, cnt in con.execute("select %s, count(*) from %s %s%s%s >= ? and %s <= ? group by 1 order by 1 %s"
+                                      % (sort, from_sql, need, wa, sort, sort, natural_d), list(params) + [lo, hi]):
+                rk_map[v] = cum + 1
+                cum += cnt
+    return [(rid, (off + i + 1) if v is None else rk_map[v]) for i, (rid, v) in enumerate(page_rows)]
 
 
 def rows_in_order(con, sql_head, id_col, ranked):
@@ -3245,14 +3798,22 @@ def api_horses(con, q):
         where.append("h.horse_stable_id=?")
         params.append(to_int(q["stable"]))
     notes_filter(where, q, con=con)
-    needs_stats = horse_role_where(con, q, where)
-    needs_stats = horse_code_where(con, q, where) or needs_stats
+    needs_role = horse_role_where(con, q, where)
+    needs_stats = horse_code_where(con, q, where) or needs_role
     sort, d = sort_args(q, HORSE_SORTS, "earnings")
     page, off = page_args(q)
     w = (" where " + " and ".join(where)) if where else ""
     sj = " left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id" if needs_stats else ""
-    total = count_rows(con, "select count(*) from horses h" + sj + w, params)
-    ranked = ranked_ids(con, "h.horse_horse_id", "horses h", [("s", sj), ("st", "left join stables st on st.stable_stable_id=h.horse_stable_id")],
+    fj = " left join hrmv_horse_foals f on f.horse_id=h.horse_horse_id" if (needs_role and has_table(con, "hrmv_horse_foals")) else ""
+    if len(where) == 1 and status in ("alive", "dead") and not needs_stats:
+        mc = hrmv_meta_get(con, status + "_horses")
+        total = mc if mc is not None else count_rows(con, "select count(*) from horses h" + w, params)
+    elif not where and not needs_stats and "horses" in (META.get("counts") or {}):
+        total = META["counts"]["horses"]
+    else:
+        total = count_rows(con, "select count(*) from horses h" + sj + fj + w, params)
+    ranked = ranked_ids(con, "h.horse_horse_id", "horses h",
+                        [("s", sj), ("f", fj), ("st", "left join stables st on st.stable_stable_id=h.horse_stable_id")],
                         w, params, sort, d, (q.get("sort") or "earnings") == "name", page_size(), off)
     data = rows_in_order(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_deceased_date as died, h.horse_career_earnings as earnings, h.horse_international_rating as rating,
@@ -3307,9 +3868,6 @@ def api_horse(con, hid):
     h = clean_blob(h)
     out = {"horse": h, "removed": removed_info(con, "horses", hid)}
     out["stable"] = one(con, "select stable_stable_id as id, stable_name as name, stable_owner_id as owner_id from stables where stable_stable_id=?", (h.get("horse_stable_id"),))
-    out["dam"] = one(con, "select horse_horse_id as id, horse_name as name, horse_breeding_parent_mare_id as dam_id, horse_breeding_parent_stallion_id as sire_id from horses where horse_horse_id=?", (h.get("horse_breeding_parent_mare_id"),))
-    out["sire"] = one(con, "select horse_horse_id as id, horse_name as name, horse_breeding_parent_mare_id as dam_id, horse_breeding_parent_stallion_id as sire_id from horses where horse_horse_id=?", (h.get("horse_breeding_parent_stallion_id"),))
-    # 16.7.16: three generations for the Overview's pedigree, with a few facts about the family
     tree, frontier = {}, {"": {"sire_id": h.get("horse_breeding_parent_stallion_id"), "dam_id": h.get("horse_breeding_parent_mare_id")}}
     for g in range(3):
         want = {}
@@ -3319,6 +3877,8 @@ def api_horse(con, hid):
         info = horse_brief(con, list(want.values()))
         frontier = {pth: info.get(i) for pth, i in want.items()}
         tree.update(frontier)
+    out["dam"] = {k: tree["d"][k] for k in ("id", "name", "dam_id", "sire_id")} if tree.get("d") else None
+    out["sire"] = {k: tree["s"][k] for k in ("id", "name", "dam_id", "sire_id")} if tree.get("s") else None
     sid, did = h.get("horse_breeding_parent_stallion_id"), h.get("horse_breeding_parent_mare_id")
     cnt = lambda where, args: (one(con, "select count(*) as n from horses where " + where, args) or {}).get("n") or 0
     seen = {}
@@ -3338,15 +3898,21 @@ def api_horse(con, hid):
         r.race_result_person_jockey_id as jockey_id, r.race_result_stable_id as stable_id, r.race_result_race_id as race_id,
         r.race_result_trainer_id as trainer_id, r.race_result_gear as gear, r.race_result_starting_position as gate,
         x.races_race_name as race_name, x.races_distance as distance, x.races_type_of_race as race_type, x.races_track as track,
-        c.racecourse_name as course, c.racecourse_racecourse_id as course_id, d.raceday_weather_condition as weather,
-        (select count(*) from race_results rr where rr.race_result_race_id=r.race_result_race_id and r.race_result_race_id>0) as runners
+        c.racecourse_name as course, c.racecourse_racecourse_id as course_id, d.raceday_weather_condition as weather
         from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
         left join race_days d on d.raceday_race_day_id=x.races_race_day_id
         left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
         where r.race_result_horse_id=? order by r.race_result_date desc""", (hid,))
+    rids = list({r["race_id"] for r in results if (r.get("race_id") or 0) > 0})
+    rcnt = {}
+    for i in range(0, len(rids), 900):
+        part = rids[i:i + 900]
+        for rid_, cnt_ in con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % ",".join("?" * len(part)), part):
+            rcnt[rid_] = cnt_
     jn = name_map(con, "persons", "person_person_id", "person_full_name", [r["jockey_id"] for r in results] + [r["trainer_id"] for r in results])
     sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in results])
     for r in results:
+        r["runners"] = rcnt.get(r["race_id"], 0) if (r.get("race_id") or 0) > 0 else 0
         r["jockey"] = jn.get(r["jockey_id"])
         r["trainer"] = jn.get(r["trainer_id"])
         r["stable"] = sn.get(r["stable_id"])
@@ -3363,15 +3929,25 @@ def api_horse(con, hid):
                           (hid, META.get("game_date") or 0)) if has_table(con, "race_participants") else []
     add_race_codes(con, out["entries"])
 
-    out["offspring"] = rows(con, """select horse_horse_id as id, horse_name as name, horse_gender as gender, horse_birth_date as birth,
-        horse_deceased_date as died, horse_career_earnings as earnings, horse_g1_wins as g1,
-        case when horse_breeding_parent_mare_id=? then horse_breeding_parent_stallion_id else horse_breeding_parent_mare_id end as mate_id
-        from horses where horse_breeding_parent_mare_id=? or horse_breeding_parent_stallion_id=?
-        order by horse_career_earnings desc limit 300""", (hid, hid, hid))
+    out["offspring"] = rows(con, """select * from (
+        select horse_horse_id as id, horse_name as name, horse_gender as gender, horse_birth_date as birth,
+            horse_deceased_date as died, horse_career_earnings as earnings, horse_g1_wins as g1,
+            horse_breeding_parent_stallion_id as mate_id from horses where horse_breeding_parent_mare_id=?
+        union all
+        select horse_horse_id as id, horse_name as name, horse_gender as gender, horse_birth_date as birth,
+            horse_deceased_date as died, horse_career_earnings as earnings, horse_g1_wins as g1,
+            horse_breeding_parent_mare_id as mate_id from horses where horse_breeding_parent_stallion_id=? and coalesce(horse_breeding_parent_mare_id, -1) <> ?
+        ) order by earnings desc limit 300""", (hid, hid, hid))
     mn = name_map(con, "horses", "horse_horse_id", "horse_name", [r["mate_id"] for r in out["offspring"]])
     for r in out["offspring"]:
         r["mate_name"] = mn.get(r["mate_id"])
-    out["offspring_total"] = con.execute("select count(*) from horses where horse_breeding_parent_mare_id=? or horse_breeding_parent_stallion_id=?", (hid, hid)).fetchone()[0]
+    if len(out["offspring"]) < 300:
+        out["offspring_total"] = len(out["offspring"])
+    else:
+        out["offspring_total"] = (
+            con.execute("select count(*) from horses where horse_breeding_parent_mare_id=?", (hid,)).fetchone()[0] +
+            con.execute("select count(*) from horses where horse_breeding_parent_stallion_id=? and coalesce(horse_breeding_parent_mare_id, -1) <> ?", (hid, hid)).fetchone()[0]
+        )
 
     if has_table(con, "horse_stats_snapshots"):
         out["stats"] = rows(con, """select snapshot_date as date, snapshot_speed as speed, snapshot_stamina as stamina,
@@ -3401,15 +3977,12 @@ def api_horse(con, hid):
         award_description as description, award_race_id as race_id
         from awards where award_entity_id=? and award_entity_type='horse'""", (hid,)) if has_table(con, "awards") else []
     have = {a["race_id"] for a in awards if a.get("race_id")}
-    for w in rows(con, """select r.race_result_date as date, r.race_result_cash_received as value, x.races_race_name as description,
-            x.races_race_id as race_id, x.races_type_of_race as race_type
-            from race_results r join races x on x.races_race_id=r.race_result_race_id
-            where r.race_result_horse_id=? and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')""", (hid,)):
-        if w["race_id"] in have:
+    for w in results:
+        if w["rank"] != 1 or w["race_type"] not in ("G1", "G2", "G3", "listed") or w["race_id"] in have:
             continue
-        cat = {"G1": "g1_race", "G2": "g2_race", "G3": "g3_race", "listed": "listed_race"}[w["race_type"]]
-        yr = (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=w["date"])).year if w["date"] is not None else None
-        awards.append({"category": cat, "year": yr, "date": w["date"], "rank": None, "value": w["value"], "description": w["description"], "race_id": w["race_id"]})
+        cat = AWARD_RACE_CATS[w["race_type"]]
+        yr = utc_year(w["date"]) if w["date"] is not None else None
+        awards.append({"category": cat, "year": yr, "date": w["date"], "rank": None, "value": w["prize"], "description": w["race_name"], "race_id": w["race_id"]})
     awards.sort(key=lambda a: (a.get("date") or 0), reverse=True)
     out["awards"] = awards
     out["track_records"] = horse_track_records(con, hid)
@@ -3503,37 +4076,44 @@ def api_races(con, q):
     w = (" where " + " and ".join(where)) if where else ""
     base = """from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
         left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id"""
-    total = count_rows(con, "select count(*) " + base + w, params)
-    data = rows(con, "select %s, c.racecourse_name as course, c.racecourse_racecourse_id as course_id, d.raceday_weather_condition as weather, "
-                     "(select r.race_result_horse_id from race_results r where r.race_result_race_id=x.races_race_id and r.race_result_rank=1 limit 1) as winner_id "
+    total = count_rows(con, "select count(*) from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id" + w, params)
+    data = rows(con, "select %s, c.racecourse_name as course, c.racecourse_racecourse_id as course_id, d.raceday_weather_condition as weather "
                 % RACE_COLS + base + w + " order by %s %s limit %d offset %d" % (sort, d, page_size(), off), params)
-    wn = name_map(con, "horses", "horse_horse_id", "horse_name", [r["winner_id"] for r in data])
-    for r in data:
-        r["winner_name"] = wn.get(r["winner_id"])
     race_list_extras(con, data)
     add_race_codes(con, data)
     return {"total": total, "page": page, "page_size": page_size(), "rows": data}
 
 
 def race_list_extras(con, data):
-    """Field size, and the winner's jockey, stable and time, for a page of races (16.7.9)."""
     ids = [r["race_id"] for r in data if r.get("race_id")]
     if not ids:
         return
-    mk = ",".join("?" * len(ids))
-    ran = dict(con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % mk, ids).fetchall())
-    entered = dict(con.execute("select race_participant_race_id, count(*) from race_participants where race_participant_race_id in (%s) group by 1" % mk, ids).fetchall()) \
-        if has_table(con, "race_participants") else {}
-    win = {r[0]: r[1:] for r in con.execute("""select race_result_race_id, race_result_person_jockey_id, race_result_stable_id, race_result_time
-        from race_results where race_result_race_id in (%s) and race_result_rank=1""" % mk, ids)}
-    jn = name_map(con, "persons", "person_person_id", "person_full_name", [w[0] for w in win.values()])
-    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [w[1] for w in win.values()])
+    ran, entered, win = {}, {}, {}
+    has_part = has_table(con, "race_participants")
+    for i in range(0, len(ids), 900):
+        part = ids[i:i + 900]
+        mk = ",".join("?" * len(part))
+        for rid_, cnt_ in con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % mk, part):
+            ran[rid_] = cnt_
+        if has_part:
+            for rid_, cnt_ in con.execute("select race_participant_race_id, count(*) from race_participants where race_participant_race_id in (%s) group by 1" % mk, part):
+                entered[rid_] = cnt_
+        for r in con.execute("""select race_result_race_id, race_result_horse_id, race_result_person_jockey_id, race_result_stable_id, race_result_time
+            from race_results where race_result_race_id in (%s) and race_result_rank=1""" % mk, part):
+            if r[0] not in win:
+                win[r[0]] = r[1:]
+    hn = name_map(con, "horses", "horse_horse_id", "horse_name", [w[0] for w in win.values()])
+    jn = name_map(con, "persons", "person_person_id", "person_full_name", [w[1] for w in win.values()])
+    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [w[2] for w in win.values()])
     for r in data:
         r["runners"] = ran.get(r["race_id"]) or entered.get(r["race_id"]) or None
         w = win.get(r["race_id"])
         if w:
-            r["winner_jockey_id"], r["winner_stable_id"], r["winner_time"] = w
-            r["winner_jockey"], r["winner_stable"] = jn.get(w[0]), sn.get(w[1])
+            r["winner_id"], r["winner_jockey_id"], r["winner_stable_id"], r["winner_time"] = w
+            r["winner_name"], r["winner_jockey"], r["winner_stable"] = hn.get(w[0]), jn.get(w[1]), sn.get(w[2])
+        else:
+            r["winner_id"] = None
+            r["winner_name"] = None
 
 
 def race_sectionals(con, rid):
@@ -3552,7 +4132,16 @@ def api_race(con, rid):
     out = {"race": clean_blob(race), "code": race_codes(con)["race"].get(rid, "flat")}
     out["day"] = one(con, "select * from race_days where raceday_race_day_id=?", (race["races_race_day_id"],))
     if out["day"]:
-        out["course"] = one(con, "select racecourse_racecourse_id as id, racecourse_name as name, racecourse_location_country as country, racecourse_location_city as city from racecourses where racecourse_racecourse_id=?", (out["day"]["raceday_racecourse_id"],))
+        col = SURFACE_COL.get(race.get("races_track"))
+        has_scol = bool(col and col in columns(con, "racecourses"))
+        csql = "select racecourse_racecourse_id as id, racecourse_name as name, racecourse_location_country as country, racecourse_location_city as city"
+        if has_scol:
+            csql += ", %s as _surface" % col
+        course = one(con, csql + " from racecourses where racecourse_racecourse_id=?", (out["day"]["raceday_racecourse_id"],))
+        if has_scol:
+            sv = course.pop("_surface", None) if course else None
+            out["surface"] = sv if sv else None
+        out["course"] = course
         out["card"] = rows(con, "select races_race_id as id, races_race_name as name, races_race_number as number, races_race_date_time as time, races_type_of_race as race_type, races_distance as distance from races where races_race_day_id=? order by races_race_date_time, races_race_number", (race["races_race_day_id"],))
         add_race_codes(con, out["card"], "id")
     res = rows(con, """select r.race_result_rank as rank, r.race_result_time as time, r.race_result_cash_received as prize,
@@ -3571,11 +4160,6 @@ def api_race(con, rid):
     add_prerace_form(con, res, race["races_race_date_time"])
     out["results"] = res
     out["sectionals"] = race_sectionals(con, rid)
-    if out.get("day"):
-        col = SURFACE_COL.get(race.get("races_track"))
-        if col and col in columns(con, "racecourses"):
-            sv = con.execute("select %s from racecourses where racecourse_racecourse_id=?" % col, (out["day"]["raceday_racecourse_id"],)).fetchone()
-            out["surface"] = sv[0] if sv and sv[0] else None
     if not res and has_table(con, "race_participants"):
         out["entries"] = rows(con, """select p.race_participant_starting_position as gate, p.race_participant_handicap as handicap,
             p.race_participant_horse_id as horse_id, h.horse_name as horse, h.horse_gender as gender, h.horse_birth_date as birth,
@@ -3610,7 +4194,7 @@ def api_race(con, rid):
     return out
 
 
-STABLE_SORTS = {"prestige": "s.stable_prestige", "name": "s.stable_name", "founded": "s.stable_founded_date", "horses": "horses",
+STABLE_SORTS = {"prestige": "s.stable_prestige", "name": "s.stable_name", "founded": "s.stable_founded_date", "horses": "coalesce(t.horses,0)",
                 "starts": "t.starts", "wins": "t.wins", "seconds": "t.seconds", "thirds": "t.thirds", "g1": "t.g1", "g2": "t.g2",
                 "g3": "t.g3", "listed": "t.listed", "prize": "t.prize", "winpct": "(case when t.starts>0 then 1.0*t.wins/t.starts end)"}
 
@@ -3631,7 +4215,7 @@ def api_stables(con, q):
     data = rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_prestige as prestige, s.stable_founded_date as founded,
         t.starts, t.wins, t.seconds, t.thirds, t.g1, t.g2, t.g3, t.listed, t.prize,
         s.stable_liquidated as liquidated, s.stable_owner_id as owner_id, p.person_full_name as owner, s.stable_level as level,
-        (select count(*) from horses h where h.horse_stable_id=s.stable_stable_id and h.horse_deceased_date is null and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')) as horses
+        coalesce(t.horses,0) as horses
         from stables s left join persons p on p.person_person_id=s.stable_owner_id
         left join hrmv_stable_stats t on t.stable_id=s.stable_stable_id""" + w +
                 " order by %s limit %d offset %d" % (order_sql(sort, d), page_size(), off), params)
@@ -3652,9 +4236,59 @@ def _t(con, t):
     return has_table(con, t)
 
 
+def _trial_benchmarks(con):
+    tc = set(columns(con, "timing_trials"))
+    trk = "tt_track" if "tt_track" in tc else "''"
+    game, groups = {}, {}
+    best_hids = set()
+    for dist, cid, tk, hid_, tm in con.execute(
+            "select tt_distance, tt_racecourse_id, %s, tt_horse_id, tt_time_result from timing_trials where tt_time_result > 0" % trk):
+        g = game.get(dist)
+        if g is None:
+            game[dist] = {"n": 1, "sum": tm, "best": tm, "slowest": tm, "hset": {hid_}, "best_horse_id": hid_}
+        else:
+            g["n"] += 1
+            g["sum"] += tm
+            if tm < g["best"]:
+                g["best"] = tm
+                g["best_horse_id"] = hid_
+            if tm > g["slowest"]:
+                g["slowest"] = tm
+            g["hset"].add(hid_)
+        k = (dist, cid, tk)
+        gr = groups.get(k)
+        if gr is None:
+            groups[k] = {"d": dist, "c": cid, "t": tk, "n": 1, "sum": tm, "min": tm, "max": tm, "hset": {hid_}, "best_horse_id": hid_}
+        else:
+            gr["n"] += 1
+            gr["sum"] += tm
+            if tm < gr["min"]:
+                gr["min"] = tm
+                gr["best_horse_id"] = hid_
+            if tm > gr["max"]:
+                gr["max"] = tm
+            gr["hset"].add(hid_)
+    for g in game.values():
+        best_hids.add(g["best_horse_id"])
+    for gr in groups.values():
+        best_hids.add(gr["best_horse_id"])
+    hn = name_map(con, "horses", "horse_horse_id", "horse_name", list(best_hids))
+    out_game = {}
+    for dist, g in game.items():
+        hid_ = g["best_horse_id"]
+        out_game[dist] = {"n": g["n"], "avg": g["sum"] / g["n"], "best": g["best"], "slowest": g["slowest"],
+                          "horses": len(g["hset"]), "best_horse_id": hid_, "best_horse": hn.get(hid_)}
+    by_dist = {}
+    for (dist, cid, tk), gr in groups.items():
+        hid_ = gr["best_horse_id"]
+        by_dist.setdefault(dist, []).append({
+            "d": dist, "c": cid, "t": tk, "n": gr["n"], "sum": gr["sum"], "min": gr["min"], "max": gr["max"],
+            "horses": len(gr["hset"]), "best_horse_id": hid_, "best_horse": hn.get(hid_),
+        })
+    return out_game, by_dist
+
+
 def api_horse_trials(con, hid):
-    """A horse's timing trials (16.7.11): each run with its course, track, distance, time, jockey and condition, and how it
-    went against the other horses timed at the same course, track and distance that day ("place" of "field", the fastest time)."""
     if not has_table(con, "timing_trials"):
         return {"trials": []}
     tc = set(columns(con, "timing_trials"))
@@ -3668,7 +4302,6 @@ def api_horse_trials(con, hid):
                   (["c.racecourse_name as course"] if courses else ["null as course"]) + ["p.person_full_name as jockey"]),
         " left join racecourses c on c.racecourse_racecourse_id=t.tt_racecourse_id" if courses else "",
         " left join persons p on p.person_person_id=t.tt_person_jockey_id"), (hid,))
-    # the rest of each session: everyone timed at the same course and distance on the same day
     dates = sorted({t["date"] for t in trials if t["date"] is not None})
     field = {}
     if dates:
@@ -3676,42 +4309,24 @@ def api_horse_trials(con, hid):
         for d, c, tk, dist, tm in con.execute("select tt_date, tt_racecourse_id, %s, tt_distance, tt_time_result from timing_trials where tt_date in (%s) and tt_time_result > 0"
                                               % (trk, ",".join("?" * len(dates))), dates):
             field.setdefault((d, c, tk, dist), []).append(tm)
+    for v in field.values():
+        v.sort()
     for t in trials:
-        times = sorted(field.get((t["date"], t["course_id"], t["track"], t["distance"]), []))
+        times = field.get((t["date"], t["course_id"], t["track"], t["distance"]), ())
         t["field"] = len(times)
         t["best"] = times[0] if times else None
-        t["place"] = (sum(1 for x in times if x < t["time"]) + 1) if times and t["time"] else None
-    # 16.8.4: every horse's trial times at the distances it has trialled over (the average, best and slowest in the game),
-    # and its own best race time at each of those distances
+        t["place"] = (bisect.bisect_left(times, t["time"]) + 1) if times and t["time"] else None
     dists = sorted({t["distance"] for t in trials if t["distance"]})
     game, race, out_groups = {}, {}, []
     if dists:
-        qd = ",".join("?" * len(dists))
-        for dist, n, avg, best, slow in con.execute("""select tt_distance, count(*), avg(tt_time_result), min(tt_time_result), max(tt_time_result)
-                from timing_trials where tt_time_result > 0 and tt_distance in (%s) group by tt_distance""" % qd, dists):
-            game[dist] = {"n": n, "avg": avg, "best": best, "slowest": slow, "horses": 0}
-        for dist, hn in con.execute("select tt_distance, count(distinct tt_horse_id) from timing_trials where tt_time_result > 0 and tt_distance in (%s) group by 1" % qd, dists):
-            if dist in game:
-                game[dist]["horses"] = hn
-        for dist, hid_, hname in con.execute("""select t.tt_distance, t.tt_horse_id, h.horse_name from timing_trials t left join horses h on h.horse_horse_id=t.tt_horse_id
-                where t.tt_time_result > 0 and t.tt_distance in (%s) and t.tt_time_result = (select min(z.tt_time_result) from timing_trials z
-                where z.tt_distance=t.tt_distance and z.tt_time_result > 0)""" % qd, dists):
-            if dist in game and "best_horse_id" not in game[dist]:
-                game[dist].update(best_horse_id=hid_, best_horse=hname)
-        # 16.8.5: the same by racecourse and track, so the viewer can compare with the same track, the same racecourse or everywhere
-        trk = "tt_track" if "tt_track" in tc else "''"
-        groups = {}
-        for dist, cid, tk, n, sm, mn, mx, hn in con.execute("""select tt_distance, tt_racecourse_id, %s, count(*), sum(tt_time_result), min(tt_time_result),
-                max(tt_time_result), count(distinct tt_horse_id) from timing_trials where tt_time_result > 0 and tt_distance in (%s) group by 1, 2, 3""" % (trk, qd), dists):
-            groups[(dist, cid, tk)] = {"d": dist, "c": cid, "t": tk, "n": n, "sum": sm, "min": mn, "max": mx, "horses": hn}
-        for dist, cid, tk, hid_, hname, tm in con.execute("""select t.tt_distance, t.tt_racecourse_id, %s, t.tt_horse_id, h.horse_name, t.tt_time_result
-                from timing_trials t left join horses h on h.horse_horse_id=t.tt_horse_id where t.tt_time_result > 0 and t.tt_distance in (%s)
-                order by t.tt_time_result""" % ("t." + trk if trk != "''" else "''", qd), dists):
-            g = groups.get((dist, cid, tk))
-            if g is not None and "best_horse_id" not in g:
-                g.update(best_horse_id=hid_, best_horse=hname)
-        out_groups = list(groups.values())
+        all_game, by_dist = gen_cache_get("trial_bench", lambda: _trial_benchmarks(con))
+        for dist in dists:
+            if dist in all_game:
+                game[dist] = all_game[dist]
+            if dist in by_dist:
+                out_groups.extend(by_dist[dist])
         if has_table(con, "race_results") and has_table(con, "races"):
+            qd = ",".join("?" * len(dists))
             for dist, best, n in con.execute("""select x.races_distance, min(r.race_result_time), count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
                     where r.race_result_horse_id=? and r.race_result_time > 0 and x.races_distance in (%s) group by 1""" % qd, [hid] + dists):
                 race[dist] = {"best": best, "n": n}
@@ -3741,10 +4356,10 @@ def api_course_trials(con, cid, q):
     for v in field.values():
         v.sort()
     for r in allr:
-        times = field.get((r["date"], r["track"], r["distance"]), [])
+        times = field.get((r["date"], r["track"], r["distance"]), ())
         r["field"] = len(times)
         r["best"] = times[0] if times else None
-        r["place"] = (sum(1 for x in times if x < r["time"]) + 1) if times and r["time"] else None
+        r["place"] = (bisect.bisect_left(times, r["time"]) + 1) if times and r["time"] else None
     # sessions: one per day and track
     sess = {}
     for r in allr:
@@ -3801,7 +4416,8 @@ def _city_names(con, ids):
 
 
 def auction_sale_stats(con, shell_ids=None):
-    """{sale id: {entries, sold, total, top, commission}} from the results (and the entries of sales still to come)."""
+    if shell_ids is not None and not shell_ids:
+        return {}
     out = {}
     if has_table(con, "auction_results"):
         w = (" where auction_result_shell_id in (%s)" % ",".join(str(int(i)) for i in shell_ids)) if shell_ids else ""
@@ -3915,6 +4531,8 @@ def api_auction_houses(con, q):
     sort, d = sort_args(q, AUCTION_HOUSE_SORTS, "turnover")
     page, off = page_args(q)
     total = count_rows(con, "select count(*) from auction_house h left join stables s on s.stable_stable_id=h.auction_house_owner_id" + w, params)
+    if total == 0:
+        return {"total": 0, "page": page, "page_size": page_size(), "rows": []}
     data = rows(con, """select h.auction_house_id as id, h.auction_house_name as name, h.auction_house_owner_id as owner_id, s.stable_name as owner,
         h.auction_house_city_id as city_id, h.auction_house_prestige as prestige, h.auction_house_fame as fame, h.auction_house_commission_rate as commission,
         h.auction_house_capacity as capacity, h.auction_house_condition as condition, h.auction_house_founding_date as founded, h.auction_house_for_sale as for_sale,
@@ -4072,16 +4690,16 @@ def api_assets(con, q):
         left join persons p on a.asset_owner_type='person' and p.person_person_id=a.asset_owner_id"""
     sort, d = sort_args(q, ASSET_SORTS, "price")
     page, off = page_args(q)
-    total = count_rows(con, "select count(*)" + base + w, params)
+    summary = rows(con, """select c.catalog_category as category, count(*) as n, sum(a.asset_purchase_price) as spent""" + base + w + " group by 1 order by 3 desc", params)
+    total = sum(r["n"] for r in summary)
     data = rows(con, """select a.asset_id as id, a.asset_custom_name as custom, c.catalog_name as name, c.catalog_category as category, c.catalog_tier as tier,
         c.catalog_rarity as rarity, c.catalog_description as about, a.asset_owner_type as owner_type, a.asset_owner_id as owner_id, p.person_full_name as owner,
         a.asset_purchase_date as date, a.asset_purchase_price as price, c.catalog_purchase_price as value, c.catalog_annual_maintenance as upkeep,
         a.asset_is_primary_home as home, a.asset_city_id as city_id, a.asset_for_sale as for_sale""" + base + w +
-                " order by %s limit %d offset %d" % (order_sql(sort, d), page_size(), off), params)
+                " order by %s limit %d offset %d" % (order_sql(sort, d), page_size(), off), params) if total else []
     cities = _city_names(con, [r["city_id"] for r in data])
     for r in data:
         r["city"], r["country"] = cities.get(r["city_id"], (None, None))
-    summary = rows(con, """select c.catalog_category as category, count(*) as n, sum(a.asset_purchase_price) as spent""" + base + w + " group by 1 order by 3 desc", params)
     return {"total": total, "page": page, "page_size": page_size(), "rows": data, "categories": cats, "summary": summary}
 
 
@@ -4134,25 +4752,23 @@ def api_auction_house_finances(con, hid):
     summary_years = set()
     years = {}
     for side in ("to", "from"):
-        for ts, typ, amount in con.execute("""select transaction_date, transaction_type, transaction_amount from transactions
-                where transaction_%s_entity_type='auction_house' and transaction_%s_entity_id=?""" % (side, side), (hid,)):
-            if ts is None:
-                continue
-            yr = gmt(ts)[0]
+        for yr, mk, win, typ, amount in con.execute("""select cast(strftime('%%Y', transaction_date, 'unixepoch') as int),
+                strftime('%%Y-%%m', transaction_date, 'unixepoch'),
+                case when transaction_date > ? then 2 when transaction_date >= ? then 1 when transaction_date >= ? then 0 else -1 end,
+                transaction_type, sum(coalesce(transaction_amount, 0))
+                from transactions where transaction_%s_entity_type='auction_house' and transaction_%s_entity_id=? and transaction_date is not null
+                group by 1, 2, 3, 4""" % (side, side), (gd, w0, p0, hid)):
             yb = years.setdefault(yr, dict(_ah_bucket(), year=yr, summary_in=0.0, summary_out=0.0))
             if typ == "Yearly Summary":
                 summary_years.add(yr)
                 yb["summary_in" if side == "to" else "summary_out"] += amount or 0
                 continue
             _ah_add(yb, side, typ, amount)
-            if ts > gd:
-                continue
-            if ts >= w0:
-                mk = "%04d-%02d" % gmt(ts)[:2]
+            if win == 1:
                 if mk in months:
                     _ah_add(months[mk], side, typ, amount)
                 _ah_add(out["last12"], side, typ, amount)
-            elif ts >= p0:
+            elif win == 0:
                 _ah_add(out["prev12"], side, typ, amount)
     for b in list(months.values()) + [out["last12"], out["prev12"]]:
         b["profit"] = b["income"] - b["expenses"]
@@ -4273,20 +4889,21 @@ AEI_CACHE = {}
 
 def aei_baseline(con):
     """What a runner earns on average, by year of birth and breed, over every horse in the save that has raced:
-    {(year, breed): (runners, earnings)}. Kept for the loaded save (it reads every horse)."""
-    key = (CURRENT_DB, META.get("loaded_at"))
-    if key in AEI_CACHE:
-        return AEI_CACHE[key]
-    hc = set(columns(con, "horses"))
-    breed = "o.horse_breed" if "horse_breed" in hc else "''"
-    base = {}
-    for r in con.execute("""select cast(strftime('%%Y', o.horse_birth_date, 'unixepoch') as int) as y, %s as b, count(*) as n,
-            sum(coalesce(o.horse_career_earnings, 0)) as e
-            from horses o join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where s.starts>0 group by 1, 2""" % breed):
-        base[(r[0], r[1] or "")] = (r[2], r[3] or 0)
-    AEI_CACHE.clear()
-    AEI_CACHE[key] = base
-    return base
+    {(year, breed): (runners, earnings)}."""
+    def load():
+        base = {}
+        if has_table(con, "hrmv_aei_baseline"):
+            for yr_s, b, n, e in con.execute("select yr, breed, n, earn from hrmv_aei_baseline"):
+                base[(int(yr_s) if yr_s is not None else None, b or "")] = (n, e or 0)
+            return base
+        hc = set(columns(con, "horses"))
+        breed = "o.horse_breed" if "horse_breed" in hc else "''"
+        for r in con.execute("""select cast(strftime('%%Y', o.horse_birth_date, 'unixepoch') as int) as y, %s as b, count(*) as n,
+                sum(coalesce(o.horse_career_earnings, 0)) as e
+                from horses o join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where s.starts>0 group by 1, 2""" % breed):
+            base[(r[0], r[1] or "")] = (r[2], r[3] or 0)
+        return base
+    return gen_cache_get("aei_baseline", load)
 
 
 def api_stable_breeding(con, sid):
@@ -4308,13 +4925,13 @@ def api_stable_breeding(con, sid):
         col("horse_lease_date"), col("horse_is_pregnant", "0"), b_, r_, ra_), (sid,))
     if not cand:
         return out
-    ids = [h["id"] for h in cand]
+    sire_ids = [h["id"] for h in cand if (h["sex"] or "").lower() != "female"]
+    dam_ids = [h["id"] for h in cand if (h["sex"] or "").lower() != "male"]
     marks = lambda xs: ",".join("?" * len(xs))
-    # every foal of these horses, with what it has done (read once, for the totals, the AEI and the best foals)
     foals = []
-    for side, pcol in (("sire", "horse_breeding_parent_stallion_id"), ("dam", "horse_breeding_parent_mare_id")):
-        for i in range(0, len(ids), 500):
-            chunk = ids[i:i + 500]
+    for side, pcol, side_ids in (("sire", "horse_breeding_parent_stallion_id", sire_ids), ("dam", "horse_breeding_parent_mare_id", dam_ids)):
+        for i in range(0, len(side_ids), 500):
+            chunk = side_ids[i:i + 500]
             foals += [dict(f, side=side) for f in rows(con, """select o.%s as parent, o.horse_horse_id as id, o.horse_name as name, o.horse_sex as sex,
                 o.horse_gender as gender, o.horse_birth_date as birth, o.horse_deceased_date as died, %s as breed,
                 coalesce(o.horse_career_earnings, 0) as earnings, coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins,
@@ -4328,8 +4945,8 @@ def api_stable_breeding(con, sid):
         by_parent.setdefault(f["parent"], []).append(f)
     fees = {}
     if _t(con, "breeding") and "breeding_fee" in columns(con, "breeding"):
-        for i in range(0, len(ids), 500):
-            chunk = ids[i:i + 500]
+        for i in range(0, len(sire_ids), 500):
+            chunk = sire_ids[i:i + 500]
             for r in con.execute("select breeding_stallion_id, sum(coalesce(breeding_fee, 0)) from breeding where breeding_stallion_id in (%s) group by 1" % marks(chunk), chunk):
                 fees[r[0]] = r[1] or 0
     base = aei_baseline(con)
@@ -4403,32 +5020,30 @@ def race_code_sql(con, alias="x"):
 
 
 def race_codes(con):
-    """Every race that isn't flat, and every horse that has run in one, for the loaded save (kept: it's read once):
-    {"race": {race id: code}, "horse": {horse id: {"harness": starts, "steeplechase": starts}}, "key": ...}"""
-    key = (CURRENT_DB, META.get("loaded_at"))
-    if CODES_CACHE.get("key") == key:
-        return CODES_CACHE
-    race = {}
-    code = race_code_sql(con, "x")
-    if code != "'flat'":
-        for rid, k in con.execute("select x.races_race_id, %s as k from races x where k<>'flat'" % code):
-            race[rid] = k
-    horse = {}
-    ids = list(race)
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
-        for hid, rid in con.execute("select race_result_horse_id, race_result_race_id from race_results where race_result_race_id in (%s)" % ",".join("?" * len(chunk)), chunk):
-            c = horse.setdefault(hid, {"harness": 0, "steeplechase": 0})
-            c[race[rid]] += 1
-    CODES_CACHE.clear()
-    CODES_CACHE.update({"key": key, "race": race, "horse": horse})
-    return CODES_CACHE
+    """Every race that isn't flat, and every horse that has run in one, for the loaded save."""
+    def load():
+        race = {}
+        code = race_code_sql(con, "x")
+        if code != "'flat'":
+            for rid, k in con.execute("select x.races_race_id, %s as k from races x where k<>'flat'" % code):
+                race[rid] = k
+        horse = {}
+        if has_table(con, "hrmv_horse_stats") and {"harness", "steeplechase"} <= set(columns(con, "hrmv_horse_stats")):
+            for hid, har, stp in con.execute("select horse_id, harness, steeplechase from hrmv_horse_stats where harness>0 or steeplechase>0"):
+                horse[hid] = {"harness": har or 0, "steeplechase": stp or 0}
+        else:
+            ids = list(race)
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for hid, rid in con.execute("select race_result_horse_id, race_result_race_id from race_results where race_result_race_id in (%s)" % ",".join("?" * len(chunk)), chunk):
+                    c = horse.setdefault(hid, {"harness": 0, "steeplechase": 0})
+                    c[race[rid]] += 1
+        return {"key": (CURRENT_DB, DB_GEN), "race": race, "horse": horse}
+    return gen_cache_get("race_codes", load)
 
 
 def horse_codes_table(con):
-    """A temporary table of the horses with harness or steeplechase starts (horse_id, harness, steeplechase) on this
-    connection, for the horse lists' Code column and filter. Gives its name."""
-    import hashlib
+    """A temporary table of the horses with harness or steeplechase starts on this connection."""
     c = race_codes(con)
     name = "hrmv_codes_" + hashlib.md5(repr(c["key"]).encode()).hexdigest()[:12]
     if not con.execute("select 1 from sqlite_temp_master where type='table' and name=?", (name,)).fetchone():
@@ -4451,11 +5066,16 @@ def horse_code_counts(con, hid, starts):
 
 
 def horse_code_where(con, q, where):
-    """The Code filter on the horse lists (16.13): horses that have run flat, harness or steeplechase races.
-    Returns True when the filter needs the stats join "s"."""
+    """The Code filter on the horse lists: horses that have run flat, harness or steeplechase races."""
     code = q.get("code")
     if code not in RACE_CODES:
         return False
+    if has_table(con, "hrmv_horse_stats") and {"harness", "steeplechase"} <= set(columns(con, "hrmv_horse_stats")):
+        if code == "flat":
+            where.append("coalesce(s.starts, 0) > coalesce(s.harness, 0) + coalesce(s.steeplechase, 0)")
+        else:
+            where.append("coalesce(s.%s, 0) > 0" % code)
+        return True
     t = horse_codes_table(con)
     if code == "flat":
         where.append("coalesce(s.starts, 0) > coalesce((select c.harness + c.steeplechase from %s c where c.horse_id=h.horse_horse_id), 0)" % t)
@@ -4467,11 +5087,32 @@ def horse_code_where(con, q, where):
 def horse_code_lists(con, ids):
     """{horse id: the codes it has run in, e.g. ["flat"], ["harness"], ["flat", "steeplechase"]; [] when unraced}."""
     ids = [i for i in set(ids) if realid(i)]
+    out = {}
+    if not ids:
+        return out
+    has_cols = has_table(con, "hrmv_horse_stats") and {"harness", "steeplechase"} <= set(columns(con, "hrmv_horse_stats"))
+    if has_cols:
+        stats = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            for h, st, har, stp in con.execute("select horse_id, starts, harness, steeplechase from hrmv_horse_stats where horse_id in (%s)" % ",".join("?" * len(chunk)), chunk):
+                stats[h] = (st or 0, har or 0, stp or 0)
+        for h in ids:
+            st, har, stp = stats.get(h, (0, 0, 0))
+            fl = max(0, st - har - stp)
+            c = []
+            if fl > 0:
+                c.append("flat")
+            if har > 0:
+                c.append("harness")
+            if stp > 0:
+                c.append("steeplechase")
+            out[h] = c
+        return out
     starts = {}
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         starts.update(dict(con.execute("select horse_id, starts from hrmv_horse_stats where horse_id in (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()))
-    out = {}
     for h in ids:
         c = horse_code_counts(con, h, starts.get(h) or 0)
         out[h] = [k for k in RACE_CODES if c[k] > 0]
@@ -4537,12 +5178,11 @@ def stable_horse_breeding(con, data, ids):
 
 
 def api_stable_horses(con, sid, q):
-    """A stable's Stable horses tab (16.13.3): its horses with their record. scope=yours: every horse your stables own now or bred
-    (yours: owned or majority-held). at=yours: the record counts only races run for your stables (prize money then, not career earnings)."""
+    """A stable's Stable horses tab: its horses with their record."""
     mine = player_group_ids(con)
     scope = "yours" if q.get("scope") == "yours" and mine else "stable"
     at_yours = q.get("at") == "yours" and bool(mine)
-    at_this = q.get("at") == "this"                     # (16.16) only races run for this stable
+    at_this = q.get("at") == "this"
     status = q.get("status") or "alive"
     M = ",".join(str(int(i)) for i in sorted(mine)) or "null"
     AT = M if at_yours else str(int(sid))
@@ -4550,27 +5190,30 @@ def api_stable_horses(con, sid, q):
     if scope == "stable":
         where.append("h.horse_stable_id=?"); params.append(sid)
     else:
-        bred = "h.horse_horse_id in (select breeding_horse_id from breeding where breeding_stable_id in (%s))" % M if _t(con, "breeding") else "0"
-        where.append("(h.horse_stable_id in (%s) or %s)" % (M, bred))
+        if _t(con, "breeding"):
+            where.append("h.horse_horse_id in (select horse_horse_id from horses where horse_stable_id in (%s) union select breeding_horse_id from breeding where breeding_stable_id in (%s) and breeding_horse_id is not null)" % (M, M))
+        else:
+            where.append("h.horse_stable_id in (%s)" % M)
     if status in ("alive", "dead"):
         where.append(HORSE_STATUS_SQL[status])
+    has_stakes_col = has_table(con, "hrmv_horse_stats") and "stakes" in columns(con, "hrmv_horse_stats")
+    stakes_sel = ", coalesce(s.stakes, 0) as stakes" if has_stakes_col else ""
     data = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_deceased_date as died, h.horse_stable_id as stable_id, st.stable_name as stable, h.horse_international_rating as rating,
         h.horse_form as form, h.horse_value_calculated as value, h.horse_condition as condition, h.horse_career_earnings as earnings,
         h.horse_color as color, h.horse_peak_rating as peak,
         coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
         coalesce(s.seconds, 0) as seconds, coalesce(s.thirds, 0) as thirds, h.horse_sex as sex, h.horse_stud_fee as stud_fee,
-        %s as g1, %s as g2, %s as g3, %s as listed
+        %s as g1, %s as g2, %s as g3, %s as listed%s
         from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id left join stables st on st.stable_stable_id=h.horse_stable_id
         where %s order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"),
-                                                               " and ".join(where)), params)
+                                                               stakes_sel, " and ".join(where)), params)
     ids = [r["id"] for r in data]
     stakes, rec = {}, {}
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
-        mk = ",".join("?" * len(chunk))
-        if at_yours or at_this:
-            # the record while running for your stables (or for this one)
+    if at_yours or at_this:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            mk = ",".join("?" * len(chunk))
             for r in con.execute("""select r.race_result_horse_id, count(*), sum(r.race_result_rank=1), sum(r.race_result_rank in (2, 3)),
                     sum(r.race_result_rank=1 and x.races_type_of_race='G1'), sum(r.race_result_rank=1 and x.races_type_of_race='G2'),
                     sum(r.race_result_rank=1 and x.races_type_of_race='G3'), sum(r.race_result_rank=1 and x.races_type_of_race='listed'),
@@ -4579,19 +5222,20 @@ def api_stable_horses(con, sid, q):
                     from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
                     where r.race_result_horse_id in (%s) and r.race_result_stable_id in (%s) group by 1""" % (mk, AT), chunk):
                 rec[r[0]] = r[1:]
-        else:
+    elif not has_stakes_col:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            mk = ",".join("?" * len(chunk))
             for hid, n in con.execute("""select r.race_result_horse_id, count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
                     where r.race_result_horse_id in (%s) and r.race_result_rank=1 and x.races_type_of_race='stakes' group by 1""" % mk, chunk):
                 stakes[hid] = n
     bred = {}
     if mine and _t(con, "breeding") and ids:
-        for i in range(0, len(ids), 500):
-            chunk = ids[i:i + 500]
-            for hid, bsid in con.execute("select breeding_horse_id, breeding_stable_id from breeding where breeding_horse_id in (%s) and breeding_stable_id in (%s)"
-                                         % (",".join("?" * len(chunk)), M), chunk):
+        id_set = set(ids)
+        for hid, bsid in con.execute("select breeding_horse_id, breeding_stable_id from breeding where breeding_stable_id in (%s) and breeding_horse_id is not null" % M):
+            if hid in id_set:
                 bred[hid] = bsid
     bn = name_map(con, "stables", "stable_stable_id", "stable_name", list(set(bred.values())))
-    # (16.16) each horse's biggest wins in Group, Listed and Stakes races, best first, for the Overview's slider
     ads = q.get("ads") == "1"
     big = {}
     if q.get("wins") == "1" and ids:
@@ -4612,7 +5256,7 @@ def api_stable_horses(con, sid, q):
             t = rec.get(r["id"], (0,) * 11)
             r.update(starts=t[0] or 0, wins=t[1] or 0, places=t[2] or 0, g1=t[3] or 0, g2=t[4] or 0, g3=t[5] or 0, listed=t[6] or 0, stakes=t[7] or 0,
                      earnings=t[8] or 0, seconds=t[9] or 0, thirds=t[10] or 0)
-        else:
+        elif not has_stakes_col:
             r["stakes"] = stakes.get(r["id"], 0)
         r["yours_now"] = r["stable_id"] in mine
         r["bred_by_id"] = bred.get(r["id"])
@@ -4683,33 +5327,56 @@ DIST_BANDS = [(0, 1300, "Sprint (up to 1,300 m)"), (1300, 1700, "Mile (1,300–1
 
 
 def api_jockey_season(con, pid, q):
-    """Season summary for a jockey: this season against the one before, and where and with whom they win."""
     gd = META.get("game_date") or time.time()
     ss = season_start(q)
-    years = sorted({season_key(r[0], ss) for r in con.execute("select race_result_date from race_results where race_result_person_jockey_id=? and race_result_date is not null", (pid,))}, reverse=True)
+    years = [r[0] for r in con.execute("""select distinct cast(strftime('%Y', race_result_date, 'unixepoch') as int) -
+        (case when cast(strftime('%m', race_result_date, 'unixepoch') as int) < ?
+               or (cast(strftime('%m', race_result_date, 'unixepoch') as int) = ? and cast(strftime('%d', race_result_date, 'unixepoch') as int) < ?)
+              then 1 else 0 end)
+        from race_results where race_result_person_jockey_id=? and race_result_date is not null order by 1 desc""", (ss[0], ss[0], ss[1], pid))]
     now_y = season_key(gd, ss)
     year = to_int(q.get("year"), None) or (years[0] if years else now_y)
     def span(y):
         return season_bounds(y, ss)
-    def runs(y, extra=""):
+    def runs(y):
         a, b = span(y)
         return rows(con, """select r.race_result_rank as rank, r.race_result_cash_received as prize, r.race_result_horse_id as horse_id, r.race_result_trainer_id as trainer_id,
             r.race_result_stable_id as stable_id, r.race_result_date as date, r.race_result_race_id as race_id, x.races_distance as dist, x.races_track as track,
             x.races_type_of_race as grade, d.raceday_racecourse_id as course_id
             from race_results r join races x on x.races_race_id=r.race_result_race_id left join race_days d on d.raceday_race_day_id=x.races_race_day_id
             where r.race_result_person_jockey_id=? and r.race_result_date>=? and r.race_result_date<?""", (pid, a, b))
-    def summary(rs, upto=None):
-        if upto is not None:
-            rs = [r for r in rs if (r["date"] or 0) <= upto]
+    def mk_sum(n, w, pl, pr, st):
+        n, w, pl, pr, st = n or 0, w or 0, pl or 0, pr or 0, st or 0
+        return {"rides": n, "wins": w, "places": pl, "strike": (w / n) if n else None, "place_rate": (pl / n) if n else None, "prize": pr, "stakes": st}
+    def summary(rs):
         n = len(rs)
         w = sum(1 for r in rs if r["rank"] == 1)
         pl = sum(1 for r in rs if r["rank"] and r["rank"] <= 3)
-        return {"rides": n, "wins": w, "places": pl, "strike": (w / n) if n else None, "place_rate": (pl / n) if n else None,
-                "prize": sum(r["prize"] or 0 for r in rs), "stakes": sum(1 for r in rs if r["rank"] == 1 and r["grade"] in ("G1", "G2", "G3", "listed"))}
-    cur, prev = runs(year), runs(year - 1)
-    # the same point last season, when this season isn't over
+        return mk_sum(n, w, pl, sum(r["prize"] or 0 for r in rs), sum(1 for r in rs if r["rank"] == 1 and r["grade"] in ("G1", "G2", "G3", "listed")))
+    cur = runs(year)
     a, _ = span(year)
-    upto = (gd - a) + span(year - 1)[0] if year == now_y else None
+    pa, pb = span(year - 1)
+    upto = (gd - a) + pa if year == now_y else None
+    if upto is not None:
+        pr = con.execute("""select count(*), sum(r.race_result_rank=1), sum(r.race_result_rank is not null and r.race_result_rank!=0 and r.race_result_rank<=3),
+            sum(coalesce(r.race_result_cash_received,0)), sum(r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')),
+            sum(r.race_result_date<=?), sum(r.race_result_date<=? and r.race_result_rank=1),
+            sum(r.race_result_date<=? and r.race_result_rank is not null and r.race_result_rank!=0 and r.race_result_rank<=3),
+            sum(case when r.race_result_date<=? then coalesce(r.race_result_cash_received,0) else 0 end),
+            sum(r.race_result_date<=? and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed'))
+            from race_results r join races x on x.races_race_id=r.race_result_race_id
+            where r.race_result_person_jockey_id=? and r.race_result_date>=? and r.race_result_date<?""",
+            (upto, upto, upto, upto, upto, pid, pa, pb)).fetchone()
+        prev_sum = mk_sum(*pr[:5])
+        prev_same = mk_sum(*pr[5:])
+    else:
+        pr = con.execute("""select count(*), sum(r.race_result_rank=1), sum(r.race_result_rank is not null and r.race_result_rank!=0 and r.race_result_rank<=3),
+            sum(coalesce(r.race_result_cash_received,0)), sum(r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed'))
+            from race_results r join races x on x.races_race_id=r.race_result_race_id
+            where r.race_result_person_jockey_id=? and r.race_result_date>=? and r.race_result_date<?""",
+            (pid, pa, pb)).fetchone()
+        prev_sum = mk_sum(*pr)
+        prev_same = None
     def group(rs, key, label):
         g = {}
         for r in rs:
@@ -4736,7 +5403,7 @@ def api_jockey_season(con, pid, q):
     hn = name_map(con, "horses", "horse_horse_id", "horse_name", [r["horse_id"] for r in cur])
     sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in cur])
     out = {"year": year, "label": season_label(year, ss), "prev_label": season_label(year - 1, ss), "start_month": ss[0],
-           "years": [{"key": y, "label": season_label(y, ss)} for y in years], "now": summary(cur), "prev": summary(prev), "prev_same": summary(prev, upto) if upto else None,
+           "years": [{"key": y, "label": season_label(y, ss)} for y in years], "now": summary(cur), "prev": prev_sum, "prev_same": prev_same,
            "by_course": group(cur, lambda r: r["course_id"], lambda k: cn.get(k)),
            "by_distance": sorted(group(cur, lambda r: band(r["dist"]), lambda k: k), key=lambda s: [b[2] for b in DIST_BANDS].index(s["key"])),
            "by_track": group(cur, lambda r: r["track"], lambda k: k),
@@ -4767,22 +5434,23 @@ def api_jockey_season(con, pid, q):
 
 # ------------------------------------------------------------------ 16.5: alerts on Home
 def api_alerts(con):
-    """Things worth a look for you: sponsor deals ending soon, new fan milestones, rides coming up, ride offers to answer, qualifying races."""
     pid, ps = META.get("player_id"), META.get("player_stable_id")
     gd = META.get("game_date") or time.time()
     day = 86400
     out = []
-    mine = [s["id"] for s in my_stables(con, pid, ps) if s["mine"]] if pid else []
-    mk = ",".join(str(int(x)) for x in mine) or "0"
-    if _t(con, "horse_sponsors"):
+    my_st = [s for s in my_stables(con, pid, ps) if s["mine"]] if pid else []
+    mine = [s["id"] for s in my_st]
+    my_names = {s["id"]: s["name"] for s in my_st}
+    mk = ",".join(str(int(x)) for x in mine)
+    if mine and _t(con, "horse_sponsors"):
         for r in rows(con, """select s.sponsor_horse_id as horse_id, h.horse_name as horse, s.sponsor_brand_name as brand, s.sponsor_contract_end_date as end, s.sponsor_monthly_payment as monthly
                 from horse_sponsors s join horses h on h.horse_horse_id=s.sponsor_horse_id where h.horse_stable_id in (%s) and h.horse_deceased_date is null
                 and s.sponsor_contract_start_date<=? and s.sponsor_contract_end_date>? and s.sponsor_contract_end_date<=? order by s.sponsor_contract_end_date""" % mk, (gd, gd, gd + 60 * day)):
             out.append(dict(r, kind="sponsor_end", date=r["end"]))
-    if _t(con, "farm_sponsors"):
+    if mine and _t(con, "farm_sponsors"):
         for r in rows(con, """select fs_stable_id as stable_id, fs_brand_name as brand, fs_contract_end_date as end, fs_monthly_payment as monthly from farm_sponsors
                 where fs_stable_id in (%s) and fs_contract_start_date<=? and fs_contract_end_date>? and fs_contract_end_date<=?""" % mk, (gd, gd, gd + 60 * day)):
-            out.append(dict(r, kind="farm_sponsor_end", date=r["end"], stable=dict(con.execute("select stable_stable_id, stable_name from stables where stable_stable_id=?", (r["stable_id"],)).fetchall()).get(r["stable_id"])))
+            out.append(dict(r, kind="farm_sponsor_end", date=r["end"], stable=my_names.get(r["stable_id"])))
     for hid, ms in fan_inbox(con).items():
         for m in ms:
             if m["date"] and gd - 30 * day <= m["date"] <= gd and m["kind"] != "merch":
@@ -4797,7 +5465,7 @@ def api_alerts(con):
                 o.ride_offer_expires_date as date from ride_offers o left join races x on x.races_race_id=o.ride_offer_race_id left join horses h on h.horse_horse_id=o.ride_offer_horse_id
                 where o.ride_offer_person_id=? and o.ride_offer_status in ('pending','open','offered') and o.ride_offer_expires_date>?""", (pid, gd)):
             out.append(dict(r, kind="offer"))
-    if _t(con, "horse_qualification_points"):
+    if mine and _t(con, "horse_qualification_points"):
         for r in rows(con, """select q.hqp_horse_id as horse_id, h.horse_name as horse, q.hqp_target_race_name as target, q.hqp_source_race_name as source, q.hqp_date_earned as date, q.hqp_type as type
                 from horse_qualification_points q join horses h on h.horse_horse_id=q.hqp_horse_id where h.horse_stable_id in (%s) and q.hqp_cycle_closed=0 and q.hqp_date_earned>=?
                 order by q.hqp_date_earned desc limit 10""" % mk, (gd - 60 * day,)):
@@ -5004,7 +5672,7 @@ def api_concepts(con, q=None):
     inst = race_instances(con, [l["cal"] for l in legs])
     gd = META.get("game_date") or time.time()
     sweeps = {}
-    for cat, n, last in con.execute("select award_category, count(*), max(award_year) from awards where award_category like 'concept_%' and award_entity_type='horse' group by 1"):
+    for cat, n, last in con.execute("select award_category, count(*), max(award_year) from awards where award_category >= 'concept_' and award_category < 'concept`' and award_entity_type='horse' group by 1"):
         sweeps[to_int(cat[8:], 0)] = (n, last)
     per = {}
     for c in cs:
@@ -5068,7 +5736,6 @@ def api_concept(con, cid, q):
 
 
 def api_qualifying(con, q):
-    """Racing → Qualifying: races you have to earn a place in, the races that lead to them, and who is in so far."""
     if not has_table(con, "race_qualifications"):
         return {"targets": []}
     gd = META.get("game_date") or time.time()
@@ -5078,11 +5745,18 @@ def api_qualifying(con, q):
     for r in rq:
         t = targets.setdefault(r["cal"], {"cal": r["cal"], "name": r["target"], "type": r["type"], "feeders": []})
         t["feeders"].append(r)
-    inst = race_instances(con, list(targets) + [r["src_cal"] for r in rq])
-    hq = rows(con, """select hqp_target_calendar_id as cal, hqp_horse_id as horse_id, hqp_type as type, hqp_points as points, hqp_source_race_name as source,
-        hqp_source_race_id as race_id, hqp_date_earned as date, hqp_cycle_closed as closed from horse_qualification_points""") if has_table(con, "horse_qualification_points") else []
+    sel = q.get("target")
+    cals = list(targets)
+    if sel and sel in targets:
+        cals += [f["src_cal"] for f in targets[sel]["feeders"]]
+    inst = race_instances(con, cals)
     mine = {s["id"] for s in my_stables(con, META.get("player_id"), META.get("player_stable_id")) if s["mine"]} if META.get("player_id") else set()
     my_horses = {r[0] for r in con.execute("select horse_horse_id from horses where horse_stable_id in (%s)" % ",".join(str(int(x)) for x in mine))} if mine else set()
+    open_by_cal = {}
+    has_hqp = has_table(con, "horse_qualification_points")
+    if has_hqp:
+        for cal, hid in con.execute("select hqp_target_calendar_id, hqp_horse_id from horse_qualification_points where coalesce(hqp_cycle_closed, 0) = 0"):
+            open_by_cal.setdefault(cal, set()).add(hid)
     for t in targets.values():
         runs = inst.get(t["cal"], [])
         t["next"] = next((r for r in runs if r["date"] > gd), None)
@@ -5090,11 +5764,10 @@ def api_qualifying(con, q):
         t["course"] = (t["next"] or t["last"] or {}).get("course")
         t["course_id"] = (t["next"] or t["last"] or {}).get("course_id")
         t["grade"] = (t["next"] or t["last"] or {}).get("grade")
-        opn = [h for h in hq if h["cal"] == t["cal"] and not h["closed"]]
-        t["open"] = len({h["horse_id"] for h in opn})
-        t["yours"] = len({h["horse_id"] for h in opn if h["horse_id"] in my_horses})
+        opn_ids = open_by_cal.get(t["cal"], ())
+        t["open"] = len(opn_ids)
+        t["yours"] = len(opn_ids & my_horses) if opn_ids and my_horses else 0
         t["scale"] = next((f["points"] for f in t["feeders"] if f["points"]), "")
-    sel = q.get("target")
     for t in targets.values():
         t["feeder_n"] = len(t["feeders"])
     out = {"targets": sorted(({k: v for k, v in t.items() if k != "feeders"} for t in targets.values()), key=lambda t: ((t["next"] or {}).get("date") or 9e12, t["name"])), "now": gd}
@@ -5105,9 +5778,15 @@ def api_qualifying(con, q):
             f["next"] = next((r for r in runs if r["date"] > gd), None)
             f["last"] = next((r for r in reversed(runs) if r["date"] <= gd), None)
         t["feeders"].sort(key=lambda f: ((f["next"] or {}).get("date") or 9e12))
-        opn = [h for h in hq if h["cal"] == sel and not h["closed"]]
+        sel_hq = rows(con, """select hqp_horse_id as horse_id, hqp_type as type, hqp_points as points, hqp_source_race_name as source,
+            hqp_source_race_id as race_id, hqp_date_earned as date, hqp_cycle_closed as closed
+            from horse_qualification_points where hqp_target_calendar_id=?""", (sel,)) if has_hqp else []
         st = {}
-        for h in opn:
+        past = set()
+        for h in sel_hq:
+            if h["closed"]:
+                past.add((h["horse_id"], h["date"]))
+                continue
             e = st.setdefault(h["horse_id"], {"horse_id": h["horse_id"], "points": 0, "qualified": 0, "earned": []})
             e["points"] += h["points"] or 0
             e["qualified"] += h["type"] == "qualifier"
@@ -5120,7 +5799,7 @@ def api_qualifying(con, q):
             e.update(horse=nm, stable_id=sid, stable=sn.get(sid), yours=sid in mine)
             e["earned"].sort(key=lambda x: x["date"] or 0)
         t["standings"] = sorted(st.values(), key=lambda e: (-e["points"], -e["qualified"], e["horse"] or ""))
-        t["past_cycles"] = len({(h["horse_id"], h["date"]) for h in hq if h["cal"] == sel and h["closed"]})
+        t["past_cycles"] = len(past)
         out["target"] = t
     return out
 
@@ -5131,11 +5810,7 @@ def api_qualifying(con, q):
 OWN_CACHE = {}
 
 
-def ownership(con):
-    """{parent: {child: parent stable holding > half its shares}, kids: {stable: [children]}, full: {stable: person owning all of it},
-    by_person: {person: [stables they own outright]}, pct: {stable: (holder kind, holder id, share)}}. Kept for the loaded save."""
-    if OWN_CACHE.get("gen") == DB_GEN:
-        return OWN_CACHE["o"]
+def _ownership_build(con):
     o = {"parent": {}, "kids": {}, "full": {}, "by_person": {}, "pct": {}}
     if has_table(con, "stable_investors") and "stable_total_shares" in columns(con, "stables"):
         tot = {sid: t for sid, t in con.execute("select stable_stable_id, stable_total_shares from stables where stable_total_shares>0")}
@@ -5155,8 +5830,11 @@ def ownership(con):
                     o["by_person"].setdefault(pid, []).append(sid)
                 if share > 0.5 and sid not in o["pct"]:
                     o["pct"][sid] = ("person", pid, share)
-    OWN_CACHE.update(gen=DB_GEN, o=o)
     return o
+
+
+def ownership(con):
+    return gen_cache_get("ownership", lambda: _ownership_build(con))
 
 
 def own_descendants(o, roots):
@@ -5266,16 +5944,16 @@ def api_stable(con, sid):
     out["breeding_n"] = sum(f["n"] for f in stable_breeding_facilities(con, sid))     # for its Breeding tab (16.13)
     out["shares_n"] = stable_share_counts(con, sid)
     out["city"] = one(con, "select c.city_name as city, n.country_name as country from cities c left join countries n on n.country_id=c.city_country_id where c.city_id=?", (s.get("stable_city_id"),)) if has_table(con, "cities") and has_table(con, "countries") else None
-    # 16.13.3: G2, G3, Listed and Stakes wins too (Stakes: wins in the game's "Stakes" class of race, below Listed)
+    stakes_sql = ("coalesce(s.stakes, 0)" if has_table(con, "hrmv_horse_stats") and "stakes" in columns(con, "hrmv_horse_stats")
+                  else "(select count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id where r.race_result_horse_id=h.horse_horse_id and r.race_result_rank=1 and x.races_type_of_race='stakes')")
     out["horses"] = rows(con, """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_career_earnings as earnings, h.horse_international_rating as rating, h.horse_form as form, %s as g1, %s as g2, %s as g3, %s as listed,
         coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
-        (select count(*) from race_results r join races x on x.races_race_id=r.race_result_race_id
-            where r.race_result_horse_id=h.horse_horse_id and r.race_result_rank=1 and x.races_type_of_race='stakes') as stakes,
+        %s as stakes,
         h.horse_value_calculated as value, h.horse_condition as condition
         from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id
         where h.horse_stable_id=? and h.horse_deceased_date is null and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')
-        order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed")), (sid,))
+        order by h.horse_career_earnings desc""" % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"), stakes_sql), (sid,))
     out["staff"] = rows(con, """select f.staff_current_role as role, f.staff_start_date as start, f.staff_salary_yearly as salary,
         f.staff_type_of_contract as contract, p.person_person_id as id, p.person_full_name as name
         from staff f left join persons p on p.person_person_id=f.staff_person_id
@@ -5358,52 +6036,65 @@ def api_stable_finance(con, sid, q):
         cols = columns(con, "stable_financial_snapshots")
         inc = [c for c in cols if c.startswith("snapshot_income_") and c != "snapshot_income_total"]
         exp = [c for c in cols if c.startswith("snapshot_expense_") and c != "snapshot_expense_total"]
-        out["income_cats"] = [c[len("snapshot_income_"):] for c in inc]
-        out["expense_cats"] = [c[len("snapshot_expense_"):] for c in exp]
+        inc_keys = [c[len("snapshot_income_"):] for c in inc]
+        exp_keys = [c[len("snapshot_expense_"):] for c in exp]
+        out["income_cats"] = inc_keys
+        out["expense_cats"] = exp_keys
         sums = ", ".join("sum(%s) as %s" % (qident(c), qident(c)) for c in inc + exp + ["snapshot_income_total", "snapshot_expense_total"])
-        for r in rows(con, "select %s as year, count(distinct snapshot_date) as months, %s from stable_financial_snapshots where %s group by 1 order by 1"
-                      % (FIN_YEAR.format("snapshot_date"), sums, SW)):
-            out["years"].append({
-                "year": r["year"], "months": r["months"],
-                "income": {c[len("snapshot_income_"):]: r[c] or 0 for c in inc}, "income_total": r["snapshot_income_total"] or 0,
-                "expenses": {c[len("snapshot_expense_"):]: r[c] or 0 for c in exp}, "expense_total": r["snapshot_expense_total"] or 0,
-            })
-        # month by month (the Financials tab's monthly breakdown)
-        cols_m = ", ".join("sum(%s) as %s" % (qident(c), qident(c)) for c in inc + exp + ["snapshot_income_total", "snapshot_expense_total"])
-        out["months"] = [{"date": m["date"], "year": m["year"], "income": {c[len("snapshot_income_"):]: m[c] or 0 for c in inc},
-                          "income_total": m["snapshot_income_total"] or 0,
-                          "expenses": {c[len("snapshot_expense_"):]: m[c] or 0 for c in exp}, "expense_total": m["snapshot_expense_total"] or 0}
-                         for m in rows(con, "select snapshot_date as date, %s as year, %s from stable_financial_snapshots where %s group by snapshot_date order by snapshot_date"
-                                       % (FIN_YEAR.format("snapshot_date"), cols_m, SW))]
-        if len(grp) > 1:      # the group's cash, net worth, income and expenses month by month, added up
-            out["group_monthly"] = rows(con, """select snapshot_date as date, sum(snapshot_cash) as cash, sum(snapshot_net_worth) as net_worth, sum(snapshot_income_total) as income,
-                sum(snapshot_expense_total) as expenses, count(*) as stables from stable_financial_snapshots where %s group by snapshot_date order by snapshot_date""" % SW)
+        extra_grp = ", sum(snapshot_cash) as cash, sum(snapshot_net_worth) as net_worth, count(*) as stables" if len(grp) > 1 else ""
+        monthly = rows(con, "select snapshot_date as date, %s as year, cast(strftime('%%m', snapshot_date, 'unixepoch') as int) as month, %s%s from stable_financial_snapshots where %s group by snapshot_date order by snapshot_date"
+                       % (FIN_YEAR.format("snapshot_date"), sums, extra_grp, SW))
+        out["months"] = []
+        by_year = {}
+        for m in monthly:
+            im = {k: m[c] or 0 for k, c in zip(inc_keys, inc)}
+            em = {k: m[c] or 0 for k, c in zip(exp_keys, exp)}
+            itot = m["snapshot_income_total"] or 0
+            etot = m["snapshot_expense_total"] or 0
+            out["months"].append({"date": m["date"], "year": m["year"], "income": im, "income_total": itot, "expenses": em, "expense_total": etot})
+            yr_row = by_year.get(m["year"])
+            if yr_row is None:
+                by_year[m["year"]] = {
+                    "year": m["year"], "months": 1, "income": dict(im), "income_total": itot,
+                    "expenses": dict(em), "expense_total": etot,
+                }
+            else:
+                yr_row["months"] += 1
+                yr_row["income_total"] += itot
+                yr_row["expense_total"] += etot
+                yi, ye = yr_row["income"], yr_row["expenses"]
+                for k, v in im.items():
+                    yi[k] += v
+                for k, v in em.items():
+                    ye[k] += v
+        out["years"] = [by_year[y] for y in sorted(by_year)]
+        if len(grp) > 1:
+            out["group_monthly"] = [{"date": m["date"], "cash": m["cash"], "net_worth": m["net_worth"],
+                                     "income": m["snapshot_income_total"], "expenses": m["snapshot_expense_total"], "stables": m["stables"]}
+                                    for m in monthly]
             last = out["group_monthly"][-1] if out["group_monthly"] else None
             out["group_latest"] = {"snapshot_date": last["date"], "snapshot_cash": last["cash"], "snapshot_net_worth": last["net_worth"]} if last else {}
-        # a year still in progress is compared with the same months of the year before ("prev_same")
         part = [y for y in out["years"] if y["months"] < 12]
         if part:
-            cols_sel = ", ".join("sum(%s) as %s" % (qident(c), qident(c)) for c in inc + exp + ["snapshot_income_total", "snapshot_expense_total"])
-            monthly = rows(con, "select %s as year, cast(strftime('%%m', snapshot_date, 'unixepoch') as int) as month, %s from stable_financial_snapshots where %s group by snapshot_date"
-                           % (FIN_YEAR.format("snapshot_date"), cols_sel, SW))
+            by_ym = {}
+            for m in monthly:
+                by_ym.setdefault(m["year"], []).append(m)
             for y in part:
-                months = {m["month"] for m in monthly if m["year"] == y["year"]}
-                prev = [m for m in monthly if m["year"] == y["year"] - 1 and m["month"] in months]
+                months_set = {m["month"] for m in by_ym.get(y["year"], ())}
+                prev = [m for m in by_ym.get(y["year"] - 1, ()) if m["month"] in months_set]
                 if prev:
                     y["prev_same"] = {
-                        "year": y["year"] - 1, "months": sorted(months),
-                        "income": {c[len("snapshot_income_"):]: sum(m[c] or 0 for m in prev) for c in inc},
+                        "year": y["year"] - 1, "months": sorted(months_set),
+                        "income": {k: sum(m[c] or 0 for m in prev) for k, c in zip(inc_keys, inc)},
                         "income_total": sum(m["snapshot_income_total"] or 0 for m in prev),
-                        "expenses": {c[len("snapshot_expense_"):]: sum(m[c] or 0 for m in prev) for c in exp},
+                        "expenses": {k: sum(m[c] or 0 for m in prev) for k, c in zip(exp_keys, exp)},
                         "expense_total": sum(m["snapshot_expense_total"] or 0 for m in prev),
                     }
     if has_table(con, "transactions"):
-        # money paid out by the stable (or, with dir=in, paid to it); the game's "Yearly Summary" rows roll up years it no longer
-        # keeps in detail, so they're left out
         incoming = q.get("dir") == "in"
         out["detail_dir"] = "in" if incoming else "out"
         me, other = ("to", "from") if incoming else ("from", "to")
-        if len(grp) > 1:     # the group's payments to and from outside it (money moved between its own stables drops out)
+        if len(grp) > 1:
             base = """from transactions where transaction_%s_entity_type='stable' and transaction_%s_entity_id in (%s) and ? is not null
                 and not (transaction_%s_entity_type='stable' and transaction_%s_entity_id in (%s))
                 and coalesce(transaction_type,'') <> 'Yearly Summary'""" % (me, me, gin, other, other, gin)
@@ -5415,24 +6106,25 @@ def api_stable_finance(con, sid, q):
             base = """from transactions where transaction_%s_entity_type='stable' and transaction_%s_entity_id=?
                 and coalesce(transaction_type,'') <> 'Yearly Summary'""" % (me, me)
         yr = FIN_YEAR.format("transaction_date")
-        out["detail_years"] = [r["year"] for r in rows(con, "select distinct %s as year %s order by 1" % (yr, base), (sid,))]
+        yr_rows = con.execute("select %s as year, min(transaction_date) %s group by 1 order by 1" % (yr, base), (sid,)).fetchall()
+        out["detail_years"] = [r[0] for r in yr_rows]
         snap_years = sorted({m["year"] for m in out.get("months") or [] if m.get("year")})
-        first = rows(con, "select min(transaction_date) as d %s" % base, (sid,))
-        out["detail_from"] = first[0]["d"] if first else None     # when the payment log starts
-        # any year on record can be picked: years in the payment log get the full detail, older ones are shown
-        # from the monthly figures on the page (the game only keeps a yearly total of their payments)
+        out["detail_from"] = min((r[1] for r in yr_rows if r[1] is not None), default=None)
         year = to_int(q.get("year"), 0) or (out["detail_years"][-1] if out["detail_years"] else (snap_years[-1] if snap_years else 0))
         out["detail_year"] = year
         month = to_int(q.get("month"), 0)
         if year in out["detail_years"]:
-            out["detail_months"] = [r["m"] for r in rows(con, "select distinct cast(strftime('%%m', transaction_date, 'unixepoch') as int) as m %s and %s = ? order by 1" % (base, yr), (sid, year))]
+            ylo, yhi = calendar.timegm((year, 1, 1, 0, 0, 0)), calendar.timegm((year + 1, 1, 1, 0, 0, 0))
+            out["detail_months"] = [r[0] for r in con.execute(
+                "select distinct cast(strftime('%%m', transaction_date, 'unixepoch') as int) as m %s and transaction_date >= ? and transaction_date < ? order by 1" % base,
+                (sid, ylo, yhi))]
             if month not in out["detail_months"]:
                 month = 0
             if month:
                 lo = calendar.timegm((year, month, 1, 0, 0, 0))
                 hi = calendar.timegm((year + (month == 12), month % 12 + 1, 1, 0, 0, 0))
             else:
-                lo, hi = calendar.timegm((year, 1, 1, 0, 0, 0)), calendar.timegm((year + 1, 1, 1, 0, 0, 0))
+                lo, hi = ylo, yhi
             cats = {}
             for r in rows(con, """select transaction_category as cat, transaction_type as type, count(*) as n, sum(transaction_amount) as total
                     %s and transaction_date >= ? and transaction_date < ? group by 1, 2""" % base, (sid, lo, hi)):
@@ -5440,34 +6132,43 @@ def api_stable_finance(con, sid, q):
                 c["total"] += r["total"] or 0
                 c["n"] += r["n"]
                 c["types"].append({"type": r["type"] or "", "n": r["n"], "total": r["total"] or 0, "items": []})
-            items = rows(con, """select transaction_category as cat, transaction_type as type, transaction_date as date, transaction_amount as amount,
-                    transaction_note as note, transaction_%s_entity_type as to_type, transaction_%s_entity_id as to_id
-                    %s and transaction_date >= ? and transaction_date < ? order by transaction_date desc, transaction_transaction_id desc""" % (other, other, base), (sid, lo, hi))
-            # names for who was paid (people and stables; other payees are the bank, a racecourse and so on)
-            def to_int_id(v):
-                try:
-                    return int(v)
-                except (TypeError, ValueError):
-                    return None
-            pn = name_map(con, "persons", "person_person_id", "person_full_name", [to_int_id(i["to_id"]) for i in items if i["to_type"] == "person"])
-            sn = name_map(con, "stables", "stable_stable_id", "stable_name", [to_int_id(i["to_id"]) for i in items if i["to_type"] == "stable"])
-            cn = name_map(con, "racecourses", "racecourse_racecourse_id", "racecourse_name", [to_int_id(i["to_id"]) for i in items if i["to_type"] == "racecourse"]) \
-                if has_table(con, "racecourses") else {}
-            for it in items:
-                it["to_id"] = to_int_id(it["to_id"])
-                it["to_name"] = {"person": pn, "stable": sn, "racecourse": cn}.get(it["to_type"], {}).get(it["to_id"])
             find = {(c["cat"], t["type"]): t for c in cats.values() for t in c["types"]}
-            for it in items:
-                t = find.get((it["cat"] or "", it["type"] or ""))
-                if t is not None and len(t["items"]) < 200:      # newest 200 payments per type
-                    t["items"].append(it)
-            # money in for covers by your stallions: one more level, by horse
+            breed_by_type = {}
+            kept = []
+            cur = con.cursor()
+            cur.row_factory = None
+            cur.execute("""select transaction_category, transaction_type, transaction_date, transaction_amount,
+                    transaction_note, transaction_%s_entity_type, transaction_%s_entity_id
+                    %s and transaction_date >= ? and transaction_date < ? order by transaction_date desc, transaction_transaction_id desc""" % (other, other, base), (sid, lo, hi))
+            for cat, typ, dt, amt, note, tt, tid in cur:
+                ck = cat or ""
+                tk = typ or ""
+                t = find.get((ck, tk))
+                want_breed = incoming and ck == "breeding_fees"
+                if (t is not None and len(t["items"]) < 200) or want_breed:
+                    try:
+                        tid_i = int(tid)
+                    except (TypeError, ValueError):
+                        tid_i = None
+                    it = {"cat": cat, "type": typ, "date": dt, "amount": amt, "note": note, "to_type": tt, "to_id": tid_i}
+                    kept.append(it)
+                    if t is not None and len(t["items"]) < 200:
+                        t["items"].append(it)
+                    if want_breed:
+                        breed_by_type.setdefault(tk, []).append(it)
+            pn = name_map(con, "persons", "person_person_id", "person_full_name", [i["to_id"] for i in kept if i["to_type"] == "person"])
+            sn = name_map(con, "stables", "stable_stable_id", "stable_name", [i["to_id"] for i in kept if i["to_type"] == "stable"])
+            cn = name_map(con, "racecourses", "racecourse_racecourse_id", "racecourse_name", [i["to_id"] for i in kept if i["to_type"] == "racecourse"]) \
+                if has_table(con, "racecourses") else {}
+            nmap = {"person": pn, "stable": sn, "racecourse": cn}
+            for it in kept:
+                it["to_name"] = nmap.get(it["to_type"], {}).get(it["to_id"])
             if incoming:
                 for c in cats.values():
                     if c["cat"] != "breeding_fees":
                         continue
                     for t in c["types"]:
-                        its = [it for it in items if (it["cat"] or "") == c["cat"] and (it["type"] or "") == t["type"]]
+                        its = breed_by_type.get(t["type"]) or []
                         by = stud_income_by_horse(con, sid, its)
                         if by:
                             t["horses"] = by
@@ -5508,18 +6209,18 @@ def stud_income_by_horse(con, sid, items):
         parsed.append((it, cands, fee))
     if not want:
         return []
-    gender = {}
+    info = {}
     ids = sorted(want)
     for i in range(0, len(ids), 900):
         chunk = ids[i:i + 900]
-        for hid, g in con.execute("select horse_horse_id, horse_gender from horses where horse_horse_id in (%s)" % ",".join("?" * len(chunk)), chunk):
-            gender[hid] = (g or "").lower()
+        for hid, nm, g, st in con.execute("select horse_horse_id, horse_name, horse_gender, horse_stable_id from horses where horse_horse_id in (%s)" % ",".join("?" * len(chunk)), chunk):
+            info[hid] = (nm, g, st)
     by = {}
     for it, cands, fee in parsed:
         hid = None
         if cands:
-            mine = lambda h: str(h[1]) == str(sid)      # (fee or refund, the stable's own horse first)
-            stal = lambda h: gender.get(h[0]) == "stallion"
+            mine = lambda h: str(h[1]) == str(sid)
+            stal = lambda h: ((info.get(h[0]) or (None, "", None))[1] or "").lower() == "stallion"
             order = sorted(cands, key=lambda h: (not mine(h), not stal(h), h[0]))
             hid = order[0][0]
         e = by.setdefault(hid, {"hid": hid, "n": 0, "total": 0, "items": []})
@@ -5527,13 +6228,7 @@ def stud_income_by_horse(con, sid, items):
         e["total"] += it.get("amount") or 0
         if len(e["items"]) < 300:
             e["items"].append(it)
-    info = {}
-    hids = [h for h in by if h is not None]
-    for i in range(0, len(hids), 900):
-        chunk = hids[i:i + 900]
-        for hid, nm, g, st in con.execute("select horse_horse_id, horse_name, horse_gender, horse_stable_id from horses where horse_horse_id in (%s)" % ",".join("?" * len(chunk)), chunk):
-            info[hid] = (nm, g, st)
-    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [to_int(v[2], None) for v in info.values()])
+    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [to_int(info[h][2], None) for h in by if h in info])
     for h, e in by.items():
         nm, g, st = info.get(h, (None, None, None))
         e.update(name=nm, gender=g, stable_id=to_int(st, None), stable=sn.get(to_int(st, None)))
@@ -5569,70 +6264,122 @@ def stable_group(con, sid):
 BARE_NAMES = {}
 
 
+HM_WORD_RX = re.compile(r"[\w']+")
+
+
 def bare_horse_names(con):
-    """Every horse by its name without the game's prefixes, lower case: {name: [(id, stable id), ...]} in id order.
-    Worked out once per loaded save."""
-    if BARE_NAMES.get("gen") != DB_GEN:
+    def load():
         out = {}
+        get = out.get
         sub = HM_NAME_PREFIX.sub
-        for hid, name, stable in con.execute("select horse_horse_id, horse_name, horse_stable_id from horses where horse_name is not null order by horse_horse_id"):
-            bare = (sub("", name) if name[:1] in ("(", "\u2020", " ") else name).strip().lower()
-            out.setdefault(bare, []).append((hid, stable))
-        BARE_NAMES.clear()
-        BARE_NAMES.update(gen=DB_GEN, names=out)
-    return BARE_NAMES["names"]
+        cur = con.cursor()
+        cur.row_factory = None
+        for hid, name, stable in cur.execute("select horse_horse_id, horse_name, horse_stable_id from horses where horse_name is not null order by horse_horse_id"):
+            c0 = name[:1]
+            s = sub("", name) if (c0 == "(" or c0 == "\u2020" or c0 == " ") else name
+            bare = s.strip().lower() if (s[:1] == " " or s[-1:] == " ") else s.lower()
+            lst = get(bare)
+            if lst is None:
+                out[bare] = [(hid, stable)]
+            else:
+                lst.append((hid, stable))
+        return out
+    return gen_cache_get("bare_names", load)
+
+
+def all_horse_trades(con):
+    def load():
+        if not has_table(con, "transactions"):
+            return {}, {}
+        tcols = set(columns(con, "transactions"))
+        if not {"transaction_category", "transaction_note", "transaction_from_entity_type", "transaction_to_entity_type"} <= tcols:
+            return {}, {}
+        by_buyer, by_seller = {}, {}
+        cur = con.cursor()
+        cur.row_factory = None
+        for rid, dt, amt, note, buyer, seller in cur.execute("""select rowid, transaction_date, transaction_amount, transaction_note,
+                cast(transaction_from_entity_id as int), cast(transaction_to_entity_id as int) from transactions
+                where transaction_category='horse_trade' and +transaction_from_entity_type='stable' and +transaction_to_entity_type='stable'"""):
+            rec = (rid, dt, amt, note, buyer, seller)
+            by_buyer.setdefault(buyer, []).append(rec)
+            by_seller.setdefault(seller, []).append(rec)
+        return by_buyer, by_seller
+    return gen_cache_get("all_horse_trades", load)
 
 
 def horse_trades(con, sid):
-    """Private horse sales involving this stable or its group: {hid, date, amount, buyer, seller, internal}.
-    The game notes them as "<buyer> purchased <horse> from <seller>." and pays from the buying stable to the selling one."""
-    tcols = columns(con, "transactions")
-    if not {"transaction_category", "transaction_note", "transaction_from_entity_type", "transaction_to_entity_type"} <= set(tcols):
+    """Private horse sales involving this stable or its group: {hid, date, amount, buyer, seller, internal}."""
+    by_buyer, by_seller = all_horse_trades(con)
+    if not by_buyer and not by_seller:
         return []
-    group = sorted(stable_group(con, sid))
-    marks = ",".join("?" * len(group))
-    # two halves (bought by the group, sold by this stable) so each can use the payment lookups; rowid drops a payment in both
-    tx = rows(con, """select date, amount, note, buyer, seller from (
-            select rowid as rid, transaction_date as date, transaction_amount as amount, transaction_note as note,
-                cast(transaction_from_entity_id as int) as buyer, cast(transaction_to_entity_id as int) as seller from transactions
-            where transaction_from_entity_type='stable' and transaction_from_entity_id in (%s)
-                and transaction_category='horse_trade' and transaction_to_entity_type='stable'
-            union
-            select rowid, transaction_date, transaction_amount, transaction_note,
-                cast(transaction_from_entity_id as int), cast(transaction_to_entity_id as int) from transactions
-            where transaction_to_entity_type='stable' and transaction_to_entity_id = ?
-                and transaction_category='horse_trade' and transaction_from_entity_type='stable')""" % marks, group + [sid])
-    if not tx:
+    group = set(stable_group(con, sid))
+    seen = {}
+    for g in group:
+        for rec in by_buyer.get(g, ()):
+            seen[rec[0]] = rec
+    for rec in by_seller.get(sid, ()):
+        seen[rec[0]] = rec
+    if not seen:
         return []
     wanted = {}
-    for t in tx:
-        m = HM_TRADE_NOTE.match(t["note"] or "")
+    for _, dt, amt, note, buyer, seller in seen.values():
+        m = HM_TRADE_NOTE.match(note or "")
         if m:
-            wanted.setdefault(HM_NAME_PREFIX.sub("", m.group(1)).strip().lower(), []).append(t)
-    # horse names in notes can carry the game's prefixes ((F), (P), †) or not, so match on the bare name
+            wanted.setdefault(HM_NAME_PREFIX.sub("", m.group(1)).strip().lower(), []).append(
+                {"date": dt, "amount": amt, "buyer": buyer, "seller": seller})
     names = bare_horse_names(con)
     ids = {}
     for bare in wanted:
         for hid, stable in names.get(bare, ()):
             prev = ids.get(bare)
-            # several horses with the same name: prefer one that has been with the group
             if prev is None or (stable in group and prev[1] not in group):
                 ids[bare] = (hid, stable)
     out = []
     for bare, ts in wanted.items():
         if bare not in ids:
             continue
+        hid = ids[bare][0]
         for t in ts:
-            out.append({"hid": ids[bare][0], "date": t["date"], "amount": t["amount"] or 0, "buyer": t["buyer"], "seller": t["seller"],
+            out.append({"hid": hid, "date": t["date"], "amount": t["amount"] or 0, "buyer": t["buyer"], "seller": t["seller"],
                         "internal": t["buyer"] in group and t["seller"] in group})
     out.sort(key=lambda t: t["date"] or 0)
     return out
 
 
+def _build_name_matcher(names):
+    by_word = {}
+    odd = []
+    for nm, hid in sorted(names.items(), key=lambda kv: -len(kv[0])):
+        m = HM_WORD_RX.match(nm)
+        if m and m.start() == 0:
+            by_word.setdefault(m.group(0), []).append((nm, len(nm), hid))
+        else:
+            odd.append(nm)
+    odd_rx = re.compile(r"(?<![\w'])(%s)(?![\w'])" % "|".join(re.escape(n) for n in odd), re.I) if odd else None
+    finditer = HM_WORD_RX.finditer
+
+    def match_one(low):
+        n = len(low)
+        for wm in finditer(low):
+            cands = by_word.get(wm.group(0))
+            if cands is not None:
+                s = wm.start()
+                for nm, ln, hid in cands:
+                    e = s + ln
+                    if e <= n and low[s:e] == nm:
+                        if e == n or not (low[e].isalnum() or low[e] == "_" or low[e] == "'"):
+                            return hid
+        if odd_rx is not None:
+            om = odd_rx.search(low)
+            if om:
+                return names[om.group(1)]
+        return None
+
+    return match_one
+
+
 def api_stable_horse_money(con, sid, q):
-    """Horse finances tab: money in and out for every horse the stable has had, now or in the past.
-    Each horse's figures only count what happened while it was with this stable (as far as the save can tell).
-    With group=1: every horse of the stable's ownership group, its money in all the group's stables added up."""
+    """Horse finances tab: money in and out for every horse the stable has had, now or in the past."""
     if not one(con, "select 1 as x from stables where stable_stable_id=?", (sid,)):
         return None
     if q.get("group") == "1":
@@ -5659,14 +6406,21 @@ def api_stable_horse_money(con, sid, q):
             h["first"] = ts if h["first"] is None else min(h["first"], ts)
             h["last"] = ts if h["last"] is None else max(h["last"], ts)
 
-    for r in rows(con, "select horse_horse_id as id from horses where horse_stable_id=?", (sid,)):
-        horse(r["id"])["current"] = True
-    for r in rows(con, """select race_result_horse_id as id, count(*) as starts, sum(case when race_result_rank=1 then 1 else 0 end) as wins,
-            min(race_result_date) as a, max(race_result_date) as b from race_results where race_result_stable_id=? group by 1""", (sid,)):
-        h = horse(r["id"])
+    for (hid,) in con.execute("select horse_horse_id from horses where horse_stable_id=?", (sid,)):
+        horse(hid)["current"] = True
+    rr_rows = con.execute("""select r.race_result_horse_id, cast(strftime('%Y', r.race_result_date, 'unixepoch') as int),
+            count(*), sum(case when r.race_result_rank=1 then 1 else 0 end),
+            min(r.race_result_date), max(r.race_result_date),
+            sum(r.race_result_cash_received),
+            sum(case when r.race_result_race_id>0 then x.races_entrance_fee else 0 end)
+            from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+            where r.race_result_stable_id=? group by 1, 2""", (sid,)).fetchall()
+    for hid, ryr, st_n, w_n, da, db, prize, fee in rr_rows:
+        h = horse(hid)
         if h:
-            h["starts"], h["wins"] = r["starts"], r["wins"] or 0
-            seen(h, r["a"]); seen(h, r["b"])
+            h["starts"] += st_n
+            h["wins"] += w_n or 0
+            seen(h, da); seen(h, db)
     auctions = rows(con, """select auction_result_horse_id as id, auction_result_date as date, auction_result_final_price as price,
             auction_result_cut_to_auctionhouse as cut, auction_result_from_stable_id as frm, auction_result_to_stable_id as too
             from auction_results where auction_result_accepted=1 and (auction_result_to_stable_id=? or auction_result_from_stable_id=?)""", (sid, sid)) if has("auction_results") else []
@@ -5679,7 +6433,9 @@ def api_stable_horse_money(con, sid, q):
                 h["sold"] = a["date"] if h["sold"] is None else max(h["sold"], a["date"])
             seen(h, a["date"])
     trades = horse_trades(con, sid) if has("transactions") else []
-    for t in trades:      # private sales: buying a horse brings it to the stable, selling it ends its time here
+    trades_by_h = {}
+    for t in trades:
+        trades_by_h.setdefault(t["hid"], []).append(t)
         if t["buyer"] == sid:
             h = horse(t["hid"])
             if h:
@@ -5696,11 +6452,11 @@ def api_stable_horse_money(con, sid, q):
         if h and r["year"]:
             seen(h, calendar.timegm((r["year"], 1, 1, 0, 0, 0)))
     if has("breeding"):
-        for r in rows(con, "select breeding_horse_id as id, breeding_birth_date as born from breeding where breeding_stable_id=? and breeding_horse_id>0", (sid,)):
-            h = horse(r["id"])
+        for hid, born in con.execute("select breeding_horse_id, breeding_birth_date from breeding where breeding_stable_id=? and breeding_horse_id>0", (sid,)):
+            h = horse(hid)
             if h:
                 h["bred"] = True
-                seen(h, r["born"])
+                seen(h, born)
     if not H:
         return {"horses": [], "totals": {"inc": {}, "exp": {}}, "now": META.get("game_date")}
     ids = list(H)
@@ -5710,7 +6466,6 @@ def api_stable_horse_money(con, sid, q):
         for r in rows(con, """select horse_horse_id as id, horse_name as name, horse_gender as sex, horse_birth_date as birth, horse_deceased_date as died,
                 horse_stable_id as stable_id from horses where horse_horse_id in (%s)""" % ",".join("?" * len(chunk)), chunk):
             info[r["id"]] = r
-    # when the horse was with the stable: from purchase (or birth, or the first thing seen) until sale, death or now
     for hid, h in H.items():
         i = info.get(hid) or {}
         start = h["bought"] if h["bought"] is not None else (i.get("birth") if h["bred"] else h["first"])
@@ -5736,25 +6491,20 @@ def api_stable_horse_money(con, sid, q):
             y["inc" if kind == "inc" else "exp"] += amount
 
     yr = lambda ts: utc_year(ts) if isinstance(ts, (int, float)) and ts > -2e10 else None
-    # income: prize money while racing for the stable, sales, stud fees, and named payments
-    for r in rows(con, """select race_result_horse_id as id, cast(strftime('%Y', race_result_date, 'unixepoch') as int) as year, sum(race_result_cash_received) as prize
-            from race_results where race_result_stable_id=? group by 1, 2""", (sid,)):
-        put(r["id"], "inc", "Prize money", r["year"], r["prize"] or 0)
-    # auction sales: the game also books an auction as a horse-trade payment for the full price, plus an
-    # "Auction Commission" payment from the seller, and both are counted below. So an auction only counts here when
-    # there's no such payment for it (older auctions in long saves): the full price, and the auction house's cut as a cost.
-    def paid_as_trade(a):
-        return any(t["hid"] == a["id"] and abs((t["date"] or 0) - (a["date"] or 0)) <= 7 * 86400 and abs((t["amount"] or 0) - (a["price"] or 0)) < 1 for t in trades)
+    for hid, ryr, _, _, _, _, prize, fee in rr_rows:
+        if prize:
+            put(hid, "inc", "Prize money", ryr, prize)
+        if fee:
+            put(hid, "exp", "Race entry fees", ryr, fee)
     for a in auctions:
-        if paid_as_trade(a):
+        ad, ap = a["date"] or 0, a["price"] or 0
+        if any(abs((t["date"] or 0) - ad) <= 7 * 86400 and abs((t["amount"] or 0) - ap) < 1 for t in trades_by_h.get(a["id"], ())):
             continue
         if a["frm"] == sid:
             put(a["id"], "inc", "Sale", yr(a["date"]), a["price"] or 0)
             put(a["id"], "exp", "Auction commission", yr(a["date"]), a["cut"] or 0)
         if a["too"] == sid:
             put(a["id"], "exp", "Purchase", yr(a["date"]), a["price"] or 0)
-    # private sales: the price this stable paid or got, and what one of its group's stables (its parent, sub-stables or their
-    # sister stables) paid for a horse before passing it on to this stable
     group_names = name_map(con, "stables", "stable_stable_id", "stable_name", list({t["buyer"] for t in trades}))
     for t in trades:
         if t["buyer"] == sid:
@@ -5763,22 +6513,17 @@ def api_stable_horse_money(con, sid, q):
             put(t["hid"], "inc", "Sale" if not t["internal"] else "Transfer fee within the group", yr(t["date"]), t["amount"])
         elif not t["internal"] and t["hid"] in H:
             h = H[t["hid"]]
-            # bought by a group stable before it came here (not after it left)
             if h["from"] is None or t["date"] <= h["from"] + 86400 * 31:
                 put(t["hid"], "exp", "Purchase by %s" % (group_names.get(t["buyer"]) or "a group stable"), yr(t["date"]), t["amount"])
     if has("breeding"):
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
             marks = ",".join("?" * len(chunk))
-            for r in rows(con, "select breeding_stallion_id as id, breeding_birth_date as d, breeding_fee as fee, breeding_stable_id as payer from breeding where breeding_stallion_id in (%s) and breeding_fee>0" % marks, chunk):
-                if r["payer"] != sid and within(H[r["id"]], r["d"]):
-                    put(r["id"], "inc", "Stud fees", yr(r["d"]), r["fee"])
-            for r in rows(con, "select breeding_mare_id as id, breeding_birth_date as d, breeding_fee as fee from breeding where breeding_mare_id in (%s) and breeding_stable_id=? and breeding_fee>0" % marks, chunk + [sid]):
-                put(r["id"], "exp", "Breeding fees", yr(r["d"]), r["fee"])
-    # expenses: race entry fees, feed/care/training (yearly records, then monthly ones for years not in them), travel
-    for r in rows(con, """select r.race_result_horse_id as id, cast(strftime('%Y', r.race_result_date, 'unixepoch') as int) as year, sum(x.races_entrance_fee) as fee
-            from race_results r join races x on x.races_race_id=r.race_result_race_id where r.race_result_stable_id=? and r.race_result_race_id>0 group by 1, 2""", (sid,)):
-        put(r["id"], "exp", "Race entry fees", r["year"], r["fee"] or 0)
+            for hid, d, fee, payer in con.execute("select breeding_stallion_id, breeding_birth_date, breeding_fee, breeding_stable_id from breeding where breeding_stallion_id in (%s) and breeding_fee>0" % marks, chunk):
+                if payer != sid and within(H[hid], d):
+                    put(hid, "inc", "Stud fees", yr(d), fee)
+            for hid, d, fee in con.execute("select breeding_mare_id, breeding_birth_date, breeding_fee from breeding where breeding_mare_id in (%s) and breeding_stable_id=? and breeding_fee>0" % marks, chunk + [sid]):
+                put(hid, "exp", "Breeding fees", yr(d), fee)
     hfh_years = {}
     for r in hfh:
         hfh_years.setdefault(r["id"], set()).add(r["year"])
@@ -5788,20 +6533,19 @@ def api_stable_horse_money(con, sid, q):
         chunk = ids[i:i + 500]
         marks = ",".join("?" * len(chunk))
         if has("training_fee_months"):
-            for r in rows(con, "select tfm_horse_id as id, tfm_month as m, tfm_nutrition_cost as n, tfm_care_cost as c, tfm_training_cost as t from training_fee_months where tfm_horse_id in (%s)" % marks, chunk):
-                y = yr(r["m"])
-                if within(H[r["id"]], r["m"]) and y not in hfh_years.get(r["id"], ()):
-                    put(r["id"], "exp", "Feed & care", y, (r["n"] or 0) + (r["c"] or 0))
-                    put(r["id"], "exp", "Training", y, r["t"] or 0)
+            for hid, m, n, c, t in con.execute("select tfm_horse_id, tfm_month, tfm_nutrition_cost, tfm_care_cost, tfm_training_cost from training_fee_months where tfm_horse_id in (%s)" % marks, chunk):
+                y = yr(m)
+                if within(H[hid], m) and y not in hfh_years.get(hid, ()):
+                    put(hid, "exp", "Feed & care", y, (n or 0) + (c or 0))
+                    put(hid, "exp", "Training", y, t or 0)
         if has("travel_history"):
-            for r in rows(con, "select travel_history_entity_id as id, travel_history_departure_date as d, travel_history_cost as c from travel_history where travel_history_entity_type='horse' and travel_history_entity_id in (%s)" % marks, chunk):
-                if within(H[r["id"]], r["d"]):
-                    put(r["id"], "exp", "Travel", yr(r["d"]), r["c"] or 0)
+            for hid, d, c in con.execute("select travel_history_entity_id, travel_history_departure_date, travel_history_cost from travel_history where travel_history_entity_type='horse' and travel_history_entity_id in (%s)" % marks, chunk):
+                if within(H[hid], d):
+                    put(hid, "exp", "Travel", yr(d), c or 0)
         if has("horse_travel_cost_archive"):
-            for r in rows(con, "select archive_horse_id as id, archive_travel_cost as c from horse_travel_cost_archive where archive_horse_id in (%s)" % marks, chunk):
-                if H[r["id"]].get("current"):     # a lifetime total with no dates: only counted for horses still here
-                    put(r["id"], "exp", "Travel (earlier, lifetime total)", None, r["c"] or 0)
-    # payments whose note names one of the horses
+            for hid, c in con.execute("select archive_horse_id, archive_travel_cost from horse_travel_cost_archive where archive_horse_id in (%s)" % marks, chunk):
+                if H[hid].get("current"):
+                    put(hid, "exp", "Travel (earlier, lifetime total)", None, c or 0)
     if has("transactions"):
         names = {}
         for hid in ids:
@@ -5809,14 +6553,23 @@ def api_stable_horse_money(con, sid, q):
             if len(nm) >= 3:
                 names.setdefault(nm.lower(), hid)
         if names:
-            rx = re.compile(r"(?<![\w'])(%s)(?![\w'])" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)), re.I)
+            match_one = _build_name_matcher(names)
             skip = ",".join("'%s'" % t for t in HM_TX_SKIP)
+            cur = con.cursor()
+            cur.row_factory = None
+            sub = HM_NAME_PREFIX.sub
             for kind, side in (("exp", "from"), ("inc", "to")):
-                for r in rows(con, """select transaction_type as type, transaction_date as d, transaction_amount as amt, transaction_note as note from transactions
+                labels = HM_TX_LABELS[kind]
+                for typ, d, amt, note in cur.execute("""select transaction_type, transaction_date, transaction_amount, transaction_note from transactions
                         where transaction_%s_entity_type='stable' and transaction_%s_entity_id=? and coalesce(transaction_type,'') not in (%s)""" % (side, side, skip), (sid,)):
-                    m = rx.search(HM_NAME_PREFIX.sub("", r["note"] or "")) or rx.search(r["note"] or "")
-                    if m:
-                        put(names[m.group(1).lower()], kind, HM_TX_LABELS[kind].get(r["type"], r["type"] or "Other"), yr(r["d"]), r["amt"] or 0)
+                    if not note or not amt:
+                        continue
+                    stripped = sub("", note) if note[0] in ("(", "\u2020") else note
+                    hid = match_one(stripped.lower())
+                    if hid is None and stripped is not note:
+                        hid = match_one(note.lower())
+                    if hid is not None:
+                        put(hid, kind, labels.get(typ, typ or "Other"), yr(d), amt)
     out, tot = [], {"inc": {}, "exp": {}}
     cur_names = name_map(con, "stables", "stable_stable_id", "stable_name", [(info.get(h) or {}).get("stable_id") for h in ids])
     for hid, h in H.items():
@@ -5863,17 +6616,30 @@ def api_people(con, q):
     total = count_rows(con, "select count(*) from persons p" + join + w, params)
     data = rows(con, """select p.person_person_id as id, p.person_full_name as name, p.person_sex as sex, p.person_birth_date as birth,
         p.person_deceased_date as died, p.person_fame_calculated as fame, p.person_reputation as reputation,
-        p.person_jockey_starts as jockey_starts, p.person_jockey_wins as jockey_wins, p.person_jockey_winnings as jockey_winnings,
-        (select f2.staff_current_role from staff f2 where f2.staff_person_id=p.person_person_id and f2.staff_end_date is null limit 1) as role,
-        (select f3.staff_stable_id from staff f3 where f3.staff_person_id=p.person_person_id and f3.staff_end_date is null limit 1) as stable_id
+        p.person_jockey_starts as jockey_starts, p.person_jockey_wins as jockey_wins, p.person_jockey_winnings as jockey_winnings
         from persons p""" + join + w + " order by %s %s limit %d offset %d" % (sort, d, page_size(), off), params)
-    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in data])
+    pids = list(dict.fromkeys(r["id"] for r in data))
+    staff_info = {}
+    if pids and has_table(con, "staff"):
+        for i in range(0, len(pids), 900):
+            part = pids[i:i + 900]
+            for pid_, r_, sid_ in con.execute(
+                    "select staff_person_id, staff_current_role, staff_stable_id from staff where staff_end_date is null and staff_person_id in (%s)"
+                    % ",".join("?" * len(part)), part):
+                if pid_ not in staff_info:
+                    staff_info[pid_] = (r_, sid_)
+    sn = name_map(con, "stables", "stable_stable_id", "stable_name", [v[1] for v in staff_info.values()])
     for r in data:
+        st_ = staff_info.get(r["id"])
+        r["role"] = st_[0] if st_ else None
+        r["stable_id"] = st_[1] if st_ else None
         r["stable_name"] = sn.get(r["stable_id"])
     if has_table(con, "person_languages") and data:
         lg = {}
-        for pid, lang in con.execute("select person_id, language from person_languages where person_id in (%s) order by skill desc" % ",".join(str(int(r["id"])) for r in data)):
-            lg.setdefault(pid, []).append(lang)
+        for i in range(0, len(pids), 900):
+            part = pids[i:i + 900]
+            for pid, lang in con.execute("select person_id, language from person_languages where person_id in (%s) order by skill desc" % ",".join("?" * len(part)), part):
+                lg.setdefault(pid, []).append(lang)
         for r in data:
             r["languages"] = lg.get(r["id"], [])
     out = {"total": total, "page": page, "page_size": page_size(), "rows": data}
@@ -5893,10 +6659,10 @@ CAREER_SORTS = {"name": "p.person_full_name", "birth": "p.person_birth_date",
                 "mgmt_winnings": "p.person_management_career_winnings", "mgmt_exp": "p.person_management_experience",
                 "reputation": "p.person_reputation"}
 CAREER_VIEWS = {
-    "jockeys": ("coalesce(p.person_jockey_starts,0) > 0", "jockey_wins"),
-    "trainers": ("coalesce(p.person_trainer_starts,0) + coalesce(p.person_head_trainer_starts,0) > 0", "trainer_wins"),
-    "managers": ("(coalesce(p.person_management_career_winnings,0) > 0 or p.person_person_id in (select staff_person_id from staff where staff_current_role='Manager'))", "mgmt_winnings"),
-    "all": ("(coalesce(p.person_jockey_starts,0) + coalesce(p.person_trainer_starts,0) + coalesce(p.person_head_trainer_starts,0) > 0 or coalesce(p.person_management_career_winnings,0) > 0)", "jockey_wins"),
+    "jockeys": ("p.person_jockey_starts > 0", "jockey_wins"),
+    "trainers": ("(p.person_trainer_starts > 0 or p.person_head_trainer_starts > 0)", "trainer_wins"),
+    "managers": ("(p.person_management_career_winnings > 0 or p.person_person_id in (select staff_person_id from staff where staff_current_role='Manager'))", "mgmt_winnings"),
+    "all": ("(p.person_jockey_starts > 0 or p.person_trainer_starts > 0 or p.person_head_trainer_starts > 0 or p.person_management_career_winnings > 0)", "jockey_wins"),
 }
 
 
@@ -5965,13 +6731,11 @@ PO_ROLES = {
     "managers": {"jobs": ("Manager",), "cols": ("race_result_stable_manager_id",),
                  "rank": "coalesce(p.person_management_career_winnings,0)"},
 }
-PO_TOP = 8           # people per section
-PO_LATEST = 15       # awards / news items sent (the compact panels show the first few)
-PO_NEWS_TYPES = ("HIRE_STAFF", "FIRE_STAFF", "STAFF_RESIGNATION", "STAFF_ROLE_CHANGE", "MARRIAGE_PROPOSAL", "DIVORCE_REQUEST",
-                 "SECRET_EXPOSED", "RUMOR", "TRAINING_SUCCESS", "PRAISE")
+PO_TOP = 8
+PO_LATEST = 15
 
 
-PO_AGG = {}          # (data generation, role, year) -> every person's figures in that role, best first
+PO_AGG = {}
 PO_PAGE = 25         # people per page when showing everyone
 
 
@@ -5994,9 +6758,18 @@ def utc_year(ts):
         return None
 
 
+def hrmv_meta_get(con, k):
+    def load():
+        if not has_table(con, "hrmv_meta"):
+            return {}
+        return {r[0]: json.loads(r[1]) for r in con.execute("select k, v from hrmv_meta")}
+    return gen_cache_get("hrmv_meta", load).get(k)
+
+
 def po_years(con):
-    """Years with jockeys or trainers on the results, newest first (for the year picker)."""
     scan = po_scan(con)
+    if "years" in scan:
+        return scan["years"]
     return sorted({y for k in ("jockeys", "trainers") for (_, y) in scan[k] if y}, reverse=True)
 
 
@@ -6005,11 +6778,11 @@ RESULT_YEARS = {}
 
 
 def result_years(con):
-    """The same years as po_years (results with a jockey, trainer or head trainer), from one plain query instead of
-    the full People overview scan, so the stable Rankings year picker doesn't wait for it (16.7.11). Kept for the loaded save."""
+    ys = hrmv_meta_get(con, "result_years")
+    if ys is not None:
+        return ys
     ys = RESULT_YEARS.get(DB_GEN)
     if ys is None and PO_AGG.get((DB_GEN, "scan")) is None and po_disk_sig():
-        # the People totals kept from last time already know the years (16.9.1)
         with PO_LOCK:
             if PO_AGG.get((DB_GEN, "scan")) is None:
                 kept = po_disk_load(po_disk_sig())
@@ -6025,7 +6798,7 @@ def result_years(con):
         if not who or "race_result_date" not in rc:
             return []
         ys = [r[0] for r in con.execute("""select distinct cast(strftime('%%Y', race_result_date, 'unixepoch') as int) from race_results
-            where race_result_date is not null and (%s) order by 1 desc""" % " or ".join("+%s > 0" % c for c in who)) if r[0]]   # "+": a plain scan, not three index lookups
+            where race_result_date is not null and (%s) order by 1 desc""" % " or ".join("+%s > 0" % c for c in who)) if r[0]]
         RESULT_YEARS.clear()
         RESULT_YEARS[DB_GEN] = ys
     return ys
@@ -6038,12 +6811,7 @@ def manager_tenures(con):
     """Who managed each stable, and when, from the staff table: ({stable: [(start, end, person)]}, {person: [(stable, start, end)]}).
     The game writes ONE manager on each race result, so a stable with two managers credits each win to only one of them;
     the viewer credits a stable's race to every manager it had that day. Kept for the loaded save."""
-    t = MGR_TENURE.get(DB_GEN)
-    if t is None:
-        t = manager_tenures_build(con)
-        MGR_TENURE.clear()
-        MGR_TENURE[DB_GEN] = t
-    return t
+    return gen_cache_get("mgr_tenure", lambda: manager_tenures_build(con))
 
 
 def manager_tenures_build(con):
@@ -6099,8 +6867,8 @@ def po_scan(con):
 
 
 def po_scan_build(con, tenures):
-    """po_scan's work, for any connection (16.9.4: a load also runs it on the new data before it's swapped in)."""
-    rc = columns(con, "race_results")
+    """po_scan's work, for any connection."""
+    rc = set(columns(con, "race_results"))
     want = ["race_result_person_jockey_id", "race_result_trainer_id", "race_result_stable_head_trainer_id", "race_result_stable_manager_id",
             "race_result_stable_id"]
     sel = ", ".join(c if c in rc else "null" for c in want)
@@ -6109,16 +6877,24 @@ def po_scan_build(con, tenures):
         gi = {"G1": 0, "G2": 1, "G3": 2, "listed": 3}
         grade = {rid: gi[t] for rid, t in con.execute(
             "select races_race_id, races_type_of_race from races where races_type_of_race in ('G1','G2','G3','listed')")}
-    out = {"jockeys": {}, "trainers": {}, "managers": {}, "stables": {}}     # stables: for the stable rankings
+    out = {"jockeys": {}, "trainers": {}, "managers": {}, "stables": {}}
     J, T, M, S = out["jockeys"], out["trainers"], out["managers"], out["stables"]
     years = {}
     mgr = tenures[0]
-    mgr_from = {st: min(a for a, _, _ in lst) for st, lst in mgr.items()}     # races before anyone's job record: only the recorded manager
+    mgr_from = {st: min(a for a, _, _ in lst) for st, lst in mgr.items()}
+    mgr_cache = {}
+    cur = con.cursor()
+    cur.row_factory = None
+    cur.execute("select %s, race_result_date, race_result_rank, race_result_cash_received, race_result_race_id from race_results" % sel)
 
-    def add(d, pid, y, rk, cash, dt, g):
-        a = d.get((pid, y))
+    def add(d, pid, y, rk, cash, dt, g, rid):
+        k = (pid, y)
+        a = d.get(k)
         if a is None:
-            a = d[(pid, y)] = [0, 0, 0, 0, None, 0, 0, 0, 0]   # starts wins places prize last G1 G2 G3 listed
+            d[k] = [1, 1 if rk == 1 else 0, 1 if (rk is not None and 1 <= rk <= 3) else 0, cash or 0,
+                    dt, 1 if (rk == 1 and g == 0) else 0, 1 if (rk == 1 and g == 1) else 0,
+                    1 if (rk == 1 and g == 2) else 0, 1 if (rk == 1 and g == 3) else 0, rk, rid]
+            return
         a[0] += 1
         if rk is not None and 1 <= rk <= 3:
             a[2] += 1
@@ -6128,34 +6904,90 @@ def po_scan_build(con, tenures):
                     a[5 + g] += 1
         if cash:
             a[3] += cash
-        if dt is not None and (a[4] is None or dt > a[4]):
-            a[4] = dt
-    for j, tr, ht, mg, st, dt, rk, cash, rid in con.execute(
-            "select %s, race_result_date, race_result_rank, race_result_cash_received, race_result_race_id from race_results" % sel):
+        if dt is not None:
+            ld = a[4]
+            if ld is None or dt > ld:
+                a[4] = dt
+                a[9] = rk
+                a[10] = rid
+            elif dt == ld:
+                lr = a[9]
+                if (rk is None and lr is not None) or (rk is not None and lr is not None and rk < lr):
+                    a[9] = rk
+                    a[10] = rid
+
+    for j, tr, ht, mg, st, dt, rk, cash, rid in cur:
         y = years.get(dt)
-        if y is None:
-            y = years[dt] = utc_year(dt) if dt is not None else None
+        if y is None and dt is not None:
+            y = years[dt] = utc_year(dt)
         g = grade.get(rid)
         if j and j > 0:
-            add(J, j, y, rk, cash, dt, g)
+            add(J, j, y, rk, cash, dt, g, rid)
         if tr and tr > 0:
-            add(T, tr, y, rk, cash, dt, g)
+            add(T, tr, y, rk, cash, dt, g, rid)
         if ht and ht > 0 and ht != tr:
-            add(T, ht, y, rk, cash, dt, g)
+            add(T, ht, y, rk, cash, dt, g, rid)
         f0 = mgr_from.get(st)
         if f0 is not None and dt is not None and dt >= f0:
-            for m in managers_on(mgr, st, dt, mg):
-                add(M, m, y, rk, cash, dt, g)
+            mk = (st, dt)
+            ms = mgr_cache.get(mk)
+            if ms is None:
+                ms = frozenset(pid for a0, b0, pid in mgr[st] if a0 <= dt <= b0)
+                mgr_cache[mk] = ms
+            if mg and mg > 0 and mg not in ms:
+                add(M, mg, y, rk, cash, dt, g, rid)
+            for m in ms:
+                add(M, m, y, rk, cash, dt, g, rid)
         elif mg and mg > 0:
-            add(M, mg, y, rk, cash, dt, g)
+            add(M, mg, y, rk, cash, dt, g, rid)
         if st and st > 0:
-            add(S, st, y, rk, cash, dt, g)
+            add(S, st, y, rk, cash, dt, g, rid)
+    out["years"] = sorted({y for k in ("jockeys", "trainers") for (_, y) in out[k] if y}, reverse=True)
+    for role in ("jockeys", "trainers", "managers"):
+        per = {}
+        by_y = {}
+        raw_role = out.pop(role)
+        for (pid, y), a in raw_role.items():
+            if y:
+                by_y.setdefault(y, []).append((pid, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10]))
+            t = per.get(pid)
+            if t is None:
+                per[pid] = list(a)
+            else:
+                t[0] += a[0]; t[1] += a[1]; t[2] += a[2]; t[3] += a[3]
+                t[5] += a[5]; t[6] += a[6]; t[7] += a[7]; t[8] += a[8]
+                dt_ = a[4]
+                if dt_ is not None:
+                    ld = t[4]
+                    if ld is None or dt_ > ld:
+                        t[4] = dt_; t[9] = a[9]; t[10] = a[10]
+                    elif dt_ == ld:
+                        rk_, lr = a[9], t[9]
+                        if (rk_ is None and lr is not None) or (rk_ is not None and lr is not None and rk_ < lr):
+                            t[9] = rk_; t[10] = a[10]
+        all_t = [(pid, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10]) for pid, a in per.items()]
+        all_t.sort(key=lambda t: (-t[2], -t[4]))
+        out[role + "_all"] = all_t
+        for lst in by_y.values():
+            lst.sort(key=lambda t: (-t[2], -t[4]))
+        out[role + "_by_y"] = by_y
+    st_raw = out.pop("stables")
+    st_all, st_by_y = {}, {}
+    for (sid_, y), a in st_raw.items():
+        if y:
+            st_by_y.setdefault(y, {})[sid_] = (a[0], a[1], a[2], a[3], a[5], a[6], a[7], a[8])
+        t = st_all.get(sid_)
+        if t is None:
+            st_all[sid_] = [a[0], a[1], a[2], a[3], a[5], a[6], a[7], a[8]]
+        else:
+            t[0] += a[0]; t[1] += a[1]; t[2] += a[2]; t[3] += a[3]
+            t[4] += a[5]; t[5] += a[6]; t[6] += a[7]; t[7] += a[8]
+    out["stables_all"] = {sid_: tuple(t) for sid_, t in st_all.items()}
+    out["stables_by_y"] = st_by_y
     return out
 
 
-# 16.9.1: the scan above reads every race result (several seconds on a big save, and it slows every other page while it runs),
-# so its totals are kept in a file next to the data and reused after a restart until the data changes
-PO_DISK_VER = 1
+PO_DISK_VER = 4
 
 
 def po_disk_path():
@@ -6194,29 +7026,44 @@ def po_disk_save(sig, data):
 
 
 def po_agg(con, key, year):
-    """Everyone's record in one role, all time (year None) or one calendar year, best first."""
     ck = (DB_GEN, key, year)
-    if ck in PO_AGG:
-        return PO_AGG[ck]
-    per = {}
-    for (pid, y), a in po_scan(con)[key].items():
-        if year and y != year:
-            continue
-        t = per.get(pid)
-        if t is None:
-            per[pid] = list(a)
-        else:
-            for i in (0, 1, 2, 3, 5, 6, 7, 8):
-                t[i] += a[i]
-            if a[4] is not None and (t[4] is None or a[4] > t[4]):
-                t[4] = a[4]
-    data = []
-    for pid, a in per.items():
-        g = a[5] + a[6] + a[7]
-        data.append({"pid": pid, "starts": a[0], "wins": a[1], "places": a[2], "prize": a[3], "last": a[4],
-                     "G1": a[5], "G2": a[6], "G3": a[7], "listed": a[8], "group": g, "total_gl": g + a[8]})
-    data.sort(key=lambda r: (-r["wins"], -r["prize"]))
-    PO_AGG[ck] = data
+    with PO_LOCK:
+        hit = PO_AGG.get(ck)
+        if hit is not None:
+            return hit
+    full = po_scan(con)
+    if year is None and (key + "_all") in full:
+        data = full[key + "_all"]
+    elif year is not None and (key + "_by_y") in full:
+        data = full[key + "_by_y"].get(year, [])
+    else:
+        scan = full[key]
+        per = {}
+        for (pid, y), a in scan.items():
+            if year and y != year:
+                continue
+            t = per.get(pid)
+            if t is None:
+                per[pid] = list(a)
+            else:
+                t[0] += a[0]; t[1] += a[1]; t[2] += a[2]; t[3] += a[3]
+                t[5] += a[5]; t[6] += a[6]; t[7] += a[7]; t[8] += a[8]
+                dt = a[4]
+                if dt is not None:
+                    ld = t[4]
+                    if ld is None or dt > ld:
+                        t[4] = dt
+                        if len(a) > 10:
+                            t[9] = a[9]; t[10] = a[10]
+                    elif dt == ld and len(a) > 10 and len(t) > 10:
+                        rk, lr = a[9], t[9]
+                        if (rk is None and lr is not None) or (rk is not None and lr is not None and rk < lr):
+                            t[9] = rk; t[10] = a[10]
+        data = [(pid, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9] if len(a) > 10 else None, a[10] if len(a) > 10 else -1)
+                for pid, a in per.items()]
+        data.sort(key=lambda t: (-t[2], -t[4]))
+    with PO_LOCK:
+        PO_AGG[ck] = data
     return data
 
 
@@ -6224,15 +7071,16 @@ def po_section(con, key, year=None, who="now", everyone=False, page=1):
     cfg = PO_ROLES[key]
     data = po_agg(con, key, year)
     jobs = ",".join("'%s'" % j for j in cfg["jobs"])
-    if who == "now":      # alive and working in this role now
-        now = {r[0] for r in con.execute("""select f.staff_person_id from staff f join persons p on p.person_person_id=f.staff_person_id
-                where f.staff_end_date is null and f.staff_current_role in (%s) and p.person_deceased_date is null""" % jobs)}
-        data = [r for r in data if r["pid"] in now]
+    if who == "now":
+        now = gen_cache_get("po_now_" + key, lambda: {r[0] for r in con.execute(
+            """select f.staff_person_id from staff f join persons p on p.person_person_id=f.staff_person_id
+               where f.staff_end_date is null and f.staff_current_role in (%s) and p.person_deceased_date is null""" % jobs)})
+        data = [t for t in data if t[0] in now]
     total = len(data)
     pages = max(1, -(-total // PO_PAGE))
     page = max(1, min(page, pages))
     shown = data[(page - 1) * PO_PAGE: page * PO_PAGE] if everyone else data[:PO_TOP]
-    ids = [r["pid"] for r in shown]
+    ids = [t[0] for t in shown]
     info = {}
     if ids:
         marks = ",".join("?" * len(ids))
@@ -6245,18 +7093,27 @@ def po_section(con, key, year=None, who="now", everyone=False, page=1):
                 from persons p where p.person_person_id in (%s)""" % (jobs, jobs, marks), ids):
             info[r["id"]] = r
     sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in info.values()])
+    rids = [t[11] for t in shown if t[5] is not None and t[11] is not None and t[11] > 0]
+    rnames = name_map(con, "races", "races_race_id", "races_race_name", rids) if rids else {}
     rc = [c for c in cfg["cols"] if c in columns(con, "race_results")]
     people = []
-    for r in shown:
-        i = info.get(r["pid"]) or {"id": r["pid"], "name": "Person %s" % r["pid"]}
-        row = dict(r, id=r["pid"], name=i.get("name"), birth=i.get("birth"), died=i.get("died"), job=i.get("job"),
-                   stable_id=i.get("stable_id"), stable=sn.get(i.get("stable_id")), is_player=i.get("is_player") in ("true", 1, "1", True))
-        # their latest race in this period
-        if r["last"] is not None and rc:
-            who, wa = manager_clause(con, r["pid"]) if key == "managers" else (" or ".join("r.%s=?" % c for c in rc), [r["pid"]] * len(rc))
-            row["last_race"] = one(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_race_id as race_id, x.races_race_name as race
-                    from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
-                    where (%s) and r.race_result_date=? order by r.race_result_rank limit 1""" % who, wa + [r["last"]])
+    for t in shown:
+        pid_, starts_, wins_, places_, prize_, last_, g1_, g2_, g3_, listed_, lrk_, lrid_ = t
+        g = g1_ + g2_ + g3_
+        i = info.get(pid_) or {"id": pid_, "name": "Person %s" % pid_}
+        row = {"pid": pid_, "starts": starts_, "wins": wins_, "places": places_, "prize": prize_, "last": last_,
+               "G1": g1_, "G2": g2_, "G3": g3_, "listed": listed_, "group": g, "total_gl": g + listed_,
+               "id": pid_, "name": i.get("name"), "birth": i.get("birth"), "died": i.get("died"), "job": i.get("job"),
+               "stable_id": i.get("stable_id"), "stable": sn.get(i.get("stable_id")), "is_player": i.get("is_player") in ("true", 1, "1", True)}
+        if last_ is not None and rc:
+            if lrid_ != -1:
+                row["last_race"] = {"date": last_, "rank": lrk_, "race_id": lrid_,
+                                    "race": rnames.get(lrid_) if (lrid_ and lrid_ > 0) else None}
+            else:
+                who_sql, wa = manager_clause(con, pid_) if key == "managers" else (" or ".join("r.%s=?" % c for c in rc), [pid_] * len(rc))
+                row["last_race"] = one(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_race_id as race_id, x.races_race_name as race
+                        from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+                        where (%s) and r.race_result_date=? order by r.race_result_rank limit 1""" % who_sql, wa + [last_])
         people.append(row)
     return {"key": key, "people": people, "total": total, "page": page, "pages": pages, "everyone": everyone}
 
@@ -6290,8 +7147,7 @@ def api_people_overview(con, q=None):
 FAMILY_GENS = 8
 
 
-def family_graph(con):
-    """Parents, children and marriages for everyone the save records them for."""
+def _family_graph_build(con):
     par, kids = {}, {}
     if has_table(con, "children"):
         for k, a, b in con.execute("select child_person_id, child_parent_1_id, child_parent_2_id from children"):
@@ -6308,11 +7164,15 @@ def family_graph(con):
                 if x and y:
                     mar.setdefault(x, []).append({"id": y, "date": d, "divorced": div, "ended": end})
     for pid, sp, pa in con.execute("""select person_person_id, person_spouse_id, person_partner_id from persons
-            where coalesce(person_spouse_id,0) > 0 or coalesce(person_partner_id,0) > 0"""):
+            where person_spouse_id > 0 or person_partner_id > 0"""):
         for other, kind in ((sp, "spouse"), (pa, "partner")):
             if other and other > 0 and not any(m["id"] == other for m in mar.get(pid, [])):
                 mar.setdefault(pid, []).append({"id": other, "date": None, "divorced": None, "ended": None, "partner": kind == "partner"})
     return par, kids, mar
+
+
+def family_graph(con):
+    return gen_cache_get("family_graph", lambda: _family_graph_build(con))
 
 
 def ordinal_word(n):
@@ -6346,20 +7206,28 @@ def relation_name(up, down, sex, half=False):
 
 
 def person_cards(con, ids):
-    """Short facts for a list of people: name, sex, born, died, job now and stable."""
     out = {}
     ids = [i for i in dict.fromkeys(ids) if i]
+    staff_job = {}
+    has_st = has_table(con, "staff")
     for k in range(0, len(ids), 500):
         chunk = ids[k:k + 500]
         marks = ",".join("?" * len(chunk))
         for r in rows(con, """select p.person_person_id as id, p.person_full_name as name, p.person_last_name as surname, p.person_sex as sex,
                 p.person_birth_date as birth, p.person_deceased_date as died, p.person_is_player as is_player,
                 p.person_jockey_wins as j_wins, coalesce(p.person_trainer_wins,0)+coalesce(p.person_head_trainer_wins,0) as t_wins,
-                p.person_owner_of_stable_id as owns_id,
-                (select f.staff_current_role from staff f where f.staff_person_id=p.person_person_id and f.staff_end_date is null order by f.staff_start_date limit 1) as job,
-                (select f.staff_stable_id from staff f where f.staff_person_id=p.person_person_id and f.staff_end_date is null order by f.staff_start_date limit 1) as stable_id
+                p.person_owner_of_stable_id as owns_id
                 from persons p where p.person_person_id in (%s)""" % marks, chunk):
             out[r["id"]] = r
+        if has_st:
+            for pid_, role_, sid_ in con.execute(
+                    "select staff_person_id, staff_current_role, staff_stable_id from staff where staff_end_date is null and staff_person_id in (%s) order by staff_start_date" % marks, chunk):
+                if pid_ not in staff_job:
+                    staff_job[pid_] = (role_, sid_)
+    for pid_, r in out.items():
+        sj = staff_job.get(pid_)
+        r["job"] = sj[0] if sj else None
+        r["stable_id"] = sj[1] if sj else None
     sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in out.values()] + [r["owns_id"] for r in out.values()])
     for r in out.values():
         r["stable"], r["owns"] = sn.get(r["stable_id"]), sn.get(r["owns_id"])
@@ -6367,55 +7235,55 @@ def person_cards(con, ids):
     return out
 
 
-def api_family(con, pid):
-    """Family tree tab: ancestors up to eight generations back, and every blood relative the save links to them
-    (siblings, aunts and uncles, cousins of any degree, nieces, nephews, children...) with what they are to this person."""
-    if not one(con, "select 1 as x from persons where person_person_id=?", (pid,)):
-        return None
-    par, kids, mar = family_graph(con)
-    # ancestors: "F"/"M" paths (father/mother first by sex when known), up to eight generations
-    sexes = dict(con.execute("select person_person_id, person_sex from persons where person_person_id in (%s)" % ",".join(
-        str(int(x)) for x in set(list(par) + [y for v in par.values() for y in v] + [pid]))).fetchall()) if par else {}
-
+def _ancestor_tree(con, pid, par):
+    up = {pid: 0}
+    queue = deque([pid])
+    while queue:
+        x = queue.popleft()
+        if up[x] >= FAMILY_GENS:
+            continue
+        for p in par.get(x, ()):
+            if p not in up:
+                up[p] = up[x] + 1
+                queue.append(p)
+    sexes = {}
+    if len(up) > 1:
+        sexes = dict(con.execute("select person_person_id, person_sex from persons where person_person_id in (%s)" % ",".join(str(int(x)) for x in up)).fetchall())
     def ordered(ps):
         ps = list(ps)
         ps.sort(key=lambda x: 0 if sexes.get(x) == "Male" else 1)
         return ps
-
     tree, frontier = {"": pid}, {"": pid}
     for gen in range(1, FAMILY_GENS + 1):
         nxt = {}
         for path, who in frontier.items():
-            for i, p in enumerate(ordered(par.get(who, []))[:2]):
+            for i, p in enumerate(ordered(par.get(who, ()))[:2]):
                 nxt[path + ("F" if (sexes.get(p) == "Male" or (sexes.get(p) is None and i == 0)) else "M")] = p
         tree.update(nxt)
         frontier = nxt
         if not nxt:
             break
-    # relatives: from every ancestor (and yourself) down again
-    up = {pid: 0}
-    queue = [pid]
-    while queue:
-        x = queue.pop(0)
-        if up[x] >= FAMILY_GENS:
-            continue
-        for p in par.get(x, []):
-            if p not in up:
-                up[p] = up[x] + 1
-                queue.append(p)
+    return up, tree
+
+
+def api_family(con, pid):
+    if not one(con, "select 1 as x from persons where person_person_id=?", (pid,)):
+        return None
+    par, kids, mar = family_graph(con)
+    up, tree = _ancestor_tree(con, pid, par)
     rel = {}
     for anc, i in sorted(up.items(), key=lambda kv: kv[1]):
         level, seen = [anc], {anc}
         for j in range(0, FAMILY_GENS + 1):
             for x in level:
-                if x == pid or x in up and up[x] < i:
+                if x == pid or (x in up and up[x] < i):
                     continue
                 best = rel.get(x)
                 if best is None or (i + j) < (best["up"] + best["down"]):
                     rel[x] = {"up": i, "down": j, "via": anc}
             nxt = []
             for x in level:
-                for k in kids.get(x, []):
+                for k in kids.get(x, ()):
                     if k not in seen:
                         seen.add(k)
                         nxt.append(k)
@@ -6423,34 +7291,32 @@ def api_family(con, pid):
             if not level:
                 break
     rel.pop(pid, None)
-    for a in up:      # ancestors themselves
+    for a in up:
         if a != pid:
             rel[a] = {"up": up[a], "down": 0, "via": a}
-    # descendants for the tree chart: each person's children grouped by the other parent, four generations down
     def families(x, depth, seen):
         out = {}
-        for k in kids.get(x, []):
+        for k in kids.get(x, ()):
             if k in seen:
                 continue
-            other = next((p for p in par.get(k, []) if p != x), None)
+            other = next((p for p in par.get(k, ()) if p != x), None)
             out.setdefault(other, []).append(k)
         fams = []
         for other, ks in out.items():
             ks.sort(key=lambda k: cards_birth.get(k) or 0)
             fams.append({"partner": other, "children": [{"id": k, "families": families(k, depth + 1, seen | {k}) if depth < 4 else []} for k in ks]})
-        # partners with no children recorded still stand beside them
-        for m in mar.get(x, []):
+        for m in mar.get(x, ()):
             if m["id"] not in out:
                 fams.append({"partner": m["id"], "children": [], "divorced": m["divorced"], "ended": m["ended"]})
         for f in fams:
-            mm = next((m for m in mar.get(x, []) if m["id"] == f["partner"]), None)
+            mm = next((m for m in mar.get(x, ()) if m["id"] == f["partner"]), None)
             if mm:
                 f["divorced"], f["ended"], f["married"] = mm["divorced"], mm["ended"], mm["date"]
         return fams
     desc_ids = set()
 
     def walk(x, depth):
-        for k in kids.get(x, []):
+        for k in kids.get(x, ()):
             if k not in desc_ids and depth < 5:
                 desc_ids.add(k)
                 walk(k, depth + 1)
@@ -6466,45 +7332,45 @@ def api_family(con, pid):
             for c in f["children"]:
                 yield c["id"]
                 yield from fam_ids(c["families"])
-    siblings = [k for p in par.get(pid, []) for k in kids.get(p, []) if k != pid]
-    ids = list(rel) + list(tree.values()) + [m["id"] for m in mar.get(pid, [])] + list(fam_ids(fam_tree)) + siblings
+    fset = set(fam_ids(fam_tree))
+    siblings = [k for p in par.get(pid, ()) for k in kids.get(p, ()) if k != pid]
+    ids = list(rel) + list(tree.values()) + [m["id"] for m in mar.get(pid, ())] + list(fset) + siblings
     cards = person_cards(con, ids)
-    my_parents = set(par.get(pid, []))
+    my_parents = set(par.get(pid, ()))
     out_rel = []
     for x, r in rel.items():
         c = cards.get(x)
         if not c:
             continue
-        half = r["up"] == 1 and r["down"] == 1 and len(set(par.get(x, [])) & my_parents) < min(2, len(my_parents) or 2)
+        half = r["up"] == 1 and r["down"] == 1 and len(set(par.get(x, ())) & my_parents) < min(2, len(my_parents) or 2)
         out_rel.append(dict(c, up=r["up"], down=r["down"], relation=relation_name(r["up"], r["down"], c["sex"], half),
-                            spouses=[m["id"] for m in mar.get(x, []) if not m.get("divorced") and not m.get("ended")]))
-    sp_cards = person_cards(con, [s for r in out_rel for s in r["spouses"]])
+                            spouses=[m["id"] for m in mar.get(x, ()) if not m.get("divorced") and not m.get("ended")]))
+    need_sp = [s for r in out_rel for s in r["spouses"] if s not in cards]
+    sp_names = name_map(con, "persons", "person_person_id", "person_full_name", need_sp) if need_sp else {}
     for r in out_rel:
-        r["spouses"] = [{"id": s, "name": (sp_cards.get(s) or {}).get("name")} for s in r["spouses"] if sp_cards.get(s)]
+        r["spouses"] = [{"id": s, "name": cards[s]["name"] if s in cards else sp_names[s]} for s in r["spouses"] if s in cards or s in sp_names]
     out_rel.sort(key=lambda r: (r["up"] + r["down"], r["up"], r["birth"] or 0))
     spouses = [dict(cards.get(m["id"]) or {"id": m["id"]}, married=m["date"], divorced=m["divorced"], ended=m["ended"], partner=m.get("partner"))
-               for m in mar.get(pid, [])]
+               for m in mar.get(pid, ())]
     sib = []
     for k in dict.fromkeys(siblings):
         if k in cards:
-            shared = len(set(par.get(k, [])) & my_parents)
+            shared = len(set(par.get(k, ())) & my_parents)
             sib.append(dict(cards[k], half=shared < len(my_parents), parents=par.get(k, [])))
     sib.sort(key=lambda r: r["birth"] or 0)
     return {"person": cards.get(pid) or person_cards(con, [pid]).get(pid), "tree": {k: cards.get(v) or {"id": v} for k, v in tree.items() if k},
-            "descendants": fam_tree, "siblings": sib, "cards": {i: c for i, c in cards.items() if i in set(fam_ids(fam_tree))},
+            "descendants": fam_tree, "siblings": sib, "cards": {i: c for i, c in cards.items() if i in fset},
             "relatives": out_rel, "spouses": spouses, "gens": FAMILY_GENS,
             "deepest": max([len(k) for k in tree if k] or [0]), "recorded": len(par)}
 
 
 def life_facts(con, ids):
-    """What each of these people did, for the Lifespans tab and the Dynasty views: jobs over time, stables they own,
-    jockey and trainer wins (with Group 1s, first win, first Group 1 and wins per year), season awards they won and prize money.
-    {id: {...}}, worked out in a handful of grouped queries however many people there are."""
     ids = [i for i in dict.fromkeys(ids) if i]
     out = {i: {"careers": [], "owned": [], "j_wins": 0, "t_wins": 0, "m_wins": 0, "g1": 0, "first_win": None, "first_g1": None,
                "by_year": {}, "awards": [], "prize": 0} for i in ids}
     if not ids:
         return out
+    id_set = set(ids)
     def chunks():
         for k in range(0, len(ids), 400):
             c = ids[k:k + 400]
@@ -6520,67 +7386,92 @@ def life_facts(con, ids):
                 stable_liquidated as gone from stables where stable_owner_id in (%s) order by stable_founded_date""" % mk, c):
             out[r.pop("id")]["owned"].append(r)
     pcols = set(columns(con, "persons"))
+    has_rr = has_table(con, "race_results")
+    rcols = set(columns(con, "race_results")) if has_rr else set()
+    has_cash = "race_result_cash_received" in rcols
     money = [x for x in ("person_jockey_winnings", "person_trainer_winnings", "person_head_trainer_career_winnings", "person_management_career_winnings") if x in pcols]
-    if money and not ("race_results" in [r[0] for r in con.execute("select name from sqlite_master where type='table'")]
-                      and "race_result_cash_received" in columns(con, "race_results")):
+    if money and not (has_rr and has_cash):
         for c, mk in chunks():
             for r in con.execute("select person_person_id, %s from persons where person_person_id in (%s)" % (" + ".join("coalesce(%s,0)" % x for x in money), mk), c):
                 out[r[0]]["prize"] = r[1] or 0
-    if has_table(con, "race_results"):
-        rcols = set(columns(con, "race_results"))
-        roles = [("j", "race_result_person_jockey_id"), ("t", "race_result_trainer_id"), ("t", "race_result_stable_head_trainer_id")]
-        roles = [(k, c) for k, c in roles if c in rcols]
-        # every win as jockey, trainer or manager; a race they had more than one part in counts once in their total
+    if has_rr:
+        cash_col = "race_result_cash_received" if has_cash else "0"
+        useful = " and (race_result_rank=1 or race_result_cash_received != 0)" if has_cash else " and race_result_rank=1"
         won = {}
-        mgr_people = manager_tenures(con)[1]
-        for c, mk in chunks():
-            parts, args = [], []
-            for k, col in roles:
-                parts.append("""select '%s' as k, %s as pid, race_result_id as rid, race_result_race_id as race, race_result_date as d, race_result_horse_id as horse
-                    from race_results where race_result_rank=1 and %s in (%s)""" % (k, col, col, mk))
-                args += c
-            if "race_result_stable_manager_id" in rcols:
-                plain = [x for x in c if x not in mgr_people]
-                if plain:
-                    parts.append("""select 'm', race_result_stable_manager_id, race_result_id, race_result_race_id, race_result_date, race_result_horse_id
-                        from race_results where race_result_rank=1 and race_result_stable_manager_id in (%s)""" % ",".join("?" * len(plain)))
-                    args += plain
-                for x in c:
-                    if x in mgr_people:      # a manager: every race their stable won while they managed it
-                        cl, ca = manager_clause(con, x, "race_results")
-                        parts.append("""select 'm', ?, race_result_id, race_result_race_id, race_result_date, race_result_horse_id
-                            from race_results where race_result_rank=1 and %s""" % cl)
-                        args += [x] + ca
-            sub = " union all ".join(parts)
-            for k, who, rid, race, d, horse, typ, rname, hname in con.execute("""select w.*, x.races_type_of_race, x.races_race_name, h.horse_name from (%s) w
-                    left join races x on x.races_race_id=w.race and w.race>0 left join horses h on h.horse_horse_id=w.horse""" % sub, args):
-                won.setdefault(who, {}).setdefault(rid, [set(), d, typ, race, rname, horse, hname])[0].add(k)
-        # prize money: every race result they had a part in (jockey, trainer, head trainer or manager of the stable), each
-        # counted once. The save's own per-role totals overlap (a race you managed, trained and rode counts in all three)
-        # and its manager total runs well above the stable's actual race money, so they aren't added up (16.7.1).
-        if "race_result_cash_received" in rcols:
+        seen_rid = {i: set() for i in ids}
+        cur = con.cursor()
+        cur.row_factory = None
+        def add_rr(who, k, rid, race, d, horse, rank, cash):
+            if has_cash:
+                sr = seen_rid[who]
+                if rid not in sr:
+                    sr.add(rid)
+                    if cash:
+                        out[who]["prize"] += cash
+            if rank == 1:
+                dw = won.get(who)
+                if dw is None:
+                    won[who] = {rid: [{k}, d, race, horse]}
+                else:
+                    w = dw.get(rid)
+                    if w is None:
+                        dw[rid] = [{k}, d, race, horse]
+                    else:
+                        w[0].add(k)
+        for k, col in (("j", "race_result_person_jockey_id"), ("t", "race_result_trainer_id")):
+            if col not in rcols:
+                continue
             for c, mk in chunks():
-                parts, args = [], []
-                for k, col in roles:
-                    parts.append("select %s as pid, race_result_id as rid, race_result_cash_received as cash from race_results where %s in (%s)" % (col, col, mk))
-                    args += c
-                if "race_result_stable_manager_id" in rcols:
-                    plain = [x for x in c if x not in mgr_people]
-                    if plain:
-                        parts.append("""select race_result_stable_manager_id, race_result_id, race_result_cash_received from race_results
-                            where race_result_stable_manager_id in (%s)""" % ",".join("?" * len(plain)))
-                        args += plain
-                    for x in c:
-                        if x in mgr_people:
-                            cl, ca = manager_clause(con, x, "race_results")
-                            parts.append("select ?, race_result_id, race_result_cash_received from race_results where %s" % cl)
-                            args += [x] + ca
-                for who, total in con.execute("select pid, sum(coalesce(cash, 0)) from (%s) group by pid" % " union ".join(parts), args):
-                    if who in out:
-                        out[who]["prize"] = total or 0
+                for who, rid, race, d, horse, rank, cash in cur.execute(
+                        "select %s, race_result_id, race_result_race_id, race_result_date, race_result_horse_id, race_result_rank, %s from race_results where %s in (%s)%s"
+                        % (col, cash_col, col, mk, useful), c):
+                    add_rr(who, k, rid, race, d, horse, rank, cash)
+        by_st_want = {}
+        mgr_people = manager_tenures(con)[1]
+        for x in ids:
+            for st, a, b in mgr_people.get(x, ()):
+                by_st_want.setdefault(st, []).append((a, b, x))
+        if by_st_want and "race_result_stable_id" in rcols:
+            st_list = list(by_st_want)
+            for k in range(0, len(st_list), 400):
+                sc = st_list[k:k + 400]
+                for st, rid, race, d, horse, rank, cash in cur.execute(
+                        "select race_result_stable_id, race_result_id, race_result_race_id, race_result_date, race_result_horse_id, race_result_rank, %s from race_results where race_result_stable_id in (%s)%s"
+                        % (cash_col, ",".join("?" * len(sc)), useful), sc):
+                    if d is None:
+                        continue
+                    for a, b, who in by_st_want[st]:
+                        if a <= d <= b:
+                            add_rr(who, "m", rid, race, d, horse, rank, cash)
+        has_ht = "race_result_stable_head_trainer_id" in rcols
+        has_mg = "race_result_stable_manager_id" in rcols
+        if has_ht or has_mg:
+            ht_c = "race_result_stable_head_trainer_id" if has_ht else "null"
+            mg_c = "race_result_stable_manager_id" if has_mg else "null"
+            for c, mk in chunks():
+                conds, args = [], []
+                if has_ht:
+                    conds.append("race_result_stable_head_trainer_id in (%s)" % mk); args += c
+                if has_mg:
+                    conds.append("race_result_stable_manager_id in (%s)" % mk); args += c
+                for ht, mg, rid, race, d, horse, rank, cash in cur.execute(
+                        "select %s, %s, race_result_id, race_result_race_id, race_result_date, race_result_horse_id, race_result_rank, %s from race_results where (%s)%s"
+                        % (ht_c, mg_c, cash_col, " or ".join(conds), useful), args):
+                    if ht in id_set:
+                        add_rr(ht, "t", rid, race, d, horse, rank, cash)
+                    if mg in id_set:
+                        add_rr(mg, "m", rid, race, d, horse, rank, cash)
+        win_rids = list({w[2] for rs in won.values() for w in rs.values() if (w[2] or 0) > 0})
+        race_info = {}
+        for k in range(0, len(win_rids), 900):
+            part = win_rids[k:k + 900]
+            for rid_, typ_, rname_ in con.execute("select races_race_id, races_type_of_race, races_race_name from races where races_race_id in (%s)" % ",".join("?" * len(part)), part):
+                race_info[rid_] = (typ_, rname_)
+        g1_hids = [w[3] for rs in won.values() for w in rs.values() if race_info.get(w[2], (None, None))[0] == "G1"]
+        hn = name_map(con, "horses", "horse_horse_id", "horse_name", g1_hids) if g1_hids else {}
         for who, races in won.items():
             f = out[who]
-            for rid, (ks, d, typ, race, rname, horse, hname) in races.items():
+            for rid, (ks, d, race, horse) in races.items():
                 f["j_wins"] += "j" in ks
                 f["t_wins"] += "t" in ks
                 f["m_wins"] += "m" in ks
@@ -6589,17 +7480,18 @@ def life_facts(con, ids):
                     f["by_year"][y] = f["by_year"].get(y, 0) + 1
                 if d is not None and (f["first_win"] is None or d < f["first_win"]):
                     f["first_win"] = d
+                typ, rname = race_info.get(race, (None, None))
                 if typ == "G1":
                     f["g1"] += 1
                     if d is not None and (not f["first_g1"] or d < f["first_g1"]["date"]):
-                        f["first_g1"] = {"date": d, "race_id": race, "race": rname, "horse_id": horse, "horse": hname}
+                        f["first_g1"] = {"date": d, "race_id": race, "race": rname, "horse_id": horse, "horse": hn.get(horse)}
     if has_table(con, "awards"):
-        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+        concepts = concepts_map(con)
         for c, mk in chunks():
             for r in rows(con, """select award_entity_id as id, award_category as cat, award_year as year, award_date as date, award_rank as rank
                     from awards where award_entity_type='person' and award_entity_id in (%s) order by award_year""" % mk, c):
-                won = r["cat"] not in ("worst_overall", "hall_of_fame_nominee") and (r["rank"] in (None, 0, 1))
-                if won:
+                won_a = r["cat"] not in ("worst_overall", "hall_of_fame_nominee") and (r["rank"] in (None, 0, 1))
+                if won_a:
                     out[r["id"]]["awards"].append({"year": r["year"], "date": r["date"], "label": award_label(r["cat"], concepts), "cat": r["cat"]})
         hn = {}
         for pid, lst in person_horse_awards(con, list(out)).items():
@@ -6619,23 +7511,34 @@ def life_facts(con, ids):
                     a["label"] = "%s · %s, as %s" % (a["label"], stn.get(a["stable_id"]) or "a stable", " & ".join(a["roles"]).lower())
             f["awards"].sort(key=lambda a: (a["year"] or 0, a["date"] or 0))
     for f in out.values():
-        f["wins"] = sum(f["by_year"].values())      # different races won, in any role
+        f["wins"] = sum(f["by_year"].values())
     return out
 
 
 def api_lifespans(con, pid):
-    """Lifespans tab: the person and their ancestors (and, if wanted, brothers, sisters and children) on one time line,
-    with what each of them did: jobs, stables owned, first win, awards, marriages and children."""
-    fam = api_family(con, pid)
-    if not fam:
+    if not one(con, "select 1 as x from persons where person_person_id=?", (pid,)):
         return None
     par, kids, mar = family_graph(con)
-    tree = fam["tree"]
+    _, tree = _ancestor_tree(con, pid, par)
+    my_parents = set(par.get(pid, ()))
+    siblings = list(dict.fromkeys(k for p in par.get(pid, ()) for k in kids.get(p, ()) if k != pid))
     people = [{"id": pid, "path": "", "gen": 0}]
-    people += [{"id": r["id"], "path": path, "gen": len(path)} for path, r in tree.items() if r and r.get("id")]
-    for r in fam.get("siblings") or []:
-        people.append({"id": r["id"], "path": "S", "gen": 0, "half": r.get("half")})
-    for k in kids.get(pid, []):
+    for path, aid in tree.items():
+        if path and aid:
+            people.append({"id": aid, "path": path, "gen": len(path)})
+    sib_cards_ids = [k for k in siblings]
+    kid_list = list(kids.get(pid, ()))
+    all_need = [x["id"] for x in people] + sib_cards_ids + kid_list
+    cards = person_cards(con, all_need)
+    sib_rows = []
+    for k in sib_cards_ids:
+        if k in cards:
+            shared = len(set(par.get(k, ())) & my_parents)
+            sib_rows.append((cards[k]["birth"] or 0, k, shared < len(my_parents)))
+    sib_rows.sort(key=lambda t: t[0])
+    for _, k, is_half in sib_rows:
+        people.append({"id": k, "path": "S", "gen": 0, "half": is_half})
+    for k in kid_list:
         people.append({"id": k, "path": "C", "gen": -1})
     seen, plist = set(), []
     for x in people:
@@ -6643,69 +7546,75 @@ def api_lifespans(con, pid):
             seen.add(x["id"])
             plist.append(x)
     ids = [x["id"] for x in plist]
-    cards = person_cards(con, ids)
     facts = life_facts(con, ids)
     for x in plist:
         c = cards.get(x["id"]) or {}
         x.update({k: c.get(k) for k in ("name", "sex", "birth", "died", "job", "stable_id", "stable", "is_player")})
         x.update(facts.get(x["id"], {}))
-        x["marriages"] = [{"id": m["id"], "date": m["date"], "divorced": m["divorced"], "ended": m["ended"]} for m in mar.get(x["id"], [])]
-    kid_ids = sorted({int(k) for x in plist for k in kids.get(x["id"], [])})
-    births = dict(con.execute("select person_person_id, person_birth_date from persons where person_person_id in (%s)" % ",".join(map(str, kid_ids))).fetchall()) if kid_ids else {}
+        x["marriages"] = [{"id": m["id"], "date": m["date"], "divorced": m["divorced"], "ended": m["ended"]} for m in mar.get(x["id"], ())]
+    kid_ids = sorted({int(k) for x in plist for k in kids.get(x["id"], ())})
+    births = {}
+    for k in range(0, len(kid_ids), 900):
+        part = kid_ids[k:k + 900]
+        births.update(con.execute("select person_person_id, person_birth_date from persons where person_person_id in (%s)" % ",".join("?" * len(part)), part).fetchall())
     for x in plist:
-        x["children"] = sorted(births[k] for k in kids.get(x["id"], []) if births.get(k) is not None)
-        x["kids_n"] = len(kids.get(x["id"], []))
-    return {"person": fam["person"], "people": plist, "game_date": META.get("game_date"), "deepest": fam.get("deepest")}
+        x["children"] = sorted(births[k] for k in kids.get(x["id"], ()) if births.get(k) is not None)
+        x["kids_n"] = len(kids.get(x["id"], ()))
+    deepest = max([len(k) for k in tree if k] or [0])
+    return {"person": cards.get(pid), "people": plist, "game_date": META.get("game_date"), "deepest": deepest}
 
 
 def api_dynasty(con, pid):
-    """Dynasty tab: the family that shares this person's last name, as far as the save links them by birth or marriage,
-    from its earliest known members down: every member, those who married in, its tree, records and events."""
     me = one(con, "select person_person_id as id, person_last_name as surname from persons where person_person_id=?", (pid,))
     if not me:
         return None
     surname = (me["surname"] or "").strip()
     par, kids, mar = family_graph(con)
-    # everyone linked to this person by birth or marriage
     comp, queue = {pid}, [pid]
     while queue and len(comp) < 5000:
         x = queue.pop()
-        for y in par.get(x, []) + kids.get(x, []) + [m["id"] for m in mar.get(x, [])]:
+        for y in par.get(x, []) + kids.get(x, []) + [m["id"] for m in mar.get(x, ())]:
             if y not in comp:
                 comp.add(y)
                 queue.append(y)
-    cards = person_cards(con, list(comp))
-    members = {i for i, c in cards.items() if surname and (c["surname"] or "").strip().lower() == surname.lower()}
+    comp_list = list(comp)
+    basic = {}
+    for k in range(0, len(comp_list), 900):
+        chunk = comp_list[k:k + 900]
+        for pid_, sname_, sex_ in con.execute("select person_person_id, person_last_name, person_sex from persons where person_person_id in (%s)" % ",".join("?" * len(chunk)), chunk):
+            basic[pid_] = (sname_, sex_)
+    slow = surname.lower()
+    members = {i for i, (sn_, _) in basic.items() if surname and (sn_ or "").strip().lower() == slow}
     members.add(pid)
-    # Someone with the name but no parents in the family who married into it took the name on marriage: they count as married in.
-    # Between two such people married to each other (the earliest couple), the husband carries the line.
-    has_line = {x for x in members if set(par.get(x, [])) & members}
+    has_line = {x for x in members if set(par.get(x, ())) & members}
     took_name = set()
     for x in members - has_line:
-        for m in mar.get(x, []):
+        for m in mar.get(x, ()):
             y = m["id"]
-            if y in has_line or (y in members and y not in has_line and cards.get(x, {}).get("sex") == "Female" and cards.get(y, {}).get("sex") == "Male"):
+            if y in has_line or (y in members and y not in has_line and basic.get(x, (None, None))[1] == "Female" and basic.get(y, (None, None))[1] == "Male"):
                 took_name.add(x)
                 break
     took_name.discard(pid) if pid in has_line else None
     line = members - took_name
-    married_in = took_name | {m["id"] for x in line for m in mar.get(x, []) if m["id"] not in members and m["id"] in cards}
-    # generations: the earliest members of the line are generation 1, their children 2, and so on
-    founders = sorted((x for x in line if not (set(par.get(x, [])) & line)), key=lambda x: cards.get(x, {}).get("birth") or 0)
+    married_in = took_name | {m["id"] for x in line for m in mar.get(x, ()) if m["id"] not in members and m["id"] in basic}
+    core_ids = [x for x in line | married_in if x in basic]
+    cards = person_cards(con, core_ids)
+    extra_sp = [m["id"] for x in core_ids for m in mar.get(x, ()) if m["id"] in basic and m["id"] not in cards]
+    sp_names = name_map(con, "persons", "person_person_id", "person_full_name", extra_sp) if extra_sp else {}
+    founders = sorted((x for x in line if not (set(par.get(x, ())) & line)), key=lambda x: cards.get(x, {}).get("birth") or 0)
     gen = {}
 
     def gen_of(x, depth=0):
         if x not in gen:
-            ps = [p for p in par.get(x, []) if p in line]
+            ps = [p for p in par.get(x, ()) if p in line]
             gen[x] = 1 + max((gen_of(p, depth + 1) for p in ps), default=0) if depth < 60 else 1
         return gen[x]
     for x in line:
         gen_of(x)
-    for x in took_name | married_in:      # married in: the generation of the one they married
-        gen[x] = max((gen.get(m["id"], 0) for m in mar.get(x, []) if m["id"] in line), default=0) or None
-    # what the dynasty has done
+    for x in took_name | married_in:
+        gen[x] = max((gen.get(m["id"], 0) for m in mar.get(x, ()) if m["id"] in line), default=0) or None
     ids = list(members)
-    facts = life_facts(con, [x for x in line | married_in if x in cards])
+    facts = life_facts(con, core_ids)
     owned = {}
     for k in range(0, len(ids), 500):
         chunk = ids[k:k + 500]
@@ -6719,16 +7628,15 @@ def api_dynasty(con, pid):
                  g1=f.get("g1", 0), wins=f.get("wins", 0), prize=f.get("prize", 0),
                  j_wins=f.get("j_wins", 0), t_wins=f.get("t_wins", 0), m_wins=f.get("m_wins", 0), first_win=f.get("first_win"), first_g1=f.get("first_g1"),
                  by_year=f.get("by_year") or {}, careers=f.get("careers") or [], owned=f.get("owned") or [],
-                 parents=[p for p in par.get(x, []) if p in cards], children=[k for k in kids.get(x, []) if k in cards],
-                 spouses=[{"id": m["id"], "name": cards[m["id"]]["name"], "divorced": m["divorced"], "ended": m["ended"]}
-                          for m in mar.get(x, []) if m["id"] in cards])
+                 parents=[p for p in par.get(x, ()) if p in basic], children=[k for k in kids.get(x, ()) if k in basic],
+                 spouses=[{"id": m["id"], "name": cards[m["id"]]["name"] if m["id"] in cards else sp_names.get(m["id"]), "divorced": m["divorced"], "ended": m["ended"]}
+                          for m in mar.get(x, ()) if m["id"] in basic])
         return c
-    def wed_kind(x):     # married in, or divorced from everyone they married in the family
-        ties = [m for m in mar.get(x, []) if m["id"] in line]
+    def wed_kind(x):
+        ties = [m for m in mar.get(x, ()) if m["id"] in line]
         return "divorced" if ties and all(m["divorced"] for m in ties) else "married"
     mem = [member(x, "member") for x in line if x in cards] + [member(x, wed_kind(x)) for x in married_in]
     mem.sort(key=lambda r: (r["gen"] or 99, r["birth"] or 0))
-    # events: births, marriages and deaths of members
     ev = []
     members = line
     for r in mem:
@@ -6738,14 +7646,13 @@ def api_dynasty(con, pid):
             ev.append({"date": r["died"], "kind": "died", "who": r["id"]})
     seen = set()
     for x in members:
-        for m in mar.get(x, []):
+        for m in mar.get(x, ()):
             key = tuple(sorted((x, m["id"])))
-            if m["date"] and key not in seen and m["id"] in cards:
+            if m["date"] and key not in seen and m["id"] in basic:
                 seen.add(key)
                 ev.append({"date": m["date"], "kind": "married", "who": x, "with": m["id"]})
                 if m["divorced"]:
                     ev.append({"date": m["divorced"], "kind": "divorced", "who": x, "with": m["id"]})
-    # racing: first win, first Group 1, season awards won, stables founded (family members, not those who married in)
     for r in mem:
         if r["kind"] != "member":
             continue
@@ -6761,29 +7668,34 @@ def api_dynasty(con, pid):
             if o["founded"]:
                 ev.append({"date": o["founded"], "kind": "stable", "who": r["id"], "stable_id": o["stable_id"], "stable": o["name"]})
     ev.sort(key=lambda e: e["date"], reverse=True)
-    # the family's stables: owned by a member or by someone who married in
     st_ids = sorted({o["stable_id"] for r in mem for o in r["owned"]})
     stables = []
     if st_ids:
         mk = ",".join("?" * len(st_ids))
-        rem = "and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')" if has_table(con, "hrmv_removed") else ""
-        for r in rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner, s.stable_founded_date as founded, s.stable_liquidated as gone,
-                (select count(*) from horses h where h.horse_stable_id=s.stable_stable_id and h.horse_deceased_date is null %s) as horses
-                from stables s where s.stable_stable_id in (%s)""" % (rem, mk), st_ids):
-            stables.append(r)
-        if has_table(con, "race_results"):
-            wins = {r[0]: (r[1], r[2] or 0) for r in con.execute("""select r.race_result_stable_id, count(*), sum(x.races_type_of_race='G1') from race_results r
-                    left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
-                    where r.race_result_rank=1 and r.race_result_stable_id in (%s) group by 1""" % mk, st_ids)}
-            for r in stables:
-                r["wins"], r["g1"] = wins.get(r["id"], (0, 0))
+        has_ss = has_table(con, "hrmv_stable_stats")
+        if has_ss:
+            for r in rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner, s.stable_founded_date as founded,
+                    s.stable_liquidated as gone, coalesce(t.horses, 0) as horses, coalesce(t.wins, 0) as wins, coalesce(t.g1, 0) as g1
+                    from stables s left join hrmv_stable_stats t on t.stable_id=s.stable_stable_id where s.stable_stable_id in (%s)""" % mk, st_ids):
+                stables.append(r)
+        else:
+            rem = "and h.horse_horse_id not in (select pk from hrmv_removed where tbl='horses')" if has_table(con, "hrmv_removed") else ""
+            for r in rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner, s.stable_founded_date as founded, s.stable_liquidated as gone,
+                    (select count(*) from horses h where h.horse_stable_id=s.stable_stable_id and h.horse_deceased_date is null %s) as horses
+                    from stables s where s.stable_stable_id in (%s)""" % (rem, mk), st_ids):
+                stables.append(r)
+            if has_table(con, "race_results"):
+                wins = {r[0]: (r[1], r[2] or 0) for r in con.execute("""select r.race_result_stable_id, count(*), sum(x.races_type_of_race='G1') from race_results r
+                        left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+                        where r.race_result_rank=1 and r.race_result_stable_id in (%s) group by 1""" % mk, st_ids)}
+                for r in stables:
+                    r["wins"], r["g1"] = wins.get(r["id"], (0, 0))
         staff_at = {}
         for r in mem:
             if r.get("stable_id") and not r.get("died"):
                 staff_at.setdefault(r["stable_id"], []).append(r["id"])
         for r in stables:
             r["family_staff"] = staff_at.get(r["id"], [])
-    # head of the family: the eldest living member of the earliest generation still alive
     alive = [r for r in mem if r["kind"] == "member" and not r["died"]]
     head = min(alive, key=lambda r: (r["gen"] or 99, r["birth"] or 0))["id"] if alive else None
     by_year = {}
@@ -6811,42 +7723,145 @@ PERSON_ROLES = [
 ROLE_RACES = 50     # latest races sent per role (the page shows a few and expands)
 
 
-def person_roles(con, pid, p):
+def person_roles(con, pid, p, jobs_all=None, jockey_rides=None, jockey_sum=None):
     out = {}
-    rcols_all = columns(con, "race_results") if has_table(con, "race_results") else []
+    has_rr = has_table(con, "race_results")
+    rcols_all = set(columns(con, "race_results")) if has_rr else set()
+    by_role_rr = {"trainer": {}, "manager": {}}
+    if has_rr:
+        has_tr = "race_result_trainer_id" in rcols_all
+        has_ht = "race_result_stable_head_trainer_id" in rcols_all
+        has_mg = "race_result_stable_manager_id" in rcols_all
+        if has_tr:
+            for r in con.execute("""select race_result_id, race_result_date, race_result_rank, race_result_cash_received,
+                    race_result_race_id, race_result_horse_id, race_result_stable_id
+                    from race_results where race_result_trainer_id=?""", (pid,)):
+                by_role_rr["trainer"][r[0]] = r[1:]
+        mgr_tenures = manager_tenures(con)[1].get(pid, ())
+        if mgr_tenures and "race_result_stable_id" in rcols_all:
+            for st, a, b in mgr_tenures:
+                for r in con.execute("""select race_result_id, race_result_date, race_result_rank, race_result_cash_received,
+                        race_result_race_id, race_result_horse_id, race_result_stable_id
+                        from race_results where race_result_stable_id=? and race_result_date between ? and ?""", (st, a, b)):
+                    by_role_rr["manager"][r[0]] = r[1:]
+        if has_ht or has_mg:
+            ht_c = "race_result_stable_head_trainer_id" if has_ht else "null"
+            mg_c = "race_result_stable_manager_id" if has_mg else "null"
+            conds, args = [], []
+            if has_ht:
+                conds.append("race_result_stable_head_trainer_id=?"); args.append(pid)
+            if has_mg:
+                conds.append("race_result_stable_manager_id=?"); args.append(pid)
+            for r in con.execute("""select %s, %s, race_result_id, race_result_date, race_result_rank, race_result_cash_received,
+                    race_result_race_id, race_result_horse_id, race_result_stable_id
+                    from race_results where %s""" % (ht_c, mg_c, " or ".join(conds)), args):
+                if r[0] == pid:
+                    by_role_rr["trainer"][r[2]] = r[3:]
+                if r[1] == pid:
+                    by_role_rr["manager"][r[2]] = r[3:]
+
+    def expand_rr(tuples):
+        if not tuples:
+            return []
+        rids = list({t[3] for t in tuples if (t[3] or 0) > 0})
+        rinfo = {}
+        for i in range(0, len(rids), 900):
+            part = rids[i:i + 900]
+            for r in con.execute("""select x.races_race_id, x.races_race_name, x.races_type_of_race, x.races_distance,
+                    c.racecourse_racecourse_id, c.racecourse_name
+                    from races x left join race_days d on d.raceday_race_day_id=x.races_race_day_id
+                    left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+                    where x.races_race_id in (%s)""" % ",".join("?" * len(part)), part):
+                rinfo[r[0]] = r[1:]
+        hn = name_map(con, "horses", "horse_horse_id", "horse_name", [t[4] for t in tuples])
+        sn = name_map(con, "stables", "stable_stable_id", "stable_name", [t[5] for t in tuples])
+        res = []
+        for dt, rk, pr, race_id, hid, sid in tuples:
+            ri = rinfo.get(race_id) if (race_id or 0) > 0 else None
+            res.append({"date": dt, "rank": rk, "prize": pr, "race_id": race_id,
+                        "race": ri[0] if ri else None, "type": ri[1] if ri else None, "distance": ri[2] if ri else None,
+                        "horse_id": hid, "horse": hn.get(hid),
+                        "course_id": ri[3] if ri else None, "course": ri[4] if ri else None,
+                        "stable_id": sid, "stable": sn.get(sid)})
+        return res
+
     for key, rcols, jobs, rank_col, exp_col, money_cols in PERSON_ROLES:
         rcols = [c for c in rcols if c in rcols_all]
+        if jobs_all is not None:
+            jset = set(jobs)
+            jobs_now = [{"role": j["role"], "stable_id": j["stable_id"], "stable": j["stable"], "since": j["start"]}
+                        for j in jobs_all if j.get("end") is None and j.get("role") in jset]
+        else:
+            jobs_now = rows(con, """select f.staff_current_role as role, f.staff_stable_id as stable_id, s.stable_name as stable, f.staff_start_date as since
+                    from staff f left join stables s on s.stable_stable_id=f.staff_stable_id
+                    where f.staff_person_id=? and f.staff_end_date is null and f.staff_current_role in (%s)""" % ",".join("?" * len(jobs)), (pid,) + jobs) \
+                if has_table(con, "staff") else []
         rec = {"key": key, "ranking": p.get(rank_col), "experience": p.get(exp_col),
                "career_prize": sum((p.get(c) or 0) for c in money_cols),
-               "jobs_now": rows(con, """select f.staff_current_role as role, f.staff_stable_id as stable_id, s.stable_name as stable, f.staff_start_date as since
-                    from staff f left join stables s on s.stable_stable_id=f.staff_stable_id
-                    where f.staff_person_id=? and f.staff_end_date is null and f.staff_current_role in (%s)""" % ",".join("?" * len(jobs)), (pid,) + jobs)
-               if has_table(con, "staff") else [],
+               "jobs_now": jobs_now,
                "starts": 0, "wins": 0, "places": 0, "prize": 0, "races": [], "big_wins": []}
         if rcols:
-            if key == "manager":      # every race their stable ran while they managed it
-                who, args = manager_clause(con, pid)
+            if key == "jockey":
+                if jockey_sum is not None:
+                    rec.update(starts=jockey_sum.get("rides") or 0, wins=jockey_sum.get("wins") or 0,
+                               places=jockey_sum.get("places_13") or 0, prize=jockey_sum.get("prize") or 0)
+                else:
+                    st = one(con, """select count(*) as starts, sum(r.race_result_rank=1) as wins, sum(r.race_result_rank between 1 and 3) as places,
+                            sum(r.race_result_cash_received) as prize from race_results r where r.race_result_person_jockey_id=?""", (pid,)) or {}
+                    rec.update(starts=st.get("starts") or 0, wins=st.get("wins") or 0, places=st.get("places") or 0, prize=st.get("prize") or 0)
+                if rec["starts"]:
+                    if jockey_rides is not None:
+                        top_r = jockey_rides[:ROLE_RACES]
+                        sn_j = name_map(con, "stables", "stable_stable_id", "stable_name", [r.get("_stable_id") for r in top_r])
+                        rec["races"] = [{"date": r["date"], "rank": r["rank"], "prize": r["prize"], "race_id": r["race_id"],
+                                         "race": r["race_name"], "type": r["race_type"], "distance": r["distance"],
+                                         "horse_id": r["horse_id"], "horse": r["horse"], "course_id": r["course_id"],
+                                         "course": r["course"], "stable_id": r.get("_stable_id"), "stable": sn_j.get(r.get("_stable_id"))}
+                                        for r in top_r]
+                    else:
+                        rec["races"] = rows(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_cash_received as prize,
+                            r.race_result_race_id as race_id, x.races_race_name as race, x.races_type_of_race as type, x.races_distance as distance,
+                            r.race_result_horse_id as horse_id, h.horse_name as horse, c.racecourse_racecourse_id as course_id, c.racecourse_name as course,
+                            r.race_result_stable_id as stable_id, s.stable_name as stable
+                            from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+                            left join horses h on h.horse_horse_id=r.race_result_horse_id
+                            left join race_days d on d.raceday_race_day_id=x.races_race_day_id
+                            left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+                            left join stables s on s.stable_stable_id=r.race_result_stable_id
+                            where r.race_result_person_jockey_id=? order by r.race_result_date desc limit %d""" % ROLE_RACES, (pid,))
+                    rec["big_wins"] = rows(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_cash_received as prize,
+                        r.race_result_race_id as race_id, x.races_race_name as race, x.races_type_of_race as type, x.races_distance as distance,
+                        r.race_result_horse_id as horse_id, h.horse_name as horse, c.racecourse_racecourse_id as course_id, c.racecourse_name as course,
+                        r.race_result_stable_id as stable_id, s.stable_name as stable
+                        from race_results r join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
+                        left join horses h on h.horse_horse_id=r.race_result_horse_id
+                        left join race_days d on d.raceday_race_day_id=x.races_race_day_id
+                        left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+                        left join stables s on s.stable_stable_id=r.race_result_stable_id
+                        where r.race_result_person_jockey_id=? and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')
+                        order by r.race_result_date desc""", (pid,))
             else:
-                who = " or ".join("r.%s=?" % c for c in rcols)
-                args = [pid] * len(rcols)
-            st = one(con, """select count(*) as starts, sum(r.race_result_rank=1) as wins, sum(r.race_result_rank between 1 and 3) as places,
-                    sum(r.race_result_cash_received) as prize from race_results r where %s""" % who, args) or {}
-            rec.update(starts=st.get("starts") or 0, wins=st.get("wins") or 0, places=st.get("places") or 0, prize=st.get("prize") or 0)
-            if rec["starts"]:
-                sel = """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_cash_received as prize,
-                    r.race_result_race_id as race_id, x.races_race_name as race, x.races_type_of_race as type, x.races_distance as distance,
-                    r.race_result_horse_id as horse_id, h.horse_name as horse, c.racecourse_racecourse_id as course_id, c.racecourse_name as course,
-                    r.race_result_stable_id as stable_id
-                    from race_results r left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
-                    left join horses h on h.horse_horse_id=r.race_result_horse_id
-                    left join race_days d on d.raceday_race_day_id=x.races_race_day_id
-                    left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id"""
-                rec["races"] = rows(con, sel + " where %s order by r.race_result_date desc limit %d" % (who, ROLE_RACES), args)
-                # every Group (G1/G2/G3) and Listed win, newest first
-                rec["big_wins"] = rows(con, sel + " where (%s) and r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed') order by r.race_result_date desc" % who, args)
-                sn = name_map(con, "stables", "stable_stable_id", "stable_name", [r["stable_id"] for r in rec["races"] + rec["big_wins"]])
-                for r in rec["races"] + rec["big_wins"]:
-                    r["stable"] = sn.get(r["stable_id"])
+                rr_vals = list(by_role_rr[key].values())
+                starts = len(rr_vals)
+                if starts:
+                    wins = sum(1 for t in rr_vals if t[1] == 1)
+                    places = sum(1 for t in rr_vals if t[1] is not None and 1 <= t[1] <= 3)
+                    prize = sum(t[2] or 0 for t in rr_vals)
+                    rec.update(starts=starts, wins=wins, places=places, prize=prize)
+                    top50 = heapq.nlargest(ROLE_RACES, rr_vals, key=lambda t: t[0] if t[0] is not None else -1e18)
+                    rec["races"] = expand_rr(top50)
+                    win_tups = [t for t in rr_vals if t[1] == 1 and (t[3] or 0) > 0]
+                    if win_tups:
+                        win_rids = list({t[3] for t in win_tups})
+                        big_rids = set()
+                        for i in range(0, len(win_rids), 900):
+                            part = win_rids[i:i + 900]
+                            for (rid_,) in con.execute("select races_race_id from races where races_race_id in (%s) and races_type_of_race in ('G1','G2','G3','listed')" % ",".join("?" * len(part)), part):
+                                big_rids.add(rid_)
+                        if big_rids:
+                            big_tups = [t for t in win_tups if t[3] in big_rids]
+                            big_tups.sort(key=lambda t: t[0] if t[0] is not None else -1e18, reverse=True)
+                            rec["big_wins"] = expand_rr(big_tups)
         bw = rec["big_wins"]
         rec.update(G1=sum(w["type"] == "G1" for w in bw), G2=sum(w["type"] == "G2" for w in bw), G3=sum(w["type"] == "G3" for w in bw),
                    listed=sum(w["type"] == "listed" for w in bw))
@@ -6866,17 +7881,33 @@ def api_person(con, pid):
         f.staff_salary_yearly as salary, f.staff_stable_id as stable_id, s.stable_name as stable
         from staff f left join stables s on s.stable_stable_id=f.staff_stable_id where f.staff_person_id=? order by f.staff_start_date desc""", (pid,))
     out["owns"] = rows(con, "select stable_stable_id as id, stable_name as name, stable_liquidated as liquidated from stables where stable_owner_id=?", (pid,))
-    out["rides"] = rows(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_cash_received as prize,
+    rides = rows(con, """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_cash_received as prize,
         r.race_result_horse_id as horse_id, h.horse_name as horse, r.race_result_race_id as race_id, x.races_race_name as race_name,
         x.races_type_of_race as race_type, x.races_distance as distance, c.racecourse_name as course, c.racecourse_racecourse_id as course_id,
-        (select count(*) from race_results rr where rr.race_result_race_id=r.race_result_race_id and r.race_result_race_id>0) as runners
+        r.race_result_stable_id as _stable_id
         from race_results r left join horses h on h.horse_horse_id=r.race_result_horse_id
         left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
         left join race_days d on d.raceday_race_day_id=x.races_race_day_id
         left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
         where r.race_result_person_jockey_id=? order by r.race_result_date desc limit 300""", (pid,))
-    out["ride_summary"] = one(con, """select count(*) as rides, sum(race_result_rank=1) as wins, sum(race_result_rank<=3) as places,
-        sum(race_result_cash_received) as prize from race_results where race_result_person_jockey_id=?""", (pid,))
+    rrids = list({r["race_id"] for r in rides if (r.get("race_id") or 0) > 0})
+    rcnt = {}
+    for i in range(0, len(rrids), 900):
+        part = rrids[i:i + 900]
+        for rid_, cnt_ in con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % ",".join("?" * len(part)), part):
+            rcnt[rid_] = cnt_
+    for r in rides:
+        r["runners"] = rcnt.get(r["race_id"], 0) if (r.get("race_id") or 0) > 0 else 0
+    rsum = one(con, """select count(*) as rides, sum(race_result_rank=1) as wins, sum(race_result_rank<=3) as places,
+        sum(race_result_rank between 1 and 3) as places_13, sum(race_result_cash_received) as prize
+        from race_results where race_result_person_jockey_id=?""", (pid,))
+    out["roles"] = person_roles(con, pid, p, jobs_all=out["jobs"], jockey_rides=rides, jockey_sum=rsum)
+    for r in rides:
+        r.pop("_stable_id", None)
+    out["rides"] = rides
+    if rsum is not None:
+        rsum = {k: v for k, v in rsum.items() if k != "places_13"}
+    out["ride_summary"] = rsum
     rel = {}
     for key in ("person_spouse_id", "person_partner_id"):
         if p.get(key):
@@ -6908,10 +7939,9 @@ def api_person(con, pid):
                            "stable": sn.get(r["stable_id"]) if r["etype"] == "stable" else None} for r in ha]
         out["awards"].sort(key=lambda a: a["date"] or 0, reverse=True)
     if out["awards"]:
-        concepts = dict(con.execute("select concept_id, concept_name from concepts").fetchall()) if has_table(con, "concepts") else {}
+        concepts = concepts_map(con)
         for a in out["awards"]:
             a["label"] = award_label(a["category"], concepts)
-    out["roles"] = person_roles(con, pid, p)
     out["owned_groups"] = person_owned_groups(con, pid)
     # 16.8.1: every stable they hold shares in, however few (their own, not through a stable of theirs)
     out["shares_held"] = rows(con, """select i.investor_stable_id as id, s.stable_name as name, sum(i.investor_shares_owned) as shares,
@@ -6977,21 +8007,38 @@ def api_course(con, cid):
     out = {"course": clean_blob(c), "removed": removed_info(con, "racecourses", cid)}
     out["owner"] = one(con, "select stable_stable_id as id, stable_name as name from stables where stable_stable_id=?", (c.get("racecourse_owner_stable_id"),))
     out["manager"] = one(con, "select person_person_id as id, person_full_name as name from persons where person_person_id=?", (c.get("racecourse_manager_id"),))
-    day_sql = """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name, d.raceday_weather_condition as weather,
-        (select count(*) from races x where x.races_race_day_id=d.raceday_race_day_id) as races,
-        (select x.races_race_id from races x where x.races_race_day_id=d.raceday_race_day_id and x.races_type_of_race in ('G1','G2','G3','listed')
-            order by case x.races_type_of_race when 'G1' then 1 when 'G2' then 2 when 'G3' then 3 else 4 end, x.races_prize_money_total desc limit 1) as top_race_id,
-        (select min(x.races_race_id) from races x where x.races_race_day_id=d.raceday_race_day_id) as first_race_id
+    day_sql = """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name, d.raceday_weather_condition as weather
         from race_days d where d.raceday_racecourse_id=? and d.raceday_date %s ? order by d.raceday_date %s limit 40"""
     out["recent_days"] = rows(con, day_sql % ("<=", "desc"), (cid, gd))
     out["upcoming_days"] = rows(con, day_sql % (">", "asc"), (cid, gd))
-    tops = {}
-    ids = [r["top_race_id"] for r in out["recent_days"] + out["upcoming_days"] if r["top_race_id"]]
-    if ids:
-        for r in con.execute("select races_race_id, races_race_name, races_type_of_race from races where races_race_id in (%s)" % ",".join("?" * len(ids)), ids):
-            tops[r[0]] = (r[1], r[2])
-    for r in out["recent_days"] + out["upcoming_days"]:
-        r["top_race_name"], r["top_grade"] = tops.get(r["top_race_id"], (None, None))
+    all_days = out["recent_days"] + out["upcoming_days"]
+    dids = [r["id"] for r in all_days]
+    day_races = {}
+    grade_ord = {"G1": 1, "G2": 2, "G3": 3, "listed": 4}
+    if dids:
+        for did_, rid_, rname_, rtype_, purse_ in con.execute(
+                "select races_race_day_id, races_race_id, races_race_name, races_type_of_race, races_prize_money_total from races where races_race_day_id in (%s)"
+                % ",".join("?" * len(dids)), dids):
+            info = day_races.get(did_)
+            if info is None:
+                info = [0, rid_, None]
+                day_races[did_] = info
+            info[0] += 1
+            if rid_ < info[1]:
+                info[1] = rid_
+            go = grade_ord.get(rtype_)
+            if go is not None:
+                cand = (go, -(purse_ or 0), rid_, rname_, rtype_)
+                if info[2] is None or cand[:2] < info[2][:2]:
+                    info[2] = cand
+    for r in all_days:
+        info = day_races.get(r["id"])
+        if info:
+            r["races"], r["first_race_id"] = info[0], info[1]
+            top = info[2]
+            r["top_race_id"], r["top_race_name"], r["top_grade"] = (top[2], top[3], top[4]) if top else (None, None, None)
+        else:
+            r["races"], r["first_race_id"], r["top_race_id"], r["top_race_name"], r["top_grade"] = 0, None, None, None, None
     if has_table(con, "hrmv_track_records"):
         out["track_records"] = rows(con, """select t.track, t.distance, t.date, t.time, t.prev_best, t.horse_id, h.horse_name as horse,
             t.jockey_id, j.person_full_name as jockey, t.stable_id, s.stable_name as stable, t.race_id, x.races_race_name as race_name,
@@ -7108,14 +8155,7 @@ LEAGUE_CACHE = {}    # (data generation, game date) -> every racecourse's last 1
 
 
 def course_league(con, gd):
-    """Every racecourse's last-12-months income, expenses, profit and meetings (itemised payments), for ranks and averages.
-    It reads every racecourse payment in the save (a few seconds on a big one), so it's kept until the next load."""
-    key = (DB_GEN, gd)
-    if key in LEAGUE_CACHE:
-        return LEAGUE_CACHE[key]
-    LEAGUE_CACHE.clear()
-    out = LEAGUE_CACHE[key] = course_league_build(con, gd)
-    return out
+    return gen_cache_get(("course_league", gd), lambda: course_league_build(con, gd))
 
 
 def course_league_build(con, gd):
@@ -7124,9 +8164,11 @@ def course_league_build(con, gd):
     if not has_table(con, "transactions"):
         return out
     for cid, v in con.execute("""select transaction_to_entity_id, sum(transaction_amount) from transactions where transaction_to_entity_type='racecourse'
+            and transaction_to_entity_id in (select racecourse_racecourse_id from racecourses)
             and transaction_date >= ? and transaction_date <= ? and transaction_type <> 'Yearly Summary' group by 1""", (lo, gd)):
         out.setdefault(cid, {"income": 0, "expenses": 0, "meetings": 0})["income"] = v or 0
     for cid, v in con.execute("""select transaction_from_entity_id, sum(transaction_amount) from transactions where transaction_from_entity_type='racecourse'
+            and transaction_from_entity_id in (select racecourse_racecourse_id from racecourses)
             and transaction_date >= ? and transaction_date <= ? and transaction_type not in ('Yearly Summary', 'Venue Surplus') group by 1""", (lo, gd)):
         out.setdefault(cid, {"income": 0, "expenses": 0, "meetings": 0})["expenses"] = v or 0
     for cid, n in con.execute("select raceday_racecourse_id, count(*) from race_days where raceday_date >= ? and raceday_date <= ? group by 1", (lo, gd)):
@@ -7176,8 +8218,47 @@ def owned_courses(con, sid):
     return out
 
 
+def _course_months_per(con, cids, gd):
+    gy, gm = gmt(gd)[:2]
+    skel = []
+    for k in range(11, -1, -1):
+        y, m = gy, gm - k
+        while m < 1:
+            m += 12
+            y -= 1
+        skel.append(("%04d-%02d" % (y, m), y, m))
+    per = {c: {mk: {"key": mk, "year": y, "month": m, "income": 0, "expenses": 0, "profit": 0} for mk, y, m in skel} for c in cids}
+    first = calendar.timegm((skel[0][1], skel[0][2], 1, 0, 0, 0))
+    ly, lm = skel[-1][1], skel[-1][2] + 1
+    if lm > 12:
+        ly, lm = ly + 1, 1
+    last = min(gd, calendar.timegm((ly, lm, 1, 0, 0, 0)) - 1)
+    ids = ",".join(str(int(c)) for c in cids) or "0"
+    if has_table(con, "transactions"):
+        for cid_, mk, total in con.execute("""select transaction_to_entity_id, strftime('%%Y-%%m', transaction_date, 'unixepoch'), sum(transaction_amount) from transactions
+                where transaction_to_entity_type='racecourse' and transaction_to_entity_id in (%s) and transaction_date >= ? and transaction_date <= ?
+                and transaction_type <> 'Yearly Summary' group by 1, 2""" % ids, (first, last)):
+            b = per.get(cid_, {}).get(mk)
+            if b:
+                b["income"] += total or 0
+        for cid_, mk, total in con.execute("""select transaction_from_entity_id, strftime('%%Y-%%m', transaction_date, 'unixepoch'), sum(transaction_amount) from transactions
+                where transaction_from_entity_type='racecourse' and transaction_from_entity_id in (%s) and transaction_date >= ? and transaction_date <= ?
+                and transaction_type not in ('Yearly Summary', 'Venue Surplus') group by 1, 2""" % ids, (first, last)):
+            b = per.get(cid_, {}).get(mk)
+            if b:
+                b["expenses"] += total or 0
+    out = {}
+    for c, mp in per.items():
+        lst = []
+        for mk, _, _ in skel:
+            b = mp[mk]
+            b["profit"] = b["income"] - b["expenses"]
+            lst.append(b)
+        out[c] = lst
+    return out
+
+
 def api_stable_courses(con, sid):
-    """A stable's Racecourses tab: the racecourses it owns, and their money month by month (16.7.9)."""
     out = {"courses": owned_courses(con, sid)}
     gd = META.get("game_date") or time.time()
     ids = [r["id"] for r in out["courses"]]
@@ -7185,31 +8266,37 @@ def api_stable_courses(con, sid):
         out["months12"] = course_months(con, ids, gd)
         out["prev12"] = months_total(course_months(con, ids, gd, back=1))
         out["prev12"]["complete"] = course_prev_complete(con, ids, gd)
-        out["breakdown"] = course_breakdown(con, ids, gd)      # 16.7.18: all its racecourses together, line by line
-        for r in out["courses"]:
-            r["months12"] = [{k: m[k] for k in ("key", "year", "month", "income", "expenses", "profit")} for m in course_months(con, [r["id"]], gd)]
+        out["breakdown"] = course_breakdown(con, ids, gd)
+        if len(ids) == 1:
+            out["courses"][0]["months12"] = [{k: m[k] for k in ("key", "year", "month", "income", "expenses", "profit")} for m in out["months12"]]
+        else:
+            per = _course_months_per(con, ids, gd)
+            for r in out["courses"]:
+                r["months12"] = per.get(r["id"], [])
     return out
 
 
 def course_breakdown(con, cids, gd, years=None):
-    """Income and expenses line by line (16.7.18), from the payment notes: each sponsor, race days and races paid for,
-    entry and trial fees, prize money by class of race. For the last 12 months and each year the game still itemises.
-    One racecourse, or several added together (a stable's racecourses)."""
     if not has_table(con, "transactions") or not cids:
         return {}
     ids = ",".join(str(int(c)) for c in cids)
     lo12 = course_window_start(gd)
     periods = {"last12": None}
-    if years is None:       # the years with payments, less any the game only keeps a yearly total for (for any of the racecourses)
+    if years is None:
         yr = "cast(strftime('%%Y', transaction_date, 'unixepoch') as int)"
-        have = {r[0] for r in con.execute("select distinct %s from transactions where transaction_to_entity_type='racecourse' and transaction_to_entity_id in (%s)" % (yr, ids))}
-        summ = {r[0] for r in con.execute("select distinct %s from transactions where transaction_to_entity_type='racecourse' and transaction_to_entity_id in (%s) and transaction_type='Yearly Summary'" % (yr, ids))}
-        years = [{"year": y, "itemised": True, "income": 1} for y in have - summ if y]
+        have, summ = set(), set()
+        for y, is_sum in con.execute("select distinct %s, transaction_type='Yearly Summary' from transactions where transaction_to_entity_type='racecourse' and transaction_to_entity_id in (%s)" % (yr, ids)):
+            if y:
+                have.add(y)
+                if is_sum:
+                    summ.add(y)
+        years = [{"year": y, "itemised": True, "income": 1} for y in have - summ]
     for e in years:
         if e.get("itemised") and not e.get("summary") and (e.get("income") or e.get("expenses")):
             periods[str(e["year"])] = None
     for k in periods:
         periods[k] = {"inc": {}, "exp": {}, "surplus": 0}
+    min_lo = min([lo12] + [calendar.timegm((int(k), 1, 1, 0, 0, 0)) for k in periods if k != "last12"])
 
     def targets(t):
         out = []
@@ -7236,8 +8323,9 @@ def course_breakdown(con, cids, gd, years=None):
         return int(m.group(1)) if m else 0
     for side, io in (("to", "inc"), ("from", "exp")):
         for t, typ, note, n, total in con.execute("""select min(transaction_date), transaction_type, transaction_note, count(*), sum(transaction_amount) from transactions
-                where transaction_%s_entity_type='racecourse' and transaction_%s_entity_id in (%s) and transaction_type not in ('Yearly Summary', 'Prize')
-                group by strftime('%%Y-%%m', transaction_date, 'unixepoch'), 2, 3""" % (side, side, ids)):
+                where transaction_%s_entity_type='racecourse' and transaction_%s_entity_id in (%s)
+                and transaction_date >= ? and transaction_date <= ? and transaction_type not in ('Yearly Summary', 'Prize')
+                group by strftime('%%Y-%%m', transaction_date, 'unixepoch'), 2, 3""" % (side, side, ids), (min_lo, gd)):
             for p in targets(t):
                 if typ == "Venue Surplus":
                     p["surplus"] += total or 0
@@ -7262,27 +8350,29 @@ def course_breakdown(con, cids, gd, years=None):
                     line(p, io, "Operating costs", total, n)
                 else:
                     line(p, io, (COURSE_INCOME_LABEL if io == "inc" else COURSE_EXPENSE_LABEL).get(typ, typ or "Other"), total, n)
-    # prize money by class of race: the payment names the race, matched to this course's races that day
     grade_of = {}
     for c, day, name, typ in con.execute("""select d.raceday_racecourse_id, cast(d.raceday_date / 86400 as int), x.races_race_name, x.races_type_of_race from races x
-            join race_days d on d.raceday_race_day_id=x.races_race_day_id where d.raceday_racecourse_id in (%s)""" % ids):
+            join race_days d on d.raceday_race_day_id=x.races_race_day_id
+            where d.raceday_racecourse_id in (%s) and d.raceday_date >= ? and d.raceday_date <= ?""" % ids, (min_lo - 86400, gd + 86400)):
         grade_of[(c, day, name)] = typ
     CLASS = {"G1": "Group 1", "G2": "Group 2", "G3": "Group 3", "listed": "Listed", "stakes": "Stakes"}
     for c, t, race, n, total in con.execute("""select transaction_from_entity_id, min(transaction_date), substr(transaction_note, instr(transaction_note, ', for result in ') + 16),
-            count(*), sum(transaction_amount) from transactions where transaction_from_entity_type='racecourse' and transaction_from_entity_id in (%s) and transaction_type='Prize'
-            group by 1, cast(transaction_date / 86400 as int), 3""" % ids):
+            count(*), sum(transaction_amount) from transactions where transaction_from_entity_type='racecourse' and transaction_from_entity_id in (%s)
+            and transaction_date >= ? and transaction_date <= ? and transaction_type='Prize'
+            group by 1, cast(transaction_date / 86400 as int), 3""" % ids, (min_lo, gd)):
         day = int(t // 86400)
         typ = grade_of.get((c, day, race)) or grade_of.get((c, day - 1, race))
         cls = CLASS.get(typ, "Other races" if typ else "Race not found")
         for p in targets(t):
             line(p, "exp", "Prize money", total, n, sub=cls, races=1)
+    meet_days = [r[0] for r in con.execute("select raceday_date from race_days where raceday_racecourse_id in (%s) and raceday_date >= ? and raceday_date <= ?" % ids, (min_lo, gd))]
     out = {}
     for k, p in periods.items():
         if k == "last12":
             lo, hi = lo12, gd
         else:
             lo, hi = calendar.timegm((int(k), 1, 1, 0, 0, 0)), min(gd, calendar.timegm((int(k) + 1, 1, 1, 0, 0, 0)) - 1)
-        meetings = one(con, "select count(*) as n from race_days where raceday_racecourse_id in (%s) and raceday_date >= ? and raceday_date <= ?" % ids, (lo, hi))["n"]
+        meetings = sum(1 for dt in meet_days if lo <= dt <= hi)
 
         def lines(d):
             res = []
@@ -7329,7 +8419,7 @@ def api_course_finances(con, cid):
                     e["prize_paid"] += total or 0
         for e in years.values():
             for key in ("income", "expenses"):
-                if "summary_" + key in e:          # the game's yearly total covers the whole year (it includes any surplus paid out)
+                if "summary_" + key in e:
                     e[key + "_detail"] = e[key]
                     e[key] = e.pop("summary_" + key) - (e["surplus"] if key == "expenses" else 0)
                     e[key + "_from_summary"] = True
@@ -7345,30 +8435,9 @@ def api_course_finances(con, cid):
         e["per_meeting_profit"] = e["profit"] / e["meetings"] if e["meetings"] else None
         e["itemised"] = not e.get("income_from_summary") and not e.get("expenses_from_summary")
     out["years"] = [e for e in ys if e["income"] or e["expenses"] or e["meetings"]]
-    # the last 12 months of the save, from the itemised payments: the 12 calendar months up to the game date (this month
-    # so far and the 11 before), the same months as the month-by-month chart, so the two always agree
-    lo = course_window_start(gd)
-    last = {"income": 0, "expenses": 0, "surplus": 0, "income_cats": {}, "expense_cats": {}}
-    if has_table(con, "transactions"):
-        for side, key, labels in (("to", "income", COURSE_INCOME_LABEL), ("from", "expenses", COURSE_EXPENSE_LABEL)):
-            for typ, total in con.execute("""select transaction_type, sum(transaction_amount) from transactions where transaction_%s_entity_type='racecourse'
-                    and transaction_%s_entity_id=? and transaction_date >= ? and transaction_date <= ? and transaction_type <> 'Yearly Summary' group by 1""" % (side, side), (cid, lo, gd)):
-                if key == "expenses" and typ == "Venue Surplus":
-                    last["surplus"] += total or 0
-                    continue
-                label = labels.get(typ, typ or "Other")
-                cats = last["income_cats" if key == "income" else "expense_cats"]
-                cats[label] = cats.get(label, 0) + (total or 0)
-                last[key] += total or 0
-    last["meetings"] = one(con, "select count(*) as n from race_days where raceday_racecourse_id=? and raceday_date >= ? and raceday_date <= ?", (cid, lo, gd))["n"]
-    last["races"] = one(con, """select count(*) as n from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
-        where d.raceday_racecourse_id=? and d.raceday_date >= ? and d.raceday_date <= ?""", (cid, lo, gd))["n"]
-    last["profit"] = last["income"] - last["expenses"]
-    out["last12"] = last
-    # the last 12 months month by month, and the 12 before them for comparison (16.7.9)
     out["months12"] = course_months(con, [cid], gd)
+    out["last12"] = months_total(out["months12"])
     prev = months_total(course_months(con, [cid], gd, back=1))
-    # the comparison only counts when the game still keeps those months' payments in detail
     py0, py1 = gmt(course_window_start(gd))[0] - 1, gmt(course_window_start(gd) - 1)[0]
     prev["complete"] = all(years.get(y, {}).get("itemised", True) and not years.get(y, {}).get("summary") for y in range(py0, py1 + 1))
     out["prev12"] = prev
@@ -7384,29 +8453,59 @@ def api_course_finances(con, cid):
     if cols:
         r = con.execute("select %s from racecourses where racecourse_demolished_date is null" % ", ".join("avg(%s)" % x for x in cols)).fetchone()
         out["averages"] = dict(zip(cols, r))
-    # each meeting: what was paid on the day itself, betting commission in and prize money out (tickets, food, media
-    # rights, subsidy and operating costs are settled once a month, so they're only in the yearly and 12-month figures)
     out["meetings"] = []
     if has_table(con, "transactions"):
-        out["meetings"] = rows(con, """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name,
-            (select count(*) from races x where x.races_race_day_id=d.raceday_race_day_id) as races,
-            (select min(x.races_race_id) from races x where x.races_race_day_id=d.raceday_race_day_id) as first_race_id,
-            (select count(*) from race_results rr join races x on x.races_race_id=rr.race_result_race_id where x.races_race_day_id=d.raceday_race_day_id) as runners,
-            (select sum(x.races_prize_money_total) from races x where x.races_race_day_id=d.raceday_race_day_id) as purse,
-            (select sum(t.transaction_amount) from transactions t where t.transaction_to_entity_type='racecourse' and t.transaction_to_entity_id=d.raceday_racecourse_id
-                and t.transaction_date >= d.raceday_date and t.transaction_date < d.raceday_date + 86400 and t.transaction_type = 'Betting Commission') as betting,
-            (select sum(t.transaction_amount) from transactions t where t.transaction_from_entity_type='racecourse' and t.transaction_from_entity_id=d.raceday_racecourse_id
-                and t.transaction_date >= d.raceday_date and t.transaction_date < d.raceday_date + 86400 and t.transaction_type = 'Prize') as prizes
+        meetings = rows(con, """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name
             from race_days d where d.raceday_racecourse_id=? and d.raceday_date <= ? order by d.raceday_date desc limit 60""", (cid, gd))
-        prize_by_race = {}
-        ids = [m["id"] for m in out["meetings"]]
-        if ids:     # the biggest race of each meeting, by prize money
-            for r in con.execute("""select x.races_race_day_id, x.races_race_id, x.races_race_name, x.races_type_of_race, x.races_prize_money_total from races x
-                    where x.races_race_day_id in (%s) order by x.races_prize_money_total""" % ",".join("?" * len(ids)), ids):
-                prize_by_race[r[0]] = r[1:]
-        for m in out["meetings"]:
-            top = prize_by_race.get(m["id"])
-            m["top_race_id"], m["top_race_name"], m["top_grade"], m["top_purse"] = top if top else (None, None, None, None)
+        ids = [m["id"] for m in meetings]
+        if ids:
+            mk = ",".join("?" * len(ids))
+            r_agg = {}
+            prize_by_race = {}
+            for did_, rid_, rname_, rtype_, purse_ in con.execute(
+                    "select races_race_day_id, races_race_id, races_race_name, races_type_of_race, races_prize_money_total from races where races_race_day_id in (%s) order by races_prize_money_total" % mk, ids):
+                a = r_agg.get(did_)
+                if a is None:
+                    r_agg[did_] = [1, rid_, purse_]
+                else:
+                    a[0] += 1
+                    if rid_ < a[1]:
+                        a[1] = rid_
+                    if purse_ is not None:
+                        a[2] = (a[2] or 0) + purse_
+                prize_by_race[did_] = (rid_, rname_, rtype_, purse_)
+            runners_by_day = dict(con.execute(
+                "select x.races_race_day_id, count(*) from race_results rr join races x on x.races_race_id=rr.race_result_race_id where x.races_race_day_id in (%s) group by 1" % mk, ids).fetchall())
+            dates_asc = sorted((m["date"], m["id"]) for m in meetings if m["date"] is not None)
+            bet_by_day, prz_by_day = {}, {}
+            if dates_asc:
+                d_lo, d_hi = dates_asc[0][0], dates_asc[-1][0] + 86400
+                d_keys = [x[0] for x in dates_asc]
+                def credit(target, ts, amt):
+                    if amt is None:
+                        return
+                    idx = bisect.bisect_right(d_keys, ts) - 1
+                    while idx >= 0 and ts < d_keys[idx] + 86400:
+                        did_ = dates_asc[idx][1]
+                        target[did_] = (target[did_] + amt) if did_ in target else amt
+                        idx -= 1
+                for ts, amt in con.execute("""select transaction_date, transaction_amount from transactions
+                        where transaction_to_entity_type='racecourse' and transaction_to_entity_id=?
+                        and transaction_date >= ? and transaction_date < ? and transaction_type='Betting Commission'""", (cid, d_lo, d_hi)):
+                    credit(bet_by_day, ts, amt)
+                for ts, amt in con.execute("""select transaction_date, transaction_amount from transactions
+                        where transaction_from_entity_type='racecourse' and transaction_from_entity_id=?
+                        and transaction_date >= ? and transaction_date < ? and transaction_type='Prize'""", (cid, d_lo, d_hi)):
+                    credit(prz_by_day, ts, amt)
+            for m in meetings:
+                a = r_agg.get(m["id"])
+                m["races"], m["first_race_id"], m["purse"] = (a[0], a[1], a[2]) if a else (0, None, None)
+                m["runners"] = runners_by_day.get(m["id"], 0)
+                m["betting"] = bet_by_day.get(m["id"])
+                m["prizes"] = prz_by_day.get(m["id"])
+                top = prize_by_race.get(m["id"])
+                m["top_race_id"], m["top_race_name"], m["top_grade"], m["top_purse"] = top if top else (None, None, None, None)
+        out["meetings"] = meetings
     # month by month, when the save keeps the racecourse's own monthly figures
     out["monthly"] = rows(con, """select vms_date as date, vms_cash as cash, vms_income as income, vms_costs as costs, vms_value as value,
         vms_prestige_percentile as prestige from venue_monthly_snapshots where vms_venue_type='racecourse' and vms_venue_id=? order by vms_date""", (cid,)) \
@@ -7870,12 +8969,11 @@ def ct_run(con, d, q):
     srt = d.get("sort") if isinstance(d.get("sort"), list) and d.get("sort") else src["sort"]
     sf = F.get(srt[0]) or F[src["sort"][0]]
     sdir = "asc" if (srt[1] if len(srt) > 1 else "desc") == "asc" else "desc"
-    order = " order by (%s is null), %s %s" % (fx(sf), fx(sf), sdir)
+    order = " order by " + order_sql(fx(sf), sdir)
     w = (" where " + " and ".join(where)) if where else ""
     alias = src["base"].split()[-1]
 
     def joins_for(text):
-        # the joins the text needs, and the joins those need
         need, txt, changed = [], text, True
         while changed:
             changed = False
@@ -7886,7 +8984,12 @@ def ct_run(con, d, q):
     size = min(MAX_PAGE_ROWS, max(10, to_int(q.get("size"), to_int(d.get("size"), 100) or 100)))
     page = max(1, to_int(q.get("page"), 1))
     inner_joins = joins_for(w + order)
-    total = count_rows(con, "select count(*) from %s %s%s" % (src["base"], joins_for(w), w), params)
+    base_tbl = src["base"].split()[0]
+    counts_meta = META.get("counts") or {}
+    if not w and base_tbl in counts_meta:
+        total = counts_meta[base_tbl]
+    else:
+        total = count_rows(con, "select count(*) from %s %s%s" % (src["base"], joins_for(w), w), params)
     rids = [r[0] for r in con.execute("select %s.rowid from %s %s%s%s limit %d offset %d" % (alias, src["base"], inner_joins, w, order, size, (page - 1) * size), params)]
     sel = []
     for i, c in enumerate(cols):
@@ -7919,7 +9022,7 @@ def ct_run(con, d, q):
 
 # --------------------------------------------------------------------------- derived stats (v2)
 
-DERIVED_VERSION = 6
+DERIVED_VERSION = 9
 YEAR = 365.2425 * 86400
 
 
@@ -7927,10 +9030,11 @@ def build_derived(con, carried_sectionals=False, carried_records=False):
     """Precompute per-horse race records and per-stable totals into hrmv_* tables.
     carried_sectionals / carried_records: see build_sectionals."""
     ensure_removed_table(con)
-    if "race_result_trainer_id" in columns(con, "race_results"):
-        con.execute("create index if not exists hrmv_race_results_race_result_trainer_id on race_results(race_result_trainer_id)")
-    con.executescript("""
-        drop table if exists hrmv_horse_stats;
+    rc_cols = set(columns(con, "races")) if has_table(con, "races") else set()
+    har_expr = ("sum(%s)" % _truthy("x.races_harness")) if "races_harness" in rc_cols else "0"
+    stp_expr = ("sum(%s)" % _truthy("x.races_steeplechase")) if "races_steeplechase" in rc_cols else "0"
+    con.execute("drop table if exists hrmv_horse_stats")
+    con.execute("""
         create table hrmv_horse_stats as
         select r.race_result_horse_id as horse_id, count(*) as starts,
             sum(r.race_result_rank=1) as wins, sum(r.race_result_rank=2) as seconds, sum(r.race_result_rank=3) as thirds,
@@ -7940,22 +9044,56 @@ def build_derived(con, carried_sectionals=False, carried_records=False):
             sum(r.race_result_rank=1 and x.races_type_of_race='G2') as g2,
             sum(r.race_result_rank=1 and x.races_type_of_race='G3') as g3,
             sum(r.race_result_rank=1 and x.races_type_of_race='listed') as listed,
-            sum(r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')) as stakes_wins
+            sum(r.race_result_rank=1 and x.races_type_of_race='stakes') as stakes,
+            sum(r.race_result_rank=1 and x.races_type_of_race in ('G1','G2','G3','listed')) as stakes_wins,
+            %s as harness, %s as steeplechase
         from race_results r not indexed left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
-        group by r.race_result_horse_id;
-        create unique index hrmv_horse_stats_pk on hrmv_horse_stats(horse_id);
-    """)
-    if has_table(con, "stable_financial_snapshots"):
-        fin = """select snapshot_stable_id as sid, snapshot_cash as cash, snapshot_net_worth as net_worth,
-            snapshot_share_price as share_price, snapshot_market_cap as market_cap from (
-            select *, row_number() over (partition by snapshot_stable_id order by snapshot_date desc) as rn
-            from stable_financial_snapshots) where rn=1"""
+        group by r.race_result_horse_id
+    """ % (har_expr, stp_expr))
+    con.execute("create unique index hrmv_horse_stats_pk on hrmv_horse_stats(horse_id)")
+    con.execute("create index hrmv_horse_stats_wins on hrmv_horse_stats(wins desc)")
+    con.execute("create index hrmv_horse_stats_g1 on hrmv_horse_stats(g1 desc) where g1 > 0")
+
+    h_cols = set(columns(con, "horses"))
+    con.execute("drop table if exists hrmv_horse_foals")
+    if {"horse_breeding_parent_stallion_id", "horse_breeding_parent_mare_id"} <= h_cols:
+        con.execute("""
+            create table hrmv_horse_foals as
+            select pid as horse_id, max(bd) as last_foal, max(is_s) as as_sire, max(is_d) as as_dam,
+                sum(is_s) as sire_foals, sum(is_s * has_w) as sire_winners, sum(is_s * earn) as sire_earnings
+            from (
+                select h.horse_breeding_parent_stallion_id as pid, h.horse_birth_date as bd, 1 as is_s, 0 as is_d,
+                    (coalesce(s.wins, 0) > 0) as has_w, coalesce(h.horse_career_earnings, 0) as earn
+                from horses h left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id
+                where h.horse_breeding_parent_stallion_id > 0
+                union all
+                select horse_breeding_parent_mare_id as pid, horse_birth_date as bd, 0 as is_s, 1 as is_d, 0, 0
+                from horses where horse_breeding_parent_mare_id > 0
+            ) group by pid
+        """)
+        con.execute("create unique index hrmv_horse_foals_pk on hrmv_horse_foals(horse_id)")
+        con.execute("create index hrmv_horse_foals_se on hrmv_horse_foals(sire_earnings desc) where as_sire=1")
     else:
-        fin = "select null as sid, null as cash, null as net_worth, null as share_price, null as market_cap where 0"
+        con.execute("create table hrmv_horse_foals (horse_id integer primary key, last_foal real, as_sire integer, as_dam integer, sire_foals integer, sire_winners integer, sire_earnings real)")
+
+    if has_table(con, "stable_financial_snapshots"):
+        sc = set(columns(con, "stable_financial_snapshots"))
+        hv = "snapshot_horses_value" if "snapshot_horses_value" in sc else "null"
+        rcv = "snapshot_racecourses_value" if "snapshot_racecourses_value" in sc else "null"
+        ahv = "snapshot_auction_houses_value" if "snapshot_auction_houses_value" in sc else "null"
+        ln = "snapshot_loans" if "snapshot_loans" in sc else "null"
+        fin = """select snapshot_stable_id as sid, snapshot_cash as cash, snapshot_net_worth as net_worth,
+            snapshot_share_price as share_price, snapshot_market_cap as market_cap,
+            %s as horses_value_snap, %s as racecourses_value, %s as auction_houses_value, %s as loans from (
+            select *, row_number() over (partition by snapshot_stable_id order by snapshot_date desc) as rn
+            from stable_financial_snapshots) where rn=1""" % (hv, rcv, ahv, ln)
+    else:
+        fin = ("select null as sid, null as cash, null as net_worth, null as share_price, null as market_cap, "
+               "null as horses_value_snap, null as racecourses_value, null as auction_houses_value, null as loans where 0")
     staff = ("select staff_stable_id as sid, count(*) as staff from staff where staff_end_date is null group by 1"
              if has_table(con, "staff") else "select null as sid, 0 as staff where 0")
-    con.executescript("""
-        drop table if exists hrmv_stable_stats;
+    con.execute("drop table if exists hrmv_stable_stats")
+    con.execute("""
         create table hrmv_stable_stats as
         with res as (
             select r.race_result_stable_id as sid, count(*) as starts, sum(r.race_result_rank=1) as wins,
@@ -7970,16 +9108,17 @@ def build_derived(con, carried_sectionals=False, carried_records=False):
             from race_results r not indexed left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0
             where r.race_result_stable_id>0 group by 1),
         fin as (%s),
-        hs as (
-            select horse_stable_id as sid, count(*) as horses, avg(horse_international_rating) as avg_rating,
-                max(horse_international_rating) as top_rating, sum(horse_value_calculated) as horses_value
+        alive_h as (
+            select horse_stable_id as sid, horse_horse_id as hid, horse_international_rating as rat,
+                horse_career_earnings as earn, horse_value_calculated as val
             from horses where horse_deceased_date is null and horse_stable_id>0
-            and horse_horse_id not in (select pk from hrmv_removed where tbl='horses') group by 1),
+            and horse_horse_id not in (select pk from hrmv_removed where tbl='horses')),
+        hs as (
+            select sid, count(*) as horses, avg(rat) as avg_rating, max(rat) as top_rating, sum(val) as horses_value
+            from alive_h group by 1),
         top as (
-            select sid, hid from (select horse_stable_id as sid, horse_horse_id as hid,
-                row_number() over (partition by horse_stable_id order by horse_international_rating desc, horse_career_earnings desc) as rn
-                from horses where horse_deceased_date is null and horse_stable_id>0
-                and horse_horse_id not in (select pk from hrmv_removed where tbl='horses')) where rn=1),
+            select sid, hid from (select sid, hid,
+                row_number() over (partition by sid order by rat desc, earn desc) as rn from alive_h) where rn=1),
         st as (%s),
         rc as (select racecourse_owner_stable_id as sid, count(*) as courses from racecourses where racecourse_owner_stable_id>0 group by 1)
         select s.stable_stable_id as stable_id, coalesce(hs.horses,0) as horses, hs.avg_rating, hs.top_rating, hs.horses_value,
@@ -7987,31 +9126,76 @@ def build_derived(con, carried_sectionals=False, carried_records=False):
             coalesce(res.prize,0) as prize, coalesce(res.g1,0) as g1, coalesce(res.group_wins,0) as group_wins, res.last_run,
             coalesce(res.seconds,0) as seconds, coalesce(res.thirds,0) as thirds, coalesce(res.g2,0) as g2,
             coalesce(res.g3,0) as g3, coalesce(res.listed,0) as listed,
-            fin.cash, fin.net_worth, fin.share_price, fin.market_cap, coalesce(st.staff,0) as staff, coalesce(rc.courses,0) as courses
+            fin.cash, fin.net_worth, fin.share_price, fin.market_cap,
+            fin.horses_value_snap, fin.racecourses_value, fin.auction_houses_value, fin.loans,
+            coalesce(st.staff,0) as staff, coalesce(rc.courses,0) as courses
         from stables s left join res on res.sid=s.stable_stable_id left join fin on fin.sid=s.stable_stable_id
         left join hs on hs.sid=s.stable_stable_id left join top on top.sid=s.stable_stable_id
-        left join st on st.sid=s.stable_stable_id left join rc on rc.sid=s.stable_stable_id;
-        create unique index hrmv_stable_stats_pk on hrmv_stable_stats(stable_id);
+        left join st on st.sid=s.stable_stable_id left join rc on rc.sid=s.stable_stable_id
     """ % (fin, staff))
-    # Track records: every winning run that beat the previous best time for its course, track and distance
-    con.executescript("""
-        drop table if exists hrmv_track_records;
+    con.execute("create unique index hrmv_stable_stats_pk on hrmv_stable_stats(stable_id)")
+
+    con.execute("drop table if exists hrmv_track_records")
+    con.execute("""
         create table hrmv_track_records as
         with w as (
             select d.raceday_racecourse_id as course_id, x.races_track as track, cast(round(x.races_distance) as integer) as distance,
                 x.races_race_date_time as date, r.race_result_time as time, r.race_result_horse_id as horse_id,
                 r.race_result_person_jockey_id as jockey_id, r.race_result_stable_id as stable_id, x.races_race_id as race_id,
                 r.race_result_id as rid
-            from race_results r join races x on x.races_race_id=r.race_result_race_id
+            from race_results r not indexed join races x on x.races_race_id=r.race_result_race_id
             join race_days d on d.raceday_race_day_id=x.races_race_day_id
             where r.race_result_rank=1 and r.race_result_time>0 and r.race_result_race_id>0),
         p as (
             select w.*, min(time) over (partition by course_id, track, distance order by date, rid
                 rows between unbounded preceding and 1 preceding) as prev_best
             from w)
-        select * from p where prev_best is null or time < prev_best;
-        create index hrmv_track_records_course on hrmv_track_records(course_id);
+        select * from p where prev_best is null or time < prev_best
     """)
+    con.execute("create index hrmv_track_records_course on hrmv_track_records(course_id, track, distance, date, rid)")
+    con.execute("create index hrmv_track_records_horse on hrmv_track_records(horse_id)")
+    con.execute("create index hrmv_track_records_date on hrmv_track_records(date)")
+
+    gd_sr = read_save_info_con(con).get("game_date") or 4e9
+    con.execute("drop table if exists hrmv_search_races")
+    con.execute("""
+        create table hrmv_search_races as
+        select max(x.races_race_id) as id, x.races_race_name as name,
+            coalesce(x.races_type_of_race,'') || ' · ' || coalesce(max(c.racecourse_name),'') as extra,
+            min(coalesce(x.races_grade,9)) as grade
+        from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id
+        left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
+        where x.races_race_date_time <= ?
+        group by coalesce(nullif(x.races_calendar_id,''), x.races_race_name || '@' || d.raceday_racecourse_id || '@' || coalesce(x.races_type_of_race,''))
+    """, (gd_sr,))
+
+    con.execute("drop table if exists hrmv_aei_baseline")
+    if "horse_breed" in h_cols and "horse_birth_date" in h_cols:
+        con.execute("""
+            create table hrmv_aei_baseline as
+            select strftime('%Y', o.horse_birth_date, 'unixepoch') as yr, coalesce(o.horse_breed, '') as breed,
+                count(*) as n, sum(coalesce(o.horse_career_earnings, 0)) as earn
+            from horses o join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
+            where s.starts > 0 and o.horse_birth_date is not null group by 1, 2
+        """)
+    else:
+        con.execute("create table hrmv_aei_baseline (yr text, breed text, n integer, earn real)")
+
+    con.execute("drop table if exists hrmv_meta")
+    con.execute("create table hrmv_meta (k text primary key, v text)")
+    meta_rows = []
+    if "horse_deceased_date" in h_cols:
+        al_n = con.execute("select count(*) from horses h where " + HORSE_STATUS_SQL["alive"]).fetchone()[0]
+        de_n = con.execute("select count(*) from horses h where " + HORSE_STATUS_SQL["dead"]).fetchone()[0]
+        meta_rows.append(("alive_horses", json.dumps(al_n)))
+        meta_rows.append(("dead_horses", json.dumps(de_n)))
+    try:
+        meta_rows.append(("bl_base", json.dumps(_bl_baseline_build(con))))
+    except Exception:
+        pass
+    if meta_rows:
+        con.executemany("insert or replace into hrmv_meta(k, v) values (?, ?)", meta_rows)
+
     build_sectionals(con, carried_sectionals, carried_records)
     con.commit()
 
@@ -8057,54 +9241,170 @@ def update_section_records(con):
     con.execute("drop table temp.rec_win")
 
 
-def build_sectionals(con, keep_existing=False, carried_records=False):
-    """Sectional times from the race position snapshots (taken at 25%, 50%, 75%, 90% and 100% of the race).
+def _build_section_records_py(con, rows_iter=None):
+    races_map = {}
+    cur = con.cursor()
+    cur.row_factory = None
+    for rid, cid, trk, dist, dt in cur.execute(
+            "select x.races_race_id, d.raceday_racecourse_id, x.races_track, cast(round(x.races_distance) as integer), x.races_race_date_time "
+            "from races x join race_days d on d.raceday_race_day_id=x.races_race_day_id"):
+        races_map[rid] = (cid, trk, dist, dt)
+    best = {}
+    if rows_iter is None:
+        rows_iter = cur.execute("select race_id, horse_id, t1, t2, t3, t4, t5 from hrmv_sectionals")
+    for rec in rows_iter:
+        rid, hid, t1, t2, t3, t4, t5 = rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], rec[6]
+        rm = races_map.get(rid)
+        if rm is None:
+            continue
+        cid, trk, dist, dt = rm
+        if t1 and t1 > 0:
+            k = (cid, trk, dist, 1)
+            c = best.get(k)
+            if c is None:
+                best[k] = [t1, hid, rid, dt, 1]
+            else:
+                c[4] += 1
+                if t1 < c[0] or (t1 == c[0] and (dt is not None and (c[3] is None or dt < c[3]))):
+                    c[0] = t1; c[1] = hid; c[2] = rid; c[3] = dt
+            if t2 and t2 > t1:
+                d2 = t2 - t1
+                k = (cid, trk, dist, 2)
+                c = best.get(k)
+                if c is None:
+                    best[k] = [d2, hid, rid, dt, 1]
+                else:
+                    c[4] += 1
+                    if d2 < c[0] or (d2 == c[0] and (dt is not None and (c[3] is None or dt < c[3]))):
+                        c[0] = d2; c[1] = hid; c[2] = rid; c[3] = dt
+        if t2 and t3 and t3 > t2 and t2 > 0:
+            d3 = t3 - t2
+            k = (cid, trk, dist, 3)
+            c = best.get(k)
+            if c is None:
+                best[k] = [d3, hid, rid, dt, 1]
+            else:
+                c[4] += 1
+                if d3 < c[0] or (d3 == c[0] and (dt is not None and (c[3] is None or dt < c[3]))):
+                    c[0] = d3; c[1] = hid; c[2] = rid; c[3] = dt
+        if t3 and t4 and t4 > t3 and t3 > 0:
+            d4 = t4 - t3
+            k = (cid, trk, dist, 4)
+            c = best.get(k)
+            if c is None:
+                best[k] = [d4, hid, rid, dt, 1]
+            else:
+                c[4] += 1
+                if d4 < c[0] or (d4 == c[0] and (dt is not None and (c[3] is None or dt < c[3]))):
+                    c[0] = d4; c[1] = hid; c[2] = rid; c[3] = dt
+        if t4 and t5 and t5 > t4 and t4 > 0:
+            d5 = t5 - t4
+            k = (cid, trk, dist, 5)
+            c = best.get(k)
+            if c is None:
+                best[k] = [d5, hid, rid, dt, 1]
+            else:
+                c[4] += 1
+                if d5 < c[0] or (d5 == c[0] and (dt is not None and (c[3] is None or dt < c[3]))):
+                    c[0] = d5; c[1] = hid; c[2] = rid; c[3] = dt
+    con.execute("drop table if exists hrmv_section_records")
+    con.execute("create table hrmv_section_records (course_id, track, distance, sec, time, horse_id, race_id, date, runs)")
+    if best:
+        con.executemany(
+            "insert into hrmv_section_records values (?,?,?,?,?,?,?,?,?)",
+            ((k[0], k[1], k[2], k[3], v[0], v[1], v[2], v[3], v[4]) for k, v in best.items()),
+        )
+    con.execute("create index hrmv_section_records_course on hrmv_section_records(course_id)")
+    con.execute("create index hrmv_section_records_horse on hrmv_section_records(horse_id)")
 
-    keep_existing: hrmv_sectionals was carried over from the stored data; only races not in it yet are added from the
-    race positions, and stored rows are never replaced (compacted data no longer holds other horses' positions).
-    carried_records: hrmv_section_records was carried over too and is only updated with the new sectionals, instead of
-    ranking every stored sectional again (that took 10-15 seconds on a big save)."""
+
+def build_sectionals(con, keep_existing=False, carried_records=False):
+    """Sectional times from the race position snapshots (taken at 25%, 50%, 75%, 90% and 100% of the race)."""
     keep_existing = keep_existing and has_table(con, "hrmv_sectionals")
     carried_records = keep_existing and carried_records and has_table(con, "hrmv_section_records")
-    con.executescript(("" if carried_records else "drop table if exists hrmv_section_records;") + ("" if keep_existing else "drop table if exists hrmv_sectionals;"))
+    if not carried_records:
+        con.execute("drop table if exists hrmv_section_records")
+    if not keep_existing:
+        con.execute("drop table if exists hrmv_sectionals")
     have_positions = has_table(con, "race_position_snapshots")
     if not have_positions and not keep_existing:
         return
-    pick = lambda col, name: ", ".join("max(case when k=%d then %s end) as %s%d" % (k, col, name, k) for k in range(1, 6))
+    mem_rows = None
     if have_positions:
-        con.execute("drop table if exists temp.sect_new")
-        con.executescript("""
-            create table %s as
-            select race_position_race_id as race_id, race_position_horse_id as horse_id, %s, %s, %s, %s, %s,
-                max(case when k=5 then race_position_stamina_percentage end) as stamina
-            from (select *, case when race_position_completion_percentage between 0.24 and 0.26 then 1
-                                 when race_position_completion_percentage between 0.49 and 0.51 then 2
-                                 when race_position_completion_percentage between 0.74 and 0.76 then 3
-                                 when race_position_completion_percentage between 0.89 and 0.91 then 4
-                                 when race_position_completion_percentage >= 0.99 then 5 end as k
-                  from race_position_snapshots not indexed)
-            where k is not null group by 1, 2;
-        """ % (("temp.sect_new" if keep_existing else "hrmv_sectionals"), pick("race_position_snapshot_time", "t"), pick("race_position_current_rank", "r"),
-               pick("race_position_meters_from_leader", "m"), pick("race_position_current_speed", "v"), pick("race_position_distance_completed", "d")))
+        acc = {}
+        cur = con.cursor()
+        cur.row_factory = None
+        cur.execute("""select race_position_race_id, race_position_horse_id, race_position_completion_percentage,
+            race_position_snapshot_time, race_position_current_rank, race_position_meters_from_leader,
+            race_position_current_speed, race_position_distance_completed, race_position_stamina_percentage
+            from race_position_snapshots""")
+        for rid, hid, pct, tm, rk, m, v, d, stam in cur:
+            if pct is None:
+                continue
+            if pct >= 0.99:
+                idx = 4
+            elif 0.24 <= pct <= 0.26:
+                idx = 0
+            elif 0.49 <= pct <= 0.51:
+                idx = 1
+            elif 0.74 <= pct <= 0.76:
+                idx = 2
+            elif 0.89 <= pct <= 0.91:
+                idx = 3
+            else:
+                continue
+            k = (rid, hid)
+            row = acc.get(k)
+            if row is None:
+                row = [rid, hid, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None]
+                acc[k] = row
+            ti = 2 + idx
+            if row[ti] is None:
+                row[ti] = tm; row[7 + idx] = rk; row[12 + idx] = m; row[17 + idx] = v; row[22 + idx] = d
+                if idx == 4:
+                    row[27] = stam
+            else:
+                if tm is not None and tm > row[ti]:
+                    row[ti] = tm
+                if rk is not None and (row[7 + idx] is None or rk > row[7 + idx]):
+                    row[7 + idx] = rk
+                if m is not None and (row[12 + idx] is None or m > row[12 + idx]):
+                    row[12 + idx] = m
+                if v is not None and (row[17 + idx] is None or v > row[17 + idx]):
+                    row[17 + idx] = v
+                if d is not None and (row[22 + idx] is None or d > row[22 + idx]):
+                    row[22 + idx] = d
+                if idx == 4 and stam is not None and (row[27] is None or stam > row[27]):
+                    row[27] = stam
+        sect_cols = ("race_id,horse_id,t1,t2,t3,t4,t5,r1,r2,r3,r4,r5,"
+                     "m1,m2,m3,m4,m5,v1,v2,v3,v4,v5,d1,d2,d3,d4,d5,stamina")
+        qmarks = ",".join("?" * 28)
         if keep_existing:
-            # add what is new; a race the save only has some positions for must not replace a complete stored row
+            con.execute("drop table if exists temp.sect_new")
+            con.execute("create temp table sect_new (%s)" % sect_cols)
+            if acc:
+                con.executemany("insert into temp.sect_new values (%s)" % qmarks, acc.values())
             con.execute("create index if not exists hrmv_sectionals_race on hrmv_sectionals(race_id)")
             con.execute("drop table if exists temp.sect_added")
             con.execute("""create temp table sect_added as select n.* from temp.sect_new n left join hrmv_sectionals s
                 on s.race_id=n.race_id and s.horse_id=n.horse_id where s.race_id is null""")
             con.execute("insert into hrmv_sectionals select * from temp.sect_added")
             con.execute("drop table temp.sect_new")
+        else:
+            con.execute("create table hrmv_sectionals (%s)" % sect_cols)
+            if acc:
+                con.executemany("insert into hrmv_sectionals values (%s)" % qmarks, acc.values())
+            mem_rows = acc.values()
     con.execute("create index if not exists hrmv_sectionals_race on hrmv_sectionals(race_id)")
     if carried_records:
         if have_positions:
             update_section_records(con)
             con.execute("drop table if exists temp.sect_added")
         con.execute("create index if not exists hrmv_section_records_course on hrmv_section_records(course_id)")
+        con.execute("create index if not exists hrmv_section_records_horse on hrmv_section_records(horse_id)")
         return
     con.execute("drop table if exists temp.sect_added")
-    con.execute("drop table if exists hrmv_section_records")
-    con.execute("create table hrmv_section_records as " + SECTION_RECORDS_SQL % {"src": "hrmv_sectionals"})
-    con.execute("create index hrmv_section_records_course on hrmv_section_records(course_id)")
+    _build_section_records_py(con, mem_rows)
 
 
 def gwins(alias_h, alias_s, g):
@@ -8156,29 +9456,40 @@ def horse_table_query(con, q, parts=False):
     if q.get("stakes") == "1":
         where.append("(coalesce(s.stakes_wins,0)>0 or coalesce(h.horse_g1_wins,0)+coalesce(h.horse_g2_wins,0)+coalesce(h.horse_g3_wins,0)+coalesce(h.horse_listed_wins,0)>0)")
     joins = [("s", "left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id"),
+             ("f", "left join hrmv_horse_foals f on f.horse_id=h.horse_horse_id") if has_table(con, "hrmv_horse_foals") else ("f", ""),
              ("st", "left join stables st on st.stable_stable_id=h.horse_stable_id"),
              ("sp", "left join horses sp on sp.horse_horse_id=h.horse_breeding_parent_stallion_id"),
              ("dp", "left join horses dp on dp.horse_horse_id=h.horse_breeding_parent_mare_id")]
     hc = set(columns(con, "horses"))
-    # the columns that come from a join or a sum, by name, so a sort can use them too (16.9.2: sorting by these failed)
     x = {"fans": "cast(round(h.horse_fame_calculated) as integer)" if "horse_fame_calculated" in hc else "null"}
     fan_sel = "%s as fans, %s as fan_band" % (x["fans"], "h.horse_fan_band_notified" if "horse_fan_band_notified" in hc else "0")
-    if has_table(con, "horse_sponsors"):      # the sponsor it has now (one at a time)
-        joins.append(("hs", """left join horse_sponsors hs on hs.sponsor_id=(select x.sponsor_id from horse_sponsors x where x.sponsor_horse_id=h.horse_horse_id
-            and x.sponsor_contract_start_date<=%r and (x.sponsor_contract_end_date is null or x.sponsor_contract_end_date>%r) limit 1)""" % (float(gd), float(gd))))
+    if has_table(con, "horse_sponsors"):
+        if parts:
+            joins.append(("hs", """left join horse_sponsors hs on hs.sponsor_id=(select x.sponsor_id from horse_sponsors x where x.sponsor_horse_id=h.horse_horse_id
+                and x.sponsor_contract_start_date<=%r and (x.sponsor_contract_end_date is null or x.sponsor_contract_end_date>%r) limit 1)""" % (float(gd), float(gd))))
+        else:
+            joins.append(("hs", """left join (select sponsor_horse_id, sponsor_brand_name, sponsor_monthly_payment, min(sponsor_id)
+                from horse_sponsors where sponsor_contract_start_date<=%r and (sponsor_contract_end_date is null or sponsor_contract_end_date>%r)
+                group by sponsor_horse_id) hs on hs.sponsor_horse_id=h.horse_horse_id""" % (float(gd), float(gd))))
         x["sponsor"], x["sponsor_pay"] = "hs.sponsor_brand_name", "hs.sponsor_monthly_payment"
     else:
         x["sponsor"] = x["sponsor_pay"] = "null"
-    # 16.5: the game's earnings and pedigree rankings (top x% by career earnings; how a horse's pedigree compares)
     if has_table(con, "horse_earnings_rankings"):
         joins.append(("er", "left join horse_earnings_rankings er on er.horse_id=h.horse_horse_id"))
         x["earn_pct"] = "er.career_percentile"
     else:
         x["earn_pct"] = "null"
-    x["ped_pct"] = ("(select pp.pedigree_rank from horse_pedigree_percentiles pp where pp.pedigree_horse_id=h.horse_horse_id order by pp.pedigree_percentile_id desc limit 1)"
-                    if has_table(con, "horse_pedigree_percentiles") else "null")
+    if has_table(con, "horse_pedigree_percentiles"):
+        if parts:
+            x["ped_pct"] = "(select pp.pedigree_rank from horse_pedigree_percentiles pp where pp.pedigree_horse_id=h.horse_horse_id order by pp.pedigree_percentile_id desc limit 1)"
+        else:
+            joins.append(("pp", """left join (select pedigree_horse_id, pedigree_rank, max(pedigree_percentile_id)
+                from horse_pedigree_percentiles group by pedigree_horse_id) pp on pp.pedigree_horse_id=h.horse_horse_id"""))
+            x["ped_pct"] = "pp.pedigree_rank"
+    else:
+        x["ped_pct"] = "null"
     sp_sel = ", ".join("%s as %s" % (x[k], k) for k in ("sponsor", "sponsor_pay", "earn_pct", "ped_pct"))
-    base = "from horses h " + " ".join(j for _, j in joins)
+    base = "from horses h " + " ".join(j for _, j in joins if j)
     w = (" where " + " and ".join(where)) if where else ""
     sel = """select h.horse_horse_id as id, h.horse_name as name, h.horse_gender as gender, h.horse_birth_date as birth,
         h.horse_deceased_date as died, h.horse_stable_id as stable_id, st.stable_name as stable,
@@ -8191,20 +9502,35 @@ def horse_table_query(con, q, parts=False):
     sort, d = sort_args(q, HT_SORTS, "earnings")
     sort = re.sub(r"\b(fans|sponsor_pay|earn_pct|ped_pct)\b", lambda m: x[m.group(1)], sort)
     natural_asc = (q.get("sort") or "earnings") in ("name", "gender", "stable", "sire", "dam", "earn_pct")
-    # the other joins are one-to-one, so the count only needs the ones the filters use
     cbase = "from horses h" + (" left join hrmv_horse_stats s on s.horse_id=h.horse_horse_id" if re.search(r"\bs\.", w) else "") + \
+        (" left join hrmv_horse_foals f on f.horse_id=h.horse_horse_id" if re.search(r"\bf\.", w) and has_table(con, "hrmv_horse_foals") else "") + \
         (" left join stables st on st.stable_stable_id=h.horse_stable_id" if re.search(r"\bst\.", w) else "")
     if parts:
+        c_fast = None
+        if len(where) == 1 and status in ("alive", "dead"):
+            c_fast = status + "_horses"
+        elif not where:
+            c_fast = "all_horses"
         return {"sel": sel + base, "joins": joins, "w": w, "params": params, "sort": sort, "d": d, "natural_asc": natural_asc,
-                "count": "select count(*) " + cbase + w}
+                "count": "select count(*) " + cbase + w, "count_fast": c_fast}
+    natural_d = "asc" if natural_asc else "desc"
+    if d == natural_d and "select " not in sort.lower():
+        return sel + ", %s as _rank " % sort + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params, True
     return sel + rank_select(sort, natural_asc, d) + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params
 
 
 def api_horse_table(con, q):
     p = horse_table_query(con, q, parts=True)
     page = max(1, to_int(q.get("page"), 1))
-    size = getattr(PAGE_LOCAL, "size", None) or 25        # (16.13.3: 25 a page unless you pick more)
-    total = count_rows(con, p["count"], p["params"])
+    size = getattr(PAGE_LOCAL, "size", None) or 25
+    cf = p.get("count_fast")
+    if cf in ("alive_horses", "dead_horses"):
+        mc = hrmv_meta_get(con, cf)
+        total = mc if mc is not None else count_rows(con, p["count"], p["params"])
+    elif cf == "all_horses" and "horses" in (META.get("counts") or {}):
+        total = META["counts"]["horses"]
+    else:
+        total = count_rows(con, p["count"], p["params"])
     ranked = ranked_ids(con, "h.horse_horse_id", "horses h", p["joins"], p["w"], p["params"], p["sort"], p["d"], p["natural_asc"], size, (page - 1) * size)
     data = rows_in_order(con, p["sel"], "h.horse_horse_id", ranked)
     auto = horse_auto(con, [r["id"] for r in data])
@@ -8303,30 +9629,57 @@ SR_TABS = {
 
 
 def sr_base(con):
-    """Every stable still open: id, name, owner and country (from the stable's town)."""
-    sc = columns(con, "stables")
-    where = ["s.stable_stable_id > 0"]
-    if "stable_liquidated" in sc:
-        where.append("s.stable_liquidated is null")
-    if "stable_merged_into_id" in sc:
-        where.append("coalesce(s.stable_merged_into_id, 0) = 0")
-    where.append("s.stable_stable_id not in (select pk from hrmv_removed where tbl='stables')")
-    town = ("left join cities c on c.city_id=s.stable_city_id left join countries n on n.country_id=c.city_country_id"
-            if "stable_city_id" in sc and has_table(con, "cities") and has_table(con, "countries") else "")
-    ctry = "n.country_name as country, n.country_code_iso2 as iso2" if town else "null as country, null as iso2"
-    return rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner_id, p.person_full_name as owner, %s
-        from stables s left join persons p on p.person_person_id=s.stable_owner_id %s where %s""" % (ctry, town, " and ".join(where)))
+    def load():
+        sc = columns(con, "stables")
+        where = ["s.stable_stable_id > 0"]
+        if "stable_liquidated" in sc:
+            where.append("s.stable_liquidated is null")
+        if "stable_merged_into_id" in sc:
+            where.append("coalesce(s.stable_merged_into_id, 0) = 0")
+        where.append("s.stable_stable_id not in (select pk from hrmv_removed where tbl='stables')")
+        town = ("left join cities c on c.city_id=s.stable_city_id left join countries n on n.country_id=c.city_country_id"
+                if "stable_city_id" in sc and has_table(con, "cities") and has_table(con, "countries") else "")
+        ctry = "n.country_name as country, n.country_code_iso2 as iso2" if town else "null as country, null as iso2"
+        return rows(con, """select s.stable_stable_id as id, s.stable_name as name, s.stable_owner_id as owner_id, p.person_full_name as owner, %s
+            from stables s left join persons p on p.person_person_id=s.stable_owner_id %s where %s""" % (ctry, town, " and ".join(where)))
+    return gen_cache_get("sr_base", load)
 
 
 def sr_figures(con, tab, year):
-    """{stable id: {column: value}} for one tab."""
     args = []
     if year:
         args = [calendar.timegm((year, 1, 1, 0, 0, 0)), calendar.timegm((year + 1, 1, 1, 0, 0, 0))]
     out = {}
-    if tab == "earnings" and (DB_GEN, "scan") not in PO_AGG and {"race_result_stable_id", "race_result_rank", "race_result_date"} <= set(columns(con, "race_results")):
-        # 16.7.11: one query for just this tab, so it doesn't wait for the People overview's pass over every result
-        # (same figures; that pass is used instead once it has been done)
+    if tab == "earnings" and not year and (DB_GEN, "scan") not in PO_AGG and has_table(con, "hrmv_stable_stats"):
+        for r in con.execute("""select stable_id, starts, wins, places, prize, g1, g2, g3, listed
+                from hrmv_stable_stats where starts > 0"""):
+            d_ = dict(zip(("starts", "wins", "places", "prize", "g1", "g2", "g3", "listed"), (x or 0 for x in r[1:])))
+            d_["winpct"] = 100.0 * d_["wins"] / d_["starts"] if d_["starts"] else None
+            d_["group"] = d_["g1"] + d_["g2"] + d_["g3"]
+            out[r[0]] = d_
+    elif tab == "earnings" and ((DB_GEN, "scan") in PO_AGG or os.path.exists(po_disk_path())):
+        scan = po_scan(con)
+        if "stables_by_y" in scan:
+            src = scan["stables_by_y"].get(year, {}) if year else scan["stables_all"]
+            for sid, a in src.items():
+                starts_, wins_, places_, prize_, g1_, g2_, g3_, listed_ = a
+                out[sid] = {"starts": starts_, "wins": wins_, "places": places_, "prize": prize_,
+                            "g1": g1_, "g2": g2_, "g3": g3_, "listed": listed_,
+                            "winpct": 100.0 * wins_ / starts_ if starts_ else None,
+                            "group": g1_ + g2_ + g3_}
+        else:
+            for (sid, y), a in scan["stables"].items():
+                if year and y != year:
+                    continue
+                r = out.get(sid)
+                if r is None:
+                    r = out[sid] = {"starts": 0, "wins": 0, "places": 0, "prize": 0, "g1": 0, "g2": 0, "g3": 0, "listed": 0}
+                for k, i in (("starts", 0), ("wins", 1), ("places", 2), ("prize", 3), ("g1", 5), ("g2", 6), ("g3", 7), ("listed", 8)):
+                    r[k] += a[i]
+            for r in out.values():
+                r["winpct"] = 100.0 * r["wins"] / r["starts"] if r["starts"] else None
+                r["group"] = r["g1"] + r["g2"] + r["g3"]
+    elif tab == "earnings" and {"race_result_stable_id", "race_result_rank", "race_result_date"} <= set(columns(con, "race_results")):
         rc = columns(con, "race_results")
         cash = "coalesce(rr.race_result_cash_received, 0)" if "race_result_cash_received" in rc else "0"
         graded = has_table(con, "races") and "races_type_of_race" in columns(con, "races")
@@ -8336,19 +9689,6 @@ def sr_figures(con, tab, year):
         for r in con.execute("""select rr.race_result_stable_id, count(*), sum(rr.race_result_rank = 1), sum(rr.race_result_rank between 1 and 3), sum(%s), %s, %s, %s, %s
                 from race_results rr%s where rr.race_result_stable_id > 0%s group by 1""" % (cash, g("G1"), g("G2"), g("G3"), g("listed"), join, when), args):
             out[r[0]] = dict(zip(("starts", "wins", "places", "prize", "g1", "g2", "g3", "listed"), (x or 0 for x in r[1:])))
-        for r in out.values():
-            r["winpct"] = 100.0 * r["wins"] / r["starts"] if r["starts"] else None
-            r["group"] = r["g1"] + r["g2"] + r["g3"]
-    elif tab == "earnings":
-        # from the same single pass over the results as the People overview (worked out once per save)
-        for (sid, y), a in po_scan(con)["stables"].items():
-            if year and y != year:
-                continue
-            r = out.get(sid)
-            if r is None:
-                r = out[sid] = {"starts": 0, "wins": 0, "places": 0, "prize": 0, "g1": 0, "g2": 0, "g3": 0, "listed": 0}
-            for k, i in (("starts", 0), ("wins", 1), ("places", 2), ("prize", 3), ("g1", 5), ("g2", 6), ("g3", 7), ("listed", 8)):
-                r[k] += a[i]
         for r in out.values():
             r["winpct"] = 100.0 * r["wins"] / r["starts"] if r["starts"] else None
             r["group"] = r["g1"] + r["g2"] + r["g3"]
@@ -8411,12 +9751,21 @@ def sr_figures(con, tab, year):
             for seller, buyer, price in con.execute("""select auction_result_from_stable_id, auction_result_to_stable_id, auction_result_final_price
                     from auction_results where auction_result_accepted in (1,'1','true')%s""" % when, args):
                 add(seller, "sell", price); add(buyer, "buy", price)
-        if has_table(con, "transactions") and {"transaction_category", "transaction_from_entity_type"} <= set(columns(con, "transactions")):
-            when = " and transaction_date >= ? and transaction_date < ?" if year else ""
-            # private sales: paid by the buying stable to the selling one
-            for buyer, seller, amount in con.execute("""select cast(transaction_from_entity_id as int), cast(transaction_to_entity_id as int), transaction_amount
-                    from transactions where transaction_category='horse_trade' and transaction_from_entity_type='stable' and transaction_to_entity_type='stable'%s""" % when, args):
-                add(seller, "sell", amount); add(buyer, "buy", amount)
+        if has_table(con, "transactions"):
+            tcols = set(columns(con, "transactions"))
+            if {"transaction_category", "transaction_note", "transaction_from_entity_type", "transaction_to_entity_type"} <= tcols:
+                by_buyer, _ = all_horse_trades(con)
+                lo_t, hi_t = (args[0], args[1]) if year else (None, None)
+                for recs in by_buyer.values():
+                    for _, dt, amount, _, buyer, seller in recs:
+                        if year and (dt is None or dt < lo_t or dt >= hi_t):
+                            continue
+                        add(seller, "sell", amount); add(buyer, "buy", amount)
+            elif {"transaction_category", "transaction_from_entity_type", "transaction_to_entity_type"} <= tcols:
+                when = " and transaction_date >= ? and transaction_date < ?" if year else ""
+                for buyer, seller, amount in con.execute("""select cast(transaction_from_entity_id as int), cast(transaction_to_entity_id as int), transaction_amount
+                        from transactions where transaction_category='horse_trade' and transaction_from_entity_type='stable' and transaction_to_entity_type='stable'%s""" % when, args):
+                    add(seller, "sell", amount); add(buyer, "buy", amount)
         for f in out.values():
             f["profit"] = f["sales"] - f["spent"]
             f["traded"] = f["sold"] + f["bought"]
@@ -8429,7 +9778,15 @@ def sr_figures(con, tab, year):
                     where b.breeding_stable_id > 0 and b.breeding_horse_id > 0 group by 1"""):
                 out[r["id"]] = r
     elif tab == "value":
-        if has_table(con, "stable_financial_snapshots"):
+        if has_table(con, "hrmv_stable_stats") and "horses_value_snap" in columns(con, "hrmv_stable_stats"):
+            for r in rows(con, """select stable_id as id, market_cap, net_worth, horses_value_snap as horses,
+                    coalesce(racecourses_value, 0) + coalesce(auction_houses_value, 0) as property, cash, loans
+                    from hrmv_stable_stats
+                    where market_cap is not null or net_worth is not null or horses_value_snap is not null
+                       or racecourses_value is not null or auction_houses_value is not null or cash is not null or loans is not null"""):
+                r["value"] = r["market_cap"] if r["market_cap"] else r["net_worth"]
+                out[r["id"]] = r
+        elif has_table(con, "stable_financial_snapshots"):
             fc = columns(con, "stable_financial_snapshots")
             col = lambda c: c if c in fc else "null"
             for r in rows(con, """select snapshot_stable_id as id, %s as market_cap, %s as net_worth, %s as horses, coalesce(%s,0) + coalesce(%s,0) as property,
@@ -8437,18 +9794,13 @@ def sr_figures(con, tab, year):
                     select *, row_number() over (partition by snapshot_stable_id order by snapshot_date desc) as rn from stable_financial_snapshots) where rn=1""" % (
                     col("snapshot_market_cap"), col("snapshot_net_worth"), col("snapshot_horses_value"), col("snapshot_racecourses_value"),
                     col("snapshot_auction_houses_value"), col("snapshot_cash"), col("snapshot_loans"))):
-                # the game's stable value: its market value where it has one, otherwise what it owns less what it owes
                 r["value"] = r["market_cap"] if r["market_cap"] else r["net_worth"]
                 out[r["id"]] = r
     return out
 
 
 def sr_table(con, tab, year):
-    """Every open stable with this tab's figures, ranked by the tab's main figure (the rank stays when sorting by another column)."""
-    key = (DB_GEN, tab, year)
-    if key not in SR_CACHE:
-        for k in [k for k in SR_CACHE if k[0] != DB_GEN]:
-            SR_CACHE.pop(k, None)
+    def build():
         figs = sr_figures(con, tab, year)
         main = SR_TABS[tab]["main"]
         data = []
@@ -8457,15 +9809,15 @@ def sr_table(con, tab, year):
             r = dict(b)
             r.update({k: v for k, v in f.items() if k != "id"})
             data.append(r)
-        if tab == "prestige":    # prestige rank now, and how far it has moved since the year began
+        if tab == "prestige":
             for i, r in enumerate(sorted(data, key=lambda r: -(r.get("prestige") or 0))):
                 r["now_rank"] = i + 1
                 r["move"] = (r["start_rank"] - r["now_rank"]) if r.get("start_rank") else None
         data.sort(key=lambda r: (r.get(main) is None, -(r.get(main) or 0), (r.get("name") or "").lower()))
         for i, r in enumerate(data):
             r["rank"] = i + 1
-        SR_CACHE[key] = data
-    return SR_CACHE[key]
+        return data
+    return gen_cache_get(("sr_table", tab, year), build)
 
 
 def api_stable_rankings(con, q):
@@ -8518,7 +9870,7 @@ PED_SORTS = {
 }
 
 
-def pedigree_query(con, q):
+def pedigree_query(con, q, with_best=False):
     kind = q.get("kind") or "sires"
     if kind == "dams":
         parent, frm = "o.horse_breeding_parent_mare_id", "horses o"
@@ -8526,20 +9878,28 @@ def pedigree_query(con, q):
         parent, frm = "dm.horse_breeding_parent_stallion_id", "horses o join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id"
     else:
         parent, frm = "o.horse_breeding_parent_stallion_id", "horses o"
-    inner_where, params = ["%s>0" % parent], []      # (params here are the inner query's; see ped_inner below)
-    if to_int(q.get("from")) is not None:      # (a year that isn't a number is ignored, 16.9.3)
-        inner_where.append("o.horse_birth_date>=?"); params.append(year_start(to_int(q["from"])))
+    inner_where, params = ["%s>0" % parent], []
+    filtered_inner = False
+    if to_int(q.get("from")) is not None:
+        inner_where.append("o.horse_birth_date>=?"); params.append(year_start(to_int(q["from"]))); filtered_inner = True
     if to_int(q.get("to")) is not None:
-        inner_where.append("o.horse_birth_date<?"); params.append(year_start(to_int(q["to"]) + 1))
+        inner_where.append("o.horse_birth_date<?"); params.append(year_start(to_int(q["to"]) + 1)); filtered_inner = True
     if q.get("osex") in ("Male", "Female"):
-        inner_where.append("o.horse_sex=?"); params.append(q["osex"])
+        inner_where.append("o.horse_sex=?"); params.append(q["osex"]); filtered_inner = True
+    use_ids_inner = bool(q.get("ids") and not q.get("all") == "1")
+    if use_ids_inner:
+        inner_where.append("%s in (%s)" % (parent, ",".join(str(int(i)) for i in q["ids"])))
+    best_expr = ", o.horse_horse_id as best_id, max(coalesce(o.horse_career_earnings, -1e18)) as _be" if not filtered_inner else ""
     inner = """select %s as id, count(*) as foals, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
         sum(coalesce(s.stakes_wins,0)>0 or coalesce(o.horse_g1_wins,0)+coalesce(o.horse_g2_wins,0)+coalesce(o.horse_g3_wins,0)+coalesce(o.horse_listed_wins,0)>0) as stakes_winners,
         sum(%s>0) as g1_winners, sum(coalesce(s.wins,0)) as wins, sum(coalesce(o.horse_career_earnings,0)) as earnings,
-        sum(o.horse_deceased_date is null) as alive_foals
+        sum(o.horse_deceased_date is null) as alive_foals%s
         from %s left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
-        where %s group by %s""" % (parent, gwins("o", "s", "g1"), frm, " and ".join(inner_where), parent)
-    inner, params = ped_inner(con, inner, params)
+        where %s group by %s""" % (parent, gwins("o", "s", "g1"), best_expr, frm, " and ".join(inner_where), parent)
+    if use_ids_inner:
+        inner = "(%s)" % inner
+    else:
+        inner, params = ped_inner(con, inner, params)
     outer_where = []
     if q.get("q"):
         outer_where.append("p.horse_name like ?"); params.append("%" + q["q"] + "%")
@@ -8549,27 +9909,27 @@ def pedigree_query(con, q):
         outer_where.append("(p.horse_deceased_date is not null or p.horse_horse_id in (select pk from hrmv_removed where tbl='horses'))")
     if to_int(q.get("minrunners")):
         outer_where.append("g.runners>=?"); params.append(to_int(q["minrunners"]))
-    if q.get("ids"):                        # (News → Stallions) just these sires
+    if q.get("ids") and not use_ids_inner:
         outer_where.append("g.id in (%s)" % ",".join(str(int(i)) for i in q["ids"]))
-    if q.get("stud") == "1":                # (News → Stallions) standing at stud now: alive with a stud fee
+    if q.get("stud") == "1":
         outer_where.append("p.horse_deceased_date is null and coalesce(p.horse_stud_fee,0)>0")
-    if q.get("mine"):                       # (16.19) only those in your stables (the side menu's: owned, managed or shares), or in one of them
+    if q.get("mine"):
         ids = [s_["id"] for s_ in my_stables(con, META.get("player_id"), META.get("player_stable_id"))]
         one_id = to_int(q["mine"])
         if q["mine"] != "1" and one_id in ids:
             ids = [one_id]
         outer_where.append("p.horse_stable_id in (%s)" % ",".join(str(int(i)) for i in ids) if ids else "0=1")
+    best_col = ", g.best_id as _best_id" if (with_best and not filtered_inner) else ""
     if q.get("all") == "1" and kind in ("sires", "dams"):
-        # (16.19 Foal Simulation) every stallion or mare, foals or not: those without foals show 0s
         base = ("from horses p left join %s g on g.id=p.horse_horse_id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner)
         outer_where.insert(0, "p.horse_sex='Male' and coalesce(p.horse_gender,'')<>'Gelding'" if kind == "sires" else "p.horse_sex='Female'")
         outer_where = [x.replace("g.runners>=?", "coalesce(g.runners,0)>=?").replace("g.id in (", "p.horse_horse_id in (") for x in outer_where]
         gcols = ("p.horse_horse_id as id, coalesce(g.foals,0) as foals, coalesce(g.runners,0) as runners, coalesce(g.winners,0) as winners, "
                  "coalesce(g.stakes_winners,0) as stakes_winners, coalesce(g.g1_winners,0) as g1_winners, coalesce(g.wins,0) as wins, "
-                 "coalesce(g.earnings,0) as earnings, coalesce(g.alive_foals,0) as alive_foals")
+                 "coalesce(g.earnings,0) as earnings, coalesce(g.alive_foals,0) as alive_foals" + best_col)
     else:
         base = "from %s g join horses p on p.horse_horse_id=g.id left join stables st on st.stable_stable_id=p.horse_stable_id" % inner
-        gcols = "g.*"
+        gcols = "g.id, g.foals, g.runners, g.winners, g.stakes_winners, g.g1_winners, g.wins, g.earnings, g.alive_foals" + best_col
     w = (" where " + " and ".join(outer_where)) if outer_where else ""
     sel = """select """ + gcols + """, p.horse_name as name, p.horse_birth_date as birth, p.horse_deceased_date as died, p.horse_stud_fee as stud_fee,
         p.horse_international_rating as rating, p.horse_career_earnings as own_earnings, p.horse_stable_id as stable_id, st.stable_name as stable,
@@ -8582,12 +9942,8 @@ def pedigree_query(con, q):
 
 
 def ped_inner(con, inner, params):
-    """Every sire's (or dam's) offspring totals read every horse (half a second or more), and paging, sorting or searching the
-    list doesn't change them: on the viewer's own connections they're kept in a temporary table for the loaded data (16.9.2).
-    Gives (the table, or the query in brackets, to put after "from"; the parameters still needed)."""
     if not isinstance(con, PooledConnection):
         return "(%s)" % inner, params
-    import hashlib
     kept = getattr(con, "hrmv_ped", None)
     if kept is None:
         kept = con.hrmv_ped = OrderedDict()
@@ -8597,6 +9953,7 @@ def ped_inner(con, inner, params):
         kept.move_to_end(key)
     else:
         con.execute("create temp table if not exists %s as %s" % (name, inner), params)
+        con.execute("create unique index if not exists temp.%s_pk on %s(id)" % (name, name))
         kept[key] = name
         while len(kept) > 8:
             _, old = kept.popitem(last=False)
@@ -8608,27 +9965,35 @@ def ped_inner(con, inner, params):
 
 
 def year_start(y):
-    import calendar
     return calendar.timegm((y, 1, 1, 0, 0, 0))
 
 
 def api_pedigrees(con, q):
-    kind, sql, count_sql, params = pedigree_query(con, q)
+    kind, sql, count_sql, params = pedigree_query(con, q, with_best=True)
     page = max(1, to_int(q.get("page"), 1))
     size = getattr(PAGE_LOCAL, "size", None) or 50
-    # one pass: the window count gives the total alongside the page of rows
     sql = sql.replace("select ", "select count(*) over () as _total, ", 1)
     data = rows(con, sql + " limit %d offset %d" % (size, (page - 1) * size), params)
     total = data[0]["_total"] if data else (con.execute(count_sql, params).fetchone()[0] if page > 1 else 0)
-    for r in data:
-        if kind == "damsires":
-            best = one(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_career_earnings as earnings from horses o
-                join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id where dm.horse_breeding_parent_stallion_id=?
-                order by o.horse_career_earnings desc limit 1""", (r["id"],))
-        else:
-            col = "horse_breeding_parent_mare_id" if kind == "dams" else "horse_breeding_parent_stallion_id"
-            best = one(con, "select horse_horse_id as id, horse_name as name, horse_career_earnings as earnings from horses where %s=? order by horse_career_earnings desc limit 1" % col, (r["id"],))
-        r["best"] = best
+    if data and "_best_id" in data[0]:
+        bids = list({r["_best_id"] for r in data if r.get("_best_id")})
+        binfo = {}
+        for i in range(0, len(bids), 900):
+            part = bids[i:i + 900]
+            for r in rows(con, "select horse_horse_id as id, horse_name as name, horse_career_earnings as earnings from horses where horse_horse_id in (%s)" % ",".join("?" * len(part)), part):
+                binfo[r["id"]] = r
+        for r in data:
+            r["best"] = binfo.get(r.pop("_best_id", None))
+    else:
+        for r in data:
+            if kind == "damsires":
+                best = one(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_career_earnings as earnings from horses o
+                    join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id where dm.horse_breeding_parent_stallion_id=?
+                    order by o.horse_career_earnings desc limit 1""", (r["id"],))
+            else:
+                col = "horse_breeding_parent_mare_id" if kind == "dams" else "horse_breeding_parent_stallion_id"
+                best = one(con, "select horse_horse_id as id, horse_name as name, horse_career_earnings as earnings from horses where %s=? order by horse_career_earnings desc limit 1" % col, (r["id"],))
+            r["best"] = best
     names = name_map(con, "horses", "horse_horse_id", "horse_name", [r["sire_id"] for r in data] + [r["dam_id"] for r in data])
     for r in data:
         r["sire"] = names.get(r["sire_id"]); r["dam"] = names.get(r["dam_id"])
@@ -8658,9 +10023,55 @@ def realid(v):
 PED_GENS = (4, 8, 12, 16)
 
 
+def parents_map(con):
+    def load():
+        cur = con.cursor()
+        cur.row_factory = None
+        return {r[0]: (r[1], r[2]) for r in cur.execute("select horse_horse_id, horse_breeding_parent_stallion_id, horse_breeding_parent_mare_id from horses")}
+    return gen_cache_get("parents_map", load)
+
+
+def _walk_parents(pmap, hid, depth, root=None):
+    if root is None and hid not in pmap:
+        return None, None
+    per_gen, mingen = [], {hid: 0}
+    gen = {hid: 1}
+    root_p = (root["sire_id"], root["dam_id"]) if root else None
+    for g in range(1, depth + 1):
+        nxt = {}
+        for i, n in gen.items():
+            ps = root_p if (root_p is not None and i == hid) else pmap.get(i)
+            if not ps:
+                continue
+            for p in ps:
+                if realid(p) and p in pmap:
+                    nxt[p] = nxt.get(p, 0) + n
+        if not nxt:
+            break
+        for i in nxt:
+            mingen.setdefault(i, g)
+        per_gen.append(nxt)
+        gen = nxt
+    return per_gen, mingen
+
+
+def _parents_map_if_warm():
+    with GEN_CACHE_LOCK:
+        e = GEN_CACHES.get("parents_map")
+        return e[1] if (e is not None and e[0] == DB_GEN) else None
+
+
 def ancestry(con, hid, depth, root=None):
-    """Walk back `depth` generations. Returns (info by id, per-generation {id: times it appears}, first generation each id appears).
-    `root` is a horse that isn't in the save (a Foal Simulation foal): its sire and dam are walked back from instead."""
+    pmap = _parents_map_if_warm() if depth <= 8 else parents_map(con)
+    if pmap is not None:
+        per_gen, mingen = _walk_parents(pmap, hid, depth, root)
+        if per_gen is None:
+            return None, None, None
+        need = [i for i in mingen if not (root and i == hid)]
+        info = horse_brief(con, need)
+        if root:
+            info[hid] = root
+        return info, per_gen, mingen
     info = {hid: root} if root else horse_brief(con, [hid])
     if hid not in info:
         return None, None, None
@@ -8689,16 +10100,17 @@ def ancestry(con, hid, depth, root=None):
 
 
 def inbreeding(info, mingen, hid, depth):
-    """Wright's coefficient of inbreeding over `depth` generations. (16.19) Meuwissen & Luo's method: each ancestor's own
-    inbreeding is worked out once, oldest first, by tracing back its ancestors; about twenty times quicker at 16 generations
-    than the kinship table used before, with the same answer."""
-    import heapq
     ids = list(mingen)
     par = {}
+    edge_cnt = 0
     for i in ids:
         h = info[i]
-        par[i] = [p for p in (h["sire_id"], h["dam_id"]) if p in mingen and mingen[p] <= depth and mingen.get(i, 0) < depth]
-    # parents before their foals (worked out from the links, not birth dates, which can be missing or out of order)
+        ps = h if isinstance(h, tuple) else (h["sire_id"], h["dam_id"])
+        pl = [p for p in ps if p in mingen and mingen[p] <= depth and mingen.get(i, 0) < depth]
+        par[i] = pl
+        edge_cnt += len(pl)
+    if edge_cnt <= len(ids) - 1:
+        return 0.0
     order, state = [], {}
     for start in ids:
         if start in state:
@@ -8723,28 +10135,36 @@ def inbreeding(info, mingen, hid, depth):
     sire, dam = [-1] * n, [-1] * n
     for i in ids:
         h, k = info[i], idx[i]
-        if h["sire_id"] in par[i] and idx[h["sire_id"]] < k:
-            sire[k] = idx[h["sire_id"]]
-        if h["dam_id"] in par[i] and idx[h["dam_id"]] < k:
-            dam[k] = idx[h["dam_id"]]
-    F, D = [0.0] * n, [1.0] * n
-    for y in range(n):                 # oldest first, so every parent's F is known
+        s_id, d_id = h if isinstance(h, tuple) else (h["sire_id"], h["dam_id"])
+        if s_id in par[i] and idx[s_id] < k:
+            sire[k] = idx[s_id]
+        if d_id in par[i] and idx[d_id] < k:
+            dam[k] = idx[d_id]
+    F, D, L = [0.0] * n, [1.0] * n, [0.0] * n
+    heappop, heappush = heapq.heappop, heapq.heappush
+    for y in range(n):
         s, d = sire[y], dam[y]
         if s >= 0 and d >= 0:
             D[y] = 0.5 - 0.25 * (F[s] + F[d])
-            L, heap, fi = {y: 1.0}, [-y], 0.0
+            L[y] = 1.0
+            heap = [-y]
+            fi = 0.0
             while heap:
-                j = -heapq.heappop(heap)
-                lj = L.pop(j)
+                j = -heappop(heap)
+                lj = L[j]
+                L[j] = 0.0
                 fi += lj * lj * D[j]
                 r = 0.5 * lj
-                for p in (sire[j], dam[j]):
-                    if p >= 0:
-                        if p in L:
-                            L[p] += r
-                        else:
-                            L[p] = r
-                            heapq.heappush(heap, -p)
+                ps_ = sire[j]
+                if ps_ >= 0:
+                    if L[ps_] == 0.0:
+                        heappush(heap, -ps_)
+                    L[ps_] += r
+                pd_ = dam[j]
+                if pd_ >= 0:
+                    if L[pd_] == 0.0:
+                        heappush(heap, -pd_)
+                    L[pd_] += r
             F[y] = fi - 1.0
         elif s >= 0 or d >= 0:
             D[y] = 0.75 - 0.25 * F[s if s >= 0 else d]
@@ -8754,22 +10174,56 @@ def inbreeding(info, mingen, hid, depth):
 def api_coi(con, hid, q, root=None):
     depth = to_int(q.get("gens"), 4)
     depth = depth if depth in PED_GENS else 4
-    info, per_gen, mingen = ancestry(con, hid, depth, root)
-    if info is None:
-        return None
-    return {"gens": depth, "coi": inbreeding(info, mingen, hid, depth)}
+    pmap = _parents_map_if_warm() if depth <= 8 else parents_map(con)
+    if pmap is not None:
+        per_gen, mingen = _walk_parents(pmap, hid, depth, root)
+        if per_gen is None:
+            return None
+        pinfo = {i: ((root["sire_id"], root["dam_id"]) if i == hid else pmap[i]) for i in mingen} if root else pmap
+        return {"gens": depth, "coi": inbreeding(pinfo, mingen, hid, depth)}
+    pinfo = {}
+    if root:
+        pinfo[hid] = (root["sire_id"], root["dam_id"])
+    else:
+        r = con.execute("select horse_breeding_parent_stallion_id, horse_breeding_parent_mare_id from horses where horse_horse_id=?", (hid,)).fetchone()
+        if not r:
+            return None
+        pinfo[hid] = (r[0], r[1])
+    mingen = {hid: 0}
+    gen = {hid}
+    for g in range(1, depth + 1):
+        want = set()
+        for i in gen:
+            ps = pinfo.get(i)
+            if ps:
+                for p in ps:
+                    if realid(p):
+                        want.add(p)
+        new = [i for i in want if i not in pinfo]
+        for k in range(0, len(new), 900):
+            part = new[k:k + 900]
+            for hid_, sid_, did_ in con.execute("select horse_horse_id, horse_breeding_parent_stallion_id, horse_breeding_parent_mare_id from horses where horse_horse_id in (%s)" % ",".join("?" * len(part)), part):
+                pinfo[hid_] = (sid_, did_)
+        nxt = {i for i in want if i in pinfo}
+        if not nxt:
+            break
+        for i in nxt:
+            mingen.setdefault(i, g)
+        gen = nxt
+    return {"gens": depth, "coi": inbreeding(pinfo, mingen, hid, depth)}
 
 
 def api_pedigree(con, hid, q=None, root=None):
     q = q or {}
     depth = to_int(q.get("gens"), 4)
     depth = depth if depth in PED_GENS else 4
-    me = root or horse_brief(con, [hid]).get(hid)
-    if not me:
-        return None
     deep = None
+    all_info = None
     if depth > 4:
-        info, per_gen, mingen = ancestry(con, hid, depth, root)
+        all_info, per_gen, mingen = ancestry(con, hid, depth, root)
+        if all_info is None:
+            return None
+        me = all_info[hid]
         anc = {}
         for g, counts in enumerate(per_gen, 1):
             for i, c in counts.items():
@@ -8782,16 +10236,16 @@ def api_pedigree(con, hid, q=None, root=None):
         top_ids = {a["id"] for a in top}
         top += [a for a in ranked if a["times"] > 1 and a["id"] not in top_ids][:300]
         for a in top:
-            h = info[a["id"]]
+            h = all_info[a["id"]]
             a.update({"name": h["name"], "sex": h["sex"], "birth": h["birth"], "earnings": h["earnings"], "g1": h["g1"],
                       "starts": h["starts"], "wins": h["wins"], "stakes_wins": h["stakes_wins"]})
         def line(key):
             out, x = [], me
             for _ in range(depth):
                 p = x.get(key)
-                if not realid(p) or p not in info:
+                if not realid(p) or p not in all_info:
                     break
-                x = info[p]
+                x = all_info[p]
                 out.append({"id": x["id"], "name": x["name"], "birth": x["birth"], "earnings": x["earnings"], "g1": x["g1"], "starts": x["starts"], "wins": x["wins"]})
             return out
         keep = ("id", "name", "sex", "birth", "died", "sire_id", "dam_id", "starts", "wins", "earnings", "g1", "stakes_wins")
@@ -8803,9 +10257,20 @@ def api_pedigree(con, hid, q=None, root=None):
             "repeated_total": sum(1 for a in anc.values() if a["times"] > 1),
             "sire_line": line("sire_id"),
             "dam_line": line("dam_id"),
-            "nodes": {str(i): {k: h.get(k) for k in keep} for i, h in info.items() if mingen.get(i, 99) <= depth},
+            "nodes": {str(i): {k: h.get(k) for k in keep} for i, h in all_info.items() if mingen.get(i, 99) <= depth},
             "times": {str(i): a["times"] for i, a in anc.items() if a["times"] > 1},
         }
+    else:
+        if _parents_map_if_warm() is not None:
+            all_info, _, _ = ancestry(con, hid, 4, root)
+            if all_info is None:
+                return None
+            me = all_info[hid]
+        else:
+            me = root or horse_brief(con, [hid]).get(hid)
+            if not me:
+                return None
+            all_info = None
     gens = 5
     tree = {"": me}
     frontier = {"": me}
@@ -8815,8 +10280,11 @@ def api_pedigree(con, hid, q=None, root=None):
             if h:
                 want[path + "s"] = h["sire_id"]
                 want[path + "d"] = h["dam_id"]
-        info = horse_brief(con, list(want.values()))
-        frontier = {p: info.get(i) for p, i in want.items()}
+        if all_info is not None:
+            frontier = {p: all_info.get(i) for p, i in want.items()}
+        else:
+            info = horse_brief(con, list(want.values()))
+            frontier = {p: info.get(i) for p, i in want.items()}
         tree.update(frontier)
     # ancestors appearing more than once (inbreeding)
     seen = {}
@@ -8907,8 +10375,7 @@ BL_DIST = ("S", "M", "I", "L", "E")
 
 
 def bl_metrics(con, ids_sql, params=()):
-    """Figures for a group of horses, given as a query that lists their ids."""
-    cols = {c[1] for c in con.execute("pragma table_info(horses)")}
+    cols = set(columns(con, "horses"))
     r = one(con, """select count(*) as n, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
         sum(%s) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings, %s
         from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s)"""
@@ -8916,7 +10383,6 @@ def bl_metrics(con, ids_sql, params=()):
                ", ".join("sum(o.horse_distance_preference='%s') as d_%s" % (d, d) for d in BL_DIST) if "horse_distance_preference" in cols else "null as d_S",
                ids_sql), params) or {}
     n = r.get("n") or 0
-    # coat colours and traits: the share of the group with each
     r["colours"] = {}
     if "horse_color" in cols and n:
         for c, k in con.execute("select coalesce(nullif(o.horse_color,''),'Unknown'), count(*) from horses o where o.horse_horse_id in (%s) group by 1" % ids_sql, params):
@@ -8938,16 +10404,43 @@ def bl_metrics(con, ids_sql, params=()):
     return r
 
 
+def _bl_baseline_build(con):
+    cols = set(columns(con, "horses"))
+    r = one(con, """select count(*) as n, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
+        sum(%s) as stakes_winners, sum(%s>0) as g1_winners, sum(coalesce(o.horse_career_earnings,0)) as earnings, %s
+        from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id"""
+            % (BL_STAKES, gwins("o", "s", "g1"),
+               ", ".join("sum(o.horse_distance_preference='%s') as d_%s" % (d, d) for d in BL_DIST) if "horse_distance_preference" in cols else "null as d_S")) or {}
+    n = r.get("n") or 0
+    r["colours"] = {}
+    if "horse_color" in cols and n:
+        for c, k in con.execute("select coalesce(nullif(horse_color,''),'Unknown'), count(*) from horses group by 1"):
+            r["colours"][c] = k / n
+    r["traits"] = {}
+    if n and has_table(con, "entity_traits"):
+        for t, k in con.execute("""select e.trait_id, count(distinct e.entity_id) from entity_traits e
+                join horses o on o.horse_horse_id=e.entity_id where e.entity_type='horse' group by 1"""):
+            r["traits"][str(t)] = k / n
+    known = sum((r.get("d_" + d) or 0) for d in BL_DIST)
+    r["dist"] = {d: ((r.get("d_" + d) or 0) / known if known else None) for d in BL_DIST}
+    r["dist_n"] = known
+    for d in BL_DIST:
+        r.pop("d_" + d, None)
+    ru = r.get("runners") or 0
+    r["win_pct"] = (r.get("winners") or 0) / ru if ru else None
+    r["stakes_pct"] = (r.get("stakes_winners") or 0) / ru if ru else None
+    r["per_runner"] = (r.get("earnings") or 0) / ru if ru else None
+    return r
+
+
 def bl_baseline(con):
-    k = DB_GEN
-    if k not in BL_BASE:
-        BL_BASE.clear()
-        BL_BASE[k] = bl_metrics(con, "select horse_horse_id from horses")
-    return BL_BASE[k]
+    def load():
+        v = hrmv_meta_get(con, "bl_base")
+        return v if v is not None else _bl_baseline_build(con)
+    return gen_cache_get("bl_baseline", load)
 
 
 def bl_notes(g, base, con=None):
-    """Plain notes where a group stands out from all horses (only for groups big enough to mean something)."""
     out = []
     names = {"S": "Sprint", "M": "Mile", "I": "Intermediate", "L": "Long", "E": "Extended"}
     if (g.get("dist_n") or 0) >= 15:
@@ -8978,14 +10471,64 @@ def bl_notes(g, base, con=None):
 
 
 def bl_trait_names(con):
-    if not has_table(con, "trait_definitions"):
-        return {}
-    return {str(r[0]): {"name": r[1], "positive": r[2]} for r in con.execute(
-        "select trait_id, coalesce(nullif(trait_display_name,''), trait_name), trait_is_positive from trait_definitions")}
+    def load():
+        if not has_table(con, "trait_definitions"):
+            return {}
+        return {str(r[0]): {"name": r[1], "positive": r[2]} for r in con.execute(
+            "select trait_id, coalesce(nullif(trait_display_name,''), trait_name), trait_is_positive from trait_definitions")}
+    return gen_cache_get("bl_trait_names", load)
+
+
+def _bl_metrics_py(ids, hinfo, htraits, has_color, has_dist):
+    n = 0
+    runners = winners = stakes_w = g1_w = 0
+    earnings = 0.0
+    col_cnt = {}
+    tr_cnt = {}
+    dist_cnt = {d: 0 for d in BL_DIST}
+    for hid in ids:
+        h = hinfo.get(hid)
+        if h is None:
+            continue
+        n += 1
+        if h[0]:
+            runners += 1
+        if h[1]:
+            winners += 1
+        if h[2]:
+            stakes_w += 1
+        if h[3] > 0:
+            g1_w += 1
+        earnings += h[4]
+        if has_color:
+            c = h[5]
+            col_cnt[c] = col_cnt.get(c, 0) + 1
+        if has_dist:
+            dp = h[6]
+            if dp in dist_cnt:
+                dist_cnt[dp] += 1
+        ts = htraits.get(hid)
+        if ts:
+            for t in ts:
+                tr_cnt[t] = tr_cnt.get(t, 0) + 1
+    if n == 0:
+        return {"n": 0, "runners": None, "winners": None, "stakes_winners": None, "g1_winners": None, "earnings": None,
+                "colours": {}, "traits": {}, "dist": {d: None for d in BL_DIST}, "dist_n": 0,
+                "win_pct": None, "stakes_pct": None, "per_runner": None}
+    known = sum(dist_cnt.values()) if has_dist else 0
+    return {
+        "n": n, "runners": runners, "winners": winners, "stakes_winners": stakes_w, "g1_winners": g1_w, "earnings": earnings,
+        "colours": {c: k / n for c, k in col_cnt.items()},
+        "traits": {str(t): k / n for t, k in tr_cnt.items()},
+        "dist": {d: (dist_cnt[d] / known if known else None) for d in BL_DIST},
+        "dist_n": known,
+        "win_pct": winners / runners if runners else None,
+        "stakes_pct": stakes_w / runners if runners else None,
+        "per_runner": earnings / runners if runners else None,
+    }
 
 
 def bl_family_sql(anchor_col="?"):
-    """Everything descended from a mare through her daughters (her foals, her daughters' foals, and so on)."""
     return """with recursive fam(id, sex) as (select horse_horse_id, horse_sex from horses where horse_breeding_parent_mare_id=%s
         union all select h.horse_horse_id, h.horse_sex from horses h join fam f on h.horse_breeding_parent_mare_id=f.id where f.sex='Female')
         select id from fam""" % anchor_col
@@ -9005,37 +10548,74 @@ def api_bloodlines(con, q):
     if not root:
         return None
     base = bl_baseline(con)
-    # the pedigree by position, six generations back (enough for every broodmare sire to the 4th generation)
-    tree = {"": root}
-    frontier = {"": root}
-    for g in range(1, 7):
-        want = {}
-        for path, h in frontier.items():
-            if h:
-                for l, k in (("s", "sire_id"), ("d", "dam_id")):
-                    if realid(h.get(k)):
-                        want[path + l] = h[k]
-        if not want:
+    pmap = _parents_map_if_warm()
+    if pmap is not None:
+        _, mingen8 = _walk_parents(pmap, hid, 8, root)
+        dam_line_ids = []
+        cur_id = root.get("dam_id")
+        for _ in range(20):
+            if not realid(cur_id) or cur_id not in pmap:
+                break
+            dam_line_ids.append(cur_id)
+            cur_id = pmap[cur_id][1]
+        need_brief = set(mingen8 or ()) | set(dam_line_ids)
+        need_brief.discard(hid)
+        binfo = horse_brief(con, list(need_brief))
+        binfo[hid] = root
+    else:
+        binfo, _, _ = ancestry(con, hid, 8, root)
+        binfo = binfo or {hid: root}
+        dam_line_ids = []
+        cur_id = root.get("dam_id")
+        for _ in range(8):
+            if not realid(cur_id) or cur_id not in binfo:
+                break
+            dam_line_ids.append(cur_id)
+            cur_id = binfo[cur_id].get("dam_id")
+        if len(dam_line_ids) == 8 and realid(cur_id):
+            extra_dams = [r[0] for r in con.execute("""with recursive dl(n, id, d) as (
+                    select 1, horse_horse_id, horse_breeding_parent_mare_id from horses where horse_horse_id=?
+                    union all
+                    select dl.n+1, h.horse_horse_id, h.horse_breeding_parent_mare_id from dl join horses h on h.horse_horse_id=dl.d where dl.n<12 and dl.d>0
+                ) select id from dl""", (cur_id,))]
+            if extra_dams:
+                binfo.update(horse_brief(con, [i for i in extra_dams if i not in binfo]))
+                dam_line_ids.extend(i for i in extra_dams if i in binfo)
+    gen8 = {"": root}
+    fr = {"": root}
+    for g in range(1, 9):
+        nxt = {}
+        for path, h in fr.items():
+            for l, k in (("s", "sire_id"), ("d", "dam_id")):
+                aid = h.get(k)
+                if realid(aid) and aid in binfo:
+                    nxt[path + l] = binfo[aid]
+        if not nxt:
             break
-        info = horse_brief(con, list(set(want.values())))
-        frontier = {p: info.get(i) for p, i in want.items() if info.get(i)}
-        tree.update(frontier)
+        gen8.update(nxt)
+        fr = nxt
+    tree = {p: h for p, h in gen8.items() if len(p) <= 6}
     sire, dam = tree.get("s"), tree.get("d")
     bms = tree.get("ds")
     out = {"root": {"id": root["id"], "name": root["name"], "simulated": bool(root.get("simulated"))}, "base": base}
 
-    # ---- the broodmare sire: his daughters' foals, his rank, and the nick with this sire (and the sire's sire line)
+    allk_cached = None
     if bms:
         g = bl_metrics(con, """select o2.horse_horse_id from horses o2 join horses dm on dm.horse_horse_id=o2.horse_breeding_parent_mare_id
             where dm.horse_breeding_parent_stallion_id=?""", (bms["id"],))
         rank = None
         try:
-            _, sql, count_sql, params = pedigree_query(con, {"kind": "damsires"})
-            sub = sql.split(" order by ")[0]
-            mine = con.execute("select earnings from (%s) where id=?" % sub, params + [bms["id"]]).fetchone()
+            inner_sql = """select dm.horse_breeding_parent_stallion_id as id, count(*) as foals, sum(coalesce(s.starts,0)>0) as runners, sum(coalesce(s.wins,0)>0) as winners,
+                sum(coalesce(s.stakes_wins,0)>0 or coalesce(o.horse_g1_wins,0)+coalesce(o.horse_g2_wins,0)+coalesce(o.horse_g3_wins,0)+coalesce(o.horse_listed_wins,0)>0) as stakes_winners,
+                sum(%s>0) as g1_winners, sum(coalesce(s.wins,0)) as wins, sum(coalesce(o.horse_career_earnings,0)) as earnings,
+                sum(o.horse_deceased_date is null) as alive_foals, o.horse_horse_id as best_id, max(coalesce(o.horse_career_earnings, -1e18)) as _be
+                from horses o join horses dm on dm.horse_horse_id=o.horse_breeding_parent_mare_id left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
+                where dm.horse_breeding_parent_stallion_id>0 group by dm.horse_breeding_parent_stallion_id""" % gwins("o", "s", "g1")
+            tbl, tparams = ped_inner(con, inner_sql, [])
+            mine = con.execute("select g.earnings from %s g join horses p on p.horse_horse_id=g.id where g.id=?" % tbl, tparams + [bms["id"]]).fetchone()
             if mine:
-                rank = {"rank": con.execute("select count(*)+1 from (%s) where earnings>?" % sub, params + [mine[0] or 0]).fetchone()[0],
-                        "of": con.execute(count_sql, params).fetchone()[0]}
+                gt, tot_of = con.execute("select sum(g.earnings > ?), count(*) from %s g join horses p on p.horse_horse_id=g.id" % tbl, tparams + [mine[0] or 0]).fetchone()
+                rank = {"rank": (gt or 0) + 1, "of": tot_of}
         except sqlite3.Error:
             rank = None
         daughters = one(con, """select count(*) as n, sum(horse_deceased_date is null) as alive from horses
@@ -9044,9 +10624,9 @@ def api_bloodlines(con, q):
         if sire:
             nk = bl_metrics(con, """select o2.horse_horse_id from horses o2 join horses dm on dm.horse_horse_id=o2.horse_breeding_parent_mare_id
                 where o2.horse_breeding_parent_stallion_id=? and dm.horse_breeding_parent_stallion_id=?""", (sire["id"], bms["id"]))
-            allk = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
+            allk_cached = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
             nicks.append({"label": "%s with %s's daughters" % (sire["name"], bms["name"]), "kind": "sire", "id": sire["id"], "name": sire["name"],
-                          "cross": nk, "overall": allk})
+                          "cross": nk, "overall": allk_cached})
             ss = tree.get("ss")
             if ss:
                 sons_sql = "select horse_horse_id from horses where horse_breeding_parent_stallion_id=? and horse_sex='Male'"
@@ -9057,7 +10637,6 @@ def api_bloodlines(con, q):
                               "cross": nk2, "overall": all2})
         out["bms"] = {"horse": bms, "grandfoals": g, "rank": rank, "daughters": daughters, "nicks": nicks, "notes": bl_notes(g, base, con)}
 
-    # ---- every broodmare sire through the pedigree, to the 4th generation
     paths = [p for p in tree if len(p) <= 4 and tree.get(p + "ds")]
     paths.sort(key=lambda p: (len(p), p))
     ids = list({tree[p + "ds"]["id"] for p in paths})
@@ -9086,37 +10665,88 @@ def api_bloodlines(con, q):
         r["bms_times"] = rep[r["id"]]
     out["bms_list"] = bl
 
-    # ---- female family: the dam, 2nd dam, 3rd dam… with each mare's own foals and her whole family through her daughters
-    line, x = [], root
-    for i in range(20):
-        d = x.get("dam_id") if x else None
-        if not realid(d):
-            break
-        x = tree.get("d" * (i + 1)) or horse_brief(con, [d]).get(d)
-        if not x:
-            break
-        line.append(x)
+    line = [binfo[i] for i in dam_line_ids if i in binfo]
+    line10 = line[:10]
     fam = []
-    for i, m in enumerate(line[:10]):
-        own = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_mare_id=?", (m["id"],))
-        whole = bl_metrics(con, bl_family_sql(), (m["id"],))
-        best = one(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_career_earnings as earnings, %s as g1
-            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s)
-            order by o.horse_career_earnings desc limit 1""" % (gwins("o", "s", "g1"), bl_family_sql()), (m["id"],))
-        fam.append({"n": i + 1, "id": m["id"], "name": m["name"], "birth": m["birth"], "starts": m["starts"], "wins": m["wins"],
-                    "earnings": m["earnings"], "g1": m["g1"], "sire_id": m["sire_id"], "own": own, "family": whole, "best": best})
+    fam_id_map = {}
+    fhinfo = {}
+    if line10:
+        seed_ids = [m["id"] for m in line10]
+        kids_of = {}
+        all_desc = set()
+        for cid_, mid_, sex_ in con.execute("""with recursive fam(id, mare_id, sex) as (
+                select horse_horse_id, horse_breeding_parent_mare_id, horse_sex from horses where horse_breeding_parent_mare_id in (%s)
+                union
+                select h.horse_horse_id, h.horse_breeding_parent_mare_id, h.horse_sex from horses h join fam f on h.horse_breeding_parent_mare_id=f.id where f.sex='Female'
+            ) select id, mare_id, sex from fam""" % ",".join("?" * len(seed_ids)), seed_ids):
+            kids_of.setdefault(mid_, []).append((cid_, sex_))
+            all_desc.add(cid_)
+        hcols = set(columns(con, "horses"))
+        has_color = "horse_color" in hcols
+        has_dist = "horse_distance_preference" in hcols
+        col_sel = "coalesce(nullif(o.horse_color,''),'Unknown')" if has_color else "''"
+        dist_sel = "o.horse_distance_preference" if has_dist else "null"
+        desc_list = list(all_desc)
+        for k in range(0, len(desc_list), 900):
+            part = desc_list[k:k + 900]
+            for r in con.execute("""select o.horse_horse_id, coalesce(s.starts,0), coalesce(s.wins,0), (%s), (%s),
+                    coalesce(o.horse_career_earnings,0), %s, %s, o.horse_name, o.horse_career_earnings,
+                    o.horse_birth_date, o.horse_sex, coalesce(s.stakes_wins,0), o.horse_breeding_parent_mare_id, o.horse_breeding_parent_stallion_id
+                    from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id
+                    where o.horse_horse_id in (%s)""" % (BL_STAKES, gwins("o", "s", "g1"), col_sel, dist_sel, ",".join("?" * len(part))), part):
+                fhinfo[r[0]] = (r[1] > 0, r[2] > 0, bool(r[3]), r[4] or 0, r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[1], r[2], r[12], r[13], r[14])
+        htraits = {}
+        if desc_list and has_table(con, "entity_traits"):
+            for k in range(0, len(desc_list), 900):
+                part = desc_list[k:k + 900]
+                for eid_, tid_ in con.execute("select entity_id, trait_id from entity_traits where entity_type='horse' and entity_id in (%s)" % ",".join("?" * len(part)), part):
+                    htraits.setdefault(eid_, set()).add(tid_)
+        for i, m in enumerate(line10):
+            mid_ = m["id"]
+            own_ids = [cid_ for cid_, _ in kids_of.get(mid_, ())]
+            fids = []
+            seen_f = set()
+            q_f = deque(kids_of.get(mid_, ()))
+            while q_f:
+                cid_, sx_ = q_f.popleft()
+                if cid_ in seen_f:
+                    continue
+                seen_f.add(cid_)
+                fids.append(cid_)
+                if sx_ == "Female":
+                    for nxt_ in kids_of.get(cid_, ()):
+                        if nxt_[0] not in seen_f:
+                            q_f.append(nxt_)
+            fam_id_map[mid_] = fids
+            own = _bl_metrics_py(own_ids, fhinfo, htraits, has_color, has_dist)
+            whole = _bl_metrics_py(fids, fhinfo, htraits, has_color, has_dist)
+            best = None
+            best_e = None
+            for cid_ in fids:
+                h = fhinfo.get(cid_)
+                if h is None:
+                    continue
+                ce = h[8]
+                if best is None or (ce is not None and (best_e is None or ce > best_e)):
+                    best_e = ce
+                    best = {"id": cid_, "name": h[7], "earnings": ce, "g1": h[3]}
+            fam.append({"n": i + 1, "id": mid_, "name": m["name"], "birth": m["birth"], "starts": m["starts"], "wins": m["wins"],
+                        "earnings": m["earnings"], "g1": m["g1"], "sire_id": m["sire_id"], "own": own, "family": whole, "best": best})
     sires = name_map(con, "horses", "horse_horse_id", "horse_name", [f["sire_id"] for f in fam])
     for f in fam:
         f["sire"] = sires.get(f["sire_id"])
-    # the family used for tendencies: the nearest mare whose family has raced enough to tell (30 runners), else the biggest
     pick = next((f for f in fam if (f["family"].get("runners") or 0) >= 30), None) or (max(fam, key=lambda f: f["family"].get("n") or 0) if fam else None)
     top = []
     if pick:
-        top = rows(con, """select o.horse_horse_id as id, o.horse_name as name, o.horse_birth_date as birth, o.horse_sex as sex,
-            o.horse_career_earnings as earnings, %s as g1, coalesce(s.starts,0) as starts, coalesce(s.wins,0) as wins,
-            coalesce(s.stakes_wins,0) as stakes_wins, o.horse_breeding_parent_mare_id as dam_id, o.horse_breeding_parent_stallion_id as sire_id
-            from horses o left join hrmv_horse_stats s on s.horse_id=o.horse_horse_id where o.horse_horse_id in (%s) and %s
-            order by o.horse_career_earnings desc limit 12""" % (gwins("o", "s", "g1"), bl_family_sql(), BL_STAKES), (pick["id"],))
+        stakes_cand = []
+        for cid_ in fam_id_map.get(pick["id"], ()):
+            h = fhinfo.get(cid_)
+            if h and h[2]:
+                stakes_cand.append((h[8] if h[8] is not None else -1e18, cid_, h))
+        stakes_cand.sort(key=lambda t: t[0], reverse=True)
+        for _, cid_, h in stakes_cand[:12]:
+            top.append({"id": cid_, "name": h[7], "birth": h[9], "sex": h[10], "earnings": h[8], "g1": h[3],
+                        "starts": h[11], "wins": h[12], "stakes_wins": h[13], "dam_id": h[14], "sire_id": h[15]})
         nm = name_map(con, "horses", "horse_horse_id", "horse_name", [r["dam_id"] for r in top] + [r["sire_id"] for r in top])
         for r in top:
             r["dam"], r["sire"] = nm.get(r["dam_id"]), nm.get(r["sire_id"])
@@ -9125,10 +10755,9 @@ def api_bloodlines(con, q):
                      "pick": {"id": pick["id"], "name": pick["name"], "n": pick["n"]} if pick else None, "stakes": top,
                      "notes": bl_notes(pick["family"], base, con) if pick else []}
 
-    # ---- what each group tends to produce, against all horses
     groups = []
     if sire:
-        sg = bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
+        sg = allk_cached if allk_cached is not None else bl_metrics(con, "select horse_horse_id from horses where horse_breeding_parent_stallion_id=?", (sire["id"],))
         groups.append({"label": "Sire's foals", "who": {"id": sire["id"], "name": sire["name"]}, "m": sg, "notes": bl_notes(sg, base, con)})
     if bms:
         groups.append({"label": "BMS's grand-foals", "who": {"id": bms["id"], "name": bms["name"]}, "m": out["bms"]["grandfoals"], "notes": out["bms"]["notes"]})
@@ -9137,23 +10766,6 @@ def api_bloodlines(con, q):
                        "n": pick["n"]})
     out["groups"] = groups
 
-    # ---- repeated ancestors (8 generations): through which of their offspring, sons or daughters, on which side
-    gen8 = {"": root}
-    fr = {"": root}
-    for g in range(1, 9):
-        want = {}
-        for path, h in fr.items():
-            for l, k in (("s", "sire_id"), ("d", "dam_id")):
-                if h and realid(h.get(k)):
-                    want[path + l] = h[k]
-        if not want:
-            break
-        known = {p: tree[p] for p in want if p in tree}
-        need = [i for p, i in want.items() if p not in known]
-        info = horse_brief(con, list(set(need))) if need else {}
-        fr = {p: known.get(p) or info.get(i) for p, i in want.items()}
-        fr = {p: h for p, h in fr.items() if h}
-        gen8.update(fr)
     where = {}
     for p, h in gen8.items():
         if p:
@@ -9229,23 +10841,61 @@ def api_meetings(con, q):
     page, off = page_args(q)
     w = (" where " + " and ".join(where)) if where else ""
     base = " from race_days d left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id"
-    total = count_rows(con, "select count(*)" + base + w, params)
-    data = rows(con, """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name,
-        d.raceday_weather_condition as weather, d.raceday_temperature as temp, c.racecourse_racecourse_id as course_id,
-        c.racecourse_name as course, c.racecourse_location_country as country,
-        (select count(*) from races x where x.races_race_day_id=d.raceday_race_day_id) as races,
-        (select sum(x.races_prize_money_total) from races x where x.races_race_day_id=d.raceday_race_day_id) as purse,
-        %s as top_race_id,
-        coalesce(d.raceday_vip_sold,0)+coalesce(d.raceday_normal_sold,0)+coalesce(d.raceday_standing_sold,0) as crowd,
-        d.raceday_betting_handle as handle""" % TOP_RACE_SQL + base + w +
-                " order by %s limit %d offset %d" % (order_sql(sort, dr), page_size(), off), params)
-    ids = [r["top_race_id"] for r in data if r["top_race_id"]]
-    tops = {}
-    if ids:
-        for r in con.execute("select races_race_id, races_race_name, races_type_of_race from races where races_race_id in (%s)" % ",".join("?" * len(ids)), ids):
-            tops[r[0]] = (r[1], r[2])
-    for r in data:
-        r["top_race_name"], r["top_grade"] = tops.get(r["top_race_id"], (None, None))
+    cbase = base if (q.get("q") or q.get("country")) else " from race_days d"
+    total = count_rows(con, "select count(*)" + cbase + w, params)
+    if sort in ("races", "purse"):
+        data = rows(con, """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name,
+            d.raceday_weather_condition as weather, d.raceday_temperature as temp, c.racecourse_racecourse_id as course_id,
+            c.racecourse_name as course, c.racecourse_location_country as country,
+            (select count(*) from races x where x.races_race_day_id=d.raceday_race_day_id) as races,
+            (select sum(x.races_prize_money_total) from races x where x.races_race_day_id=d.raceday_race_day_id) as purse,
+            %s as top_race_id,
+            coalesce(d.raceday_vip_sold,0)+coalesce(d.raceday_normal_sold,0)+coalesce(d.raceday_standing_sold,0) as crowd,
+            d.raceday_betting_handle as handle""" % TOP_RACE_SQL + base + w +
+                    " order by %s limit %d offset %d" % (order_sql(sort, dr), page_size(), off), params)
+        ids = [r["top_race_id"] for r in data if r["top_race_id"]]
+        tops = {}
+        if ids:
+            for r in con.execute("select races_race_id, races_race_name, races_type_of_race from races where races_race_id in (%s)" % ",".join("?" * len(ids)), ids):
+                tops[r[0]] = (r[1], r[2])
+        for r in data:
+            r["top_race_name"], r["top_grade"] = tops.get(r["top_race_id"], (None, None))
+    else:
+        ord_expr = ("d.raceday_date asc" if (sort == "d.raceday_date" and dr == "asc" and when in ("past", "upcoming")) else order_sql(sort, dr))
+        data = rows(con, """select d.raceday_race_day_id as id, d.raceday_date as date, d.raceday_raceseries_name as name,
+            d.raceday_weather_condition as weather, d.raceday_temperature as temp, c.racecourse_racecourse_id as course_id,
+            c.racecourse_name as course, c.racecourse_location_country as country,
+            coalesce(d.raceday_vip_sold,0)+coalesce(d.raceday_normal_sold,0)+coalesce(d.raceday_standing_sold,0) as crowd,
+            d.raceday_betting_handle as handle""" + base + w +
+                    " order by %s limit %d offset %d" % (ord_expr, page_size(), off), params)
+        dids = [r["id"] for r in data]
+        day_agg = {}
+        grade_ord = {"G1": 1, "G2": 2, "G3": 3, "listed": 4}
+        for k in range(0, len(dids), 900):
+            part = dids[k:k + 900]
+            for did_, rid_, rname_, rtype_, purse_ in con.execute(
+                    "select races_race_day_id, races_race_id, races_race_name, races_type_of_race, races_prize_money_total from races where races_race_day_id in (%s)"
+                    % ",".join("?" * len(part)), part):
+                a = day_agg.get(did_)
+                if a is None:
+                    a = [0, None, None]
+                    day_agg[did_] = a
+                a[0] += 1
+                if purse_ is not None:
+                    a[1] = (a[1] or 0) + purse_
+                go = grade_ord.get(rtype_)
+                if go is not None:
+                    cand = (go, -(purse_ or 0), rid_, rname_, rtype_)
+                    if a[2] is None or cand[:2] < a[2][:2]:
+                        a[2] = cand
+        for r in data:
+            a = day_agg.get(r["id"])
+            if a:
+                r["races"], r["purse"] = a[0], a[1]
+                top = a[2]
+                r["top_race_id"], r["top_race_name"], r["top_grade"] = (top[2], top[3], top[4]) if top else (None, None, None)
+            else:
+                r["races"], r["purse"], r["top_race_id"], r["top_race_name"], r["top_grade"] = 0, None, None, None, None
     countries = [x[0] for x in con.execute("select distinct racecourse_location_country from racecourses where racecourse_location_country is not null order by 1")]
     return {"total": total, "page": page, "page_size": page_size(), "rows": data, "countries": countries}
 
@@ -9262,32 +10912,58 @@ def api_meeting(con, mid):
         x.races_prize_money_total as purse, x.races_gender_restriction as sex, x.races_max_participants as max_runners
         from races x where x.races_race_day_id=? order by x.races_race_date_time, x.races_race_number""", (mid,))
     add_race_codes(con, races)
+    rids = [r["race_id"] for r in races]
+    res_by_r, sec_by_r, ent_by_r = {}, {}, {}
+    if rids:
+        mk = ",".join("?" * len(rids))
+        for rr in rows(con, """select r.race_result_race_id as _rid, r.race_result_rank as rank, r.race_result_time as time, r.race_result_cash_received as prize,
+                r.race_result_win_odds as odds, r.race_result_starting_position as gate, r.race_result_rating as rating,
+                r.race_result_horse_id as horse_id, h.horse_name as horse, h.horse_gender as gender, h.horse_birth_date as birth,
+                h.horse_color as color, r.race_result_person_jockey_id as jockey_id, j.person_full_name as jockey,
+                r.race_result_trainer_id as trainer_id, t.person_full_name as trainer, r.race_result_running_style as style,
+                r.race_result_stable_id as stable_id, s.stable_name as stable
+                from race_results r left join horses h on h.horse_horse_id=r.race_result_horse_id
+                left join persons j on j.person_person_id=r.race_result_person_jockey_id
+                left join persons t on t.person_person_id=r.race_result_trainer_id
+                left join stables s on s.stable_stable_id=r.race_result_stable_id
+                where r.race_result_race_id in (%s) order by r.race_result_race_id, r.race_result_rank""" % mk, rids):
+            res_by_r.setdefault(rr.pop("_rid"), []).append(rr)
+        with_res = [rid_ for rid_ in rids if rid_ in res_by_r]
+        if with_res and has_table(con, "hrmv_sectionals"):
+            wmk = ",".join("?" * len(with_res))
+            for sr in rows(con, """select s.*, h.horse_name as horse, r.race_result_rank as rank, r.race_result_starting_position as gate
+                    from hrmv_sectionals s left join horses h on h.horse_horse_id=s.horse_id
+                    left join race_results r on r.race_result_race_id=s.race_id and r.race_result_horse_id=s.horse_id
+                    where s.race_id in (%s) order by s.race_id, coalesce(r.race_result_rank, s.r5)""" % wmk, with_res):
+                sec_by_r.setdefault(sr["race_id"], []).append(sr)
+        no_res = [rid_ for rid_ in rids if rid_ not in res_by_r]
+        if no_res and has_table(con, "race_participants"):
+            nmk = ",".join("?" * len(no_res))
+            for ep in rows(con, """select p.race_participant_race_id as _rid, p.race_participant_starting_position as gate, p.race_participant_horse_id as horse_id,
+                    h.horse_name as horse, h.horse_gender as gender, h.horse_birth_date as birth, h.horse_international_rating as rating,
+                    h.horse_form as form, p.race_participant_person_jockey_id as jockey_id, j.person_full_name as jockey,
+                    h.horse_color as color, h.horse_trainer_id as trainer_id, t.person_full_name as trainer,
+                    p.race_participant_stable_id as stable_id, s.stable_name as stable
+                    from race_participants p left join horses h on h.horse_horse_id=p.race_participant_horse_id
+                    left join persons j on j.person_person_id=p.race_participant_person_jockey_id
+                    left join persons t on t.person_person_id=h.horse_trainer_id
+                    left join stables s on s.stable_stable_id=p.race_participant_stable_id
+                    where p.race_participant_race_id in (%s) order by p.race_participant_race_id, p.race_participant_starting_position""" % nmk, no_res):
+                ent_by_r.setdefault(ep.pop("_rid"), []).append(ep)
+    form_batches = {}
+    has_part = has_table(con, "race_participants")
     for r in races:
-        r["results"] = rows(con, """select r.race_result_rank as rank, r.race_result_time as time, r.race_result_cash_received as prize,
-            r.race_result_win_odds as odds, r.race_result_starting_position as gate, r.race_result_rating as rating,
-            r.race_result_horse_id as horse_id, h.horse_name as horse, h.horse_gender as gender, h.horse_birth_date as birth,
-            h.horse_color as color, r.race_result_person_jockey_id as jockey_id, j.person_full_name as jockey,
-            r.race_result_trainer_id as trainer_id, t.person_full_name as trainer, r.race_result_running_style as style,
-            r.race_result_stable_id as stable_id, s.stable_name as stable
-            from race_results r left join horses h on h.horse_horse_id=r.race_result_horse_id
-            left join persons j on j.person_person_id=r.race_result_person_jockey_id
-            left join persons t on t.person_person_id=r.race_result_trainer_id
-            left join stables s on s.stable_stable_id=r.race_result_stable_id
-            where r.race_result_race_id=? order by r.race_result_rank""", (r["race_id"],))
-        add_prerace_form(con, r["results"], r["race_time"])
-        r["sectionals"] = race_sectionals(con, r["race_id"]) if r["results"] else []
-        if not r["results"] and has_table(con, "race_participants"):
-            r["entries"] = rows(con, """select p.race_participant_starting_position as gate, p.race_participant_horse_id as horse_id,
-                h.horse_name as horse, h.horse_gender as gender, h.horse_birth_date as birth, h.horse_international_rating as rating,
-                h.horse_form as form, p.race_participant_person_jockey_id as jockey_id, j.person_full_name as jockey,
-                h.horse_color as color, h.horse_trainer_id as trainer_id, t.person_full_name as trainer,
-                p.race_participant_stable_id as stable_id, s.stable_name as stable
-                from race_participants p left join horses h on h.horse_horse_id=p.race_participant_horse_id
-                left join persons j on j.person_person_id=p.race_participant_person_jockey_id
-                left join persons t on t.person_person_id=h.horse_trainer_id
-                left join stables s on s.stable_stable_id=p.race_participant_stable_id
-                where p.race_participant_race_id=? order by p.race_participant_starting_position""", (r["race_id"],))
-            add_prerace_form(con, r["entries"], r["race_time"])
+        rid_ = r["race_id"]
+        w_key = ((r["race_time"] or META.get("game_date") or time.time()) // 86400) * 86400
+        r["results"] = res_by_r.get(rid_, [])
+        r["sectionals"] = sec_by_r.get(rid_, []) if r["results"] else []
+        if r["results"]:
+            form_batches.setdefault(w_key, []).extend(r["results"])
+        elif has_part:
+            r["entries"] = ent_by_r.get(rid_, [])
+            form_batches.setdefault(w_key, []).extend(r["entries"])
+    for w_key, batch in form_batches.items():
+        add_prerace_form(con, batch, w_key)
     out["races"] = races
     nb = one(con, """select d.raceday_race_day_id as id, d.raceday_date as date from race_days d where d.raceday_racecourse_id=? and d.raceday_date<?
         order by d.raceday_date desc limit 1""", (day["raceday_racecourse_id"], day["raceday_date"]))
@@ -9301,13 +10977,16 @@ SR_SORTS = {"date": "r.race_result_date", "rank": "r.race_result_rank", "prize":
             "horse": "h.horse_name", "race": "x.races_race_name", "distance": "x.races_distance", "jockey": "j.person_full_name"}
 
 
-def stable_races_query(con, q):
+def stable_races_query(con, q, with_runners=True):
     sid = to_int(q.get("stable"))
     where, params = ["r.race_result_stable_id=?"], [sid]
+    need_h = need_x = False
     if q.get("q"):
         where.append("(h.horse_name like ? or x.races_race_name like ?)"); params += ["%" + q["q"] + "%"] * 2
+        need_h = need_x = True
     if q.get("type"):
         where.append("x.races_type_of_race=?"); params.append(q["type"])
+        need_x = True
     if q.get("result") == "wins":
         where.append("r.race_result_rank=1")
     elif q.get("result") == "placed":
@@ -9321,15 +11000,17 @@ def stable_races_query(con, q):
         left join race_days d on d.raceday_race_day_id=x.races_race_day_id
         left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
         left join persons j on j.person_person_id=r.race_result_person_jockey_id"""
+    cbase = " from race_results r" + (" left join horses h on h.horse_horse_id=r.race_result_horse_id" if need_h else "") + \
+        (" left join races x on x.races_race_id=r.race_result_race_id and r.race_result_race_id>0" if need_x else "")
     w = " where " + " and ".join(where)
+    run_col = ", (select count(*) from race_results rr where rr.race_result_race_id=r.race_result_race_id and r.race_result_race_id>0) as runners" if with_runners else ""
     sel = """select r.race_result_date as date, r.race_result_rank as rank, r.race_result_time as time, r.race_result_cash_received as prize,
         r.race_result_win_odds as odds, r.race_result_horse_id as horse_id, h.horse_name as horse, r.race_result_race_id as race_id,
         x.races_race_name as race_name, x.races_type_of_race as race_type, x.races_distance as distance,
         c.racecourse_racecourse_id as course_id, c.racecourse_name as course, d.raceday_race_day_id as meeting_id,
-        r.race_result_person_jockey_id as jockey_id, j.person_full_name as jockey,
-        (select count(*) from race_results rr where rr.race_result_race_id=r.race_result_race_id and r.race_result_race_id>0) as runners"""
+        r.race_result_person_jockey_id as jockey_id, j.person_full_name as jockey%s""" % run_col
     sort, dr = sort_args(q, SR_SORTS, "date")
-    return sel + base + w + " order by %s, r.race_result_id desc" % order_sql(sort, dr), "select count(*)" + base + w, params
+    return sel + base + w + " order by %s, r.race_result_id desc" % order_sql(sort, dr), "select count(*)" + cbase + w, params
 
 
 def api_stable_races(con, sid, q):
@@ -9337,14 +11018,23 @@ def api_stable_races(con, sid, q):
     st = one(con, "select stable_stable_id as id, stable_name as name from stables where stable_stable_id=?", (sid,))
     if not st:
         return None
-    sql, count_sql, params = stable_races_query(con, q)
+    sql, count_sql, params = stable_races_query(con, q, with_runners=False)
     page = max(1, to_int(q.get("page"), 1))
     size = getattr(PAGE_LOCAL, "size", None) or 100
-    total = count_rows(con, count_sql, params)
+    rec = one(con, "select * from hrmv_stable_stats where stable_id=?", (sid,)) if has_table(con, "hrmv_stable_stats") else None
+    unfiltered = not (q.get("q") or q.get("type") or q.get("result") in ("wins", "placed") or to_int(q.get("year")))
+    total = rec["starts"] if (unfiltered and rec is not None and rec.get("starts") is not None) else count_rows(con, count_sql, params)
     data = rows(con, sql + " limit %d offset %d" % (size, (page - 1) * size), params)
+    rids = list({r["race_id"] for r in data if (r.get("race_id") or 0) > 0})
+    rcnt = {}
+    for i in range(0, len(rids), 900):
+        part = rids[i:i + 900]
+        for rid_, cnt_ in con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % ",".join("?" * len(part)), part):
+            rcnt[rid_] = cnt_
+    for r in data:
+        r["runners"] = rcnt.get(r["race_id"], 0) if (r.get("race_id") or 0) > 0 else 0
     years = [r[0] for r in con.execute("""select distinct cast(strftime('%Y', race_result_date, 'unixepoch') as integer) from race_results
         where race_result_stable_id=? order by 1 desc""", (sid,)) if r[0]]
-    rec = one(con, "select * from hrmv_stable_stats where stable_id=?", (sid,)) if has_table(con, "hrmv_stable_stats") else None
     return {"stable": st, "record": rec, "total": total, "page": page, "page_size": size, "rows": data, "years": years}
 
 
@@ -9367,20 +11057,35 @@ def form_digit(rank):
 
 
 def add_prerace_form(con, runners, when):
-    """Add last-5 form, career record and last start (all before `when`) to each runner row."""
+    if not runners:
+        return
     when = when or META.get("game_date") or time.time()
-    when = (when // 86400) * 86400          # results are stored at midnight on race day: only count earlier days
+    when = (when // 86400) * 86400
+    hids = list({r["horse_id"] for r in runners if r.get("horse_id")})
+    by_h = {}
+    for i in range(0, len(hids), 900):
+        part = hids[i:i + 900]
+        for hid_, rk, dt, rid_ in con.execute("""select race_result_horse_id, race_result_rank, race_result_date, race_result_race_id
+                from race_results where race_result_horse_id in (%s) and race_result_date<?
+                order by race_result_date desc, race_result_id desc""" % ",".join("?" * len(part)), part + [when]):
+            by_h.setdefault(hid_, []).append((rk, dt, rid_))
+    last_rids = list({h[0][2] for h in by_h.values() if h and h[0][2]})
+    rcnt = {}
+    for i in range(0, len(last_rids), 900):
+        part = last_rids[i:i + 900]
+        for rid_, cnt_ in con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % ",".join("?" * len(part)), part):
+            rcnt[rid_] = cnt_
     for r in runners:
-        hist = con.execute("""select race_result_rank, race_result_date, race_result_race_id from race_results
-            where race_result_horse_id=? and race_result_date<? order by race_result_date desc, race_result_id desc""", (r["horse_id"], when)).fetchall()
-        ranks = [h[0] for h in hist]
-        r["form"] = "".join(form_digit(x) for x in reversed(ranks[:5])) if ranks else ""
-        r["career"] = rec_str(ranks)
+        hist = by_h.get(r.get("horse_id"))
         if hist:
+            ranks = [h[0] for h in hist]
+            r["form"] = "".join(form_digit(x) for x in reversed(ranks[:5]))
+            r["career"] = rec_str(ranks)
             last = hist[0]
-            n = con.execute("select count(*) from race_results where race_result_race_id=?", (last[2],)).fetchone()[0] if last[2] else None
-            r["last"] = {"rank": last[0], "runners": n, "days": int((when - last[1]) // 86400) if last[1] else None}
+            r["last"] = {"rank": last[0], "runners": rcnt.get(last[2]) if last[2] else None, "days": int((when - last[1]) // 86400) if last[1] else None}
         else:
+            r["form"] = ""
+            r["career"] = [0, 0, 0, 0]
             r["last"] = None
 
 
@@ -9441,15 +11146,22 @@ def api_runner(con, q):
         left join racecourses c on c.racecourse_racecourse_id=d.raceday_racecourse_id
         left join persons j on j.person_person_id=r.race_result_person_jockey_id
         where r.race_result_horse_id=? and r.race_result_date<? order by r.race_result_date desc, r.race_result_id desc""" % surf_case, (hid, when))
-    # first three home + field size + winner's time for the last starts shown
-    for r in runs[:30]:
-        if r["race_id"]:
-            top = con.execute("""select r.race_result_rank, h.horse_name, r.race_result_horse_id, r.race_result_time from race_results r
-                left join horses h on h.horse_horse_id=r.race_result_horse_id where r.race_result_race_id=? and r.race_result_rank<=3
-                order by r.race_result_rank""", (r["race_id"],)).fetchall()
-            r["top3"] = [{"rank": t[0], "name": t[1], "id": t[2]} for t in top]
-            r["winner_time"] = top[0][3] if top else None
-            r["runners"] = con.execute("select count(*) from race_results where race_result_race_id=?", (r["race_id"],)).fetchone()[0]
+    top_rids = list({r["race_id"] for r in runs[:30] if r.get("race_id")})
+    if top_rids:
+        tmk = ",".join("?" * len(top_rids))
+        top_by_r = {}
+        for rid_, rk_, nm_, hid_, tm_ in con.execute("""select r.race_result_race_id, r.race_result_rank, h.horse_name, r.race_result_horse_id, r.race_result_time
+                from race_results r left join horses h on h.horse_horse_id=r.race_result_horse_id
+                where r.race_result_race_id in (%s) and r.race_result_rank<=3 order by r.race_result_race_id, r.race_result_rank""" % tmk, top_rids):
+            top_by_r.setdefault(rid_, []).append((rk_, nm_, hid_, tm_))
+        rcnt_r = dict(con.execute("select race_result_race_id, count(*) from race_results where race_result_race_id in (%s) group by 1" % tmk, top_rids).fetchall())
+        for r in runs[:30]:
+            rid_ = r.get("race_id")
+            if rid_:
+                top = top_by_r.get(rid_, ())
+                r["top3"] = [{"rank": t[0], "name": t[1], "id": t[2]} for t in top]
+                r["winner_time"] = top[0][3] if top else None
+                r["runners"] = rcnt_r.get(rid_, 0)
     # days since previous run and preparation run number (1st up, 2nd up...)
     chron = list(reversed(runs))
     prep = 0
@@ -9481,30 +11193,33 @@ def api_runner(con, q):
     }
 
     def pct_rec(sql, params):
-        rr = [x[0] for x in con.execute(sql, params).fetchall()]
-        n = len(rr)
-        return {"n": n, "w": sum(1 for x in rr if x == 1), "p": sum(1 for x in rr if x and x <= 3)}
+        n, w, p = con.execute(sql, params).fetchone()
+        return {"n": n or 0, "w": w or 0, "p": p or 0}
 
+    zero_rec = {"n": 0, "w": 0, "p": 0}
+    agg = "count(*), sum(race_result_rank=1), sum(race_result_rank is not null and race_result_rank!=0 and race_result_rank<=3)"
     jockey = None
     if jockey_id:
         jn = con.execute("select person_full_name from persons where person_person_id=?", (jockey_id,)).fetchone()
         last50 = [x[0] for x in con.execute("""select race_result_rank from race_results where race_result_person_jockey_id=? and race_result_date<?
             order by race_result_date desc limit 50""", (jockey_id, when)).fetchall()]
         jockey = {"id": jockey_id, "name": jn[0] if jn else None, "last50": rec_str(last50),
-                  "track": pct_rec("""select r.race_result_rank from race_results r where r.race_result_person_jockey_id=? and r.race_result_date<?
-                        and r.race_result_racecourse_id=?""", (jockey_id, when, race["course_id"])),
-                  "distance": pct_rec("""select r.race_result_rank from race_results r join races x on x.races_race_id=r.race_result_race_id
-                        where r.race_result_person_jockey_id=? and r.race_result_date<? and abs(x.races_distance-?)<=50""", (jockey_id, when, race["distance"] or 0))}
+                  "track": pct_rec("select %s from race_results where race_result_person_jockey_id=? and race_result_date<? and race_result_racecourse_id=?" % agg,
+                                   (jockey_id, when, race["course_id"])) if race["course_id"] is not None else dict(zero_rec),
+                  "distance": pct_rec("""select count(*), sum(r.race_result_rank=1), sum(r.race_result_rank is not null and r.race_result_rank!=0 and r.race_result_rank<=3)
+                        from race_results r join races x on x.races_race_id=r.race_result_race_id
+                        where r.race_result_person_jockey_id=? and r.race_result_date<? and abs(x.races_distance-?)<=50""",
+                                      (jockey_id, when, race["distance"])) if race["distance"] is not None else dict(zero_rec)}
     trainer = None
     if trainer_id:
         tn = con.execute("select person_full_name from persons where person_person_id=?", (trainer_id,)).fetchone()
         trainer = {"id": trainer_id, "name": tn[0] if tn else None,
-                   "last100": pct_rec("""select race_result_rank from race_results where race_result_trainer_id=? and race_result_date<?
-                        order by race_result_date desc limit 100""", (trainer_id, when)),
-                   "track": pct_rec("""select race_result_rank from race_results where race_result_trainer_id=? and race_result_date<?
-                        and race_result_racecourse_id=?""", (trainer_id, when, race["course_id"])),
-                   "jockey": pct_rec("""select race_result_rank from race_results where race_result_trainer_id=? and race_result_date<?
-                        and race_result_person_jockey_id=?""", (trainer_id, when, jockey_id or -1))}
+                   "last100": pct_rec("select %s from (select race_result_rank from race_results where race_result_trainer_id=? and race_result_date<? order by race_result_date desc limit 100)" % agg,
+                                      (trainer_id, when)),
+                   "track": pct_rec("select %s from race_results where race_result_trainer_id=? and race_result_date<? and race_result_racecourse_id=?" % agg,
+                                    (trainer_id, when, race["course_id"])) if race["course_id"] is not None else dict(zero_rec),
+                   "jockey": pct_rec("select %s from race_results where race_result_trainer_id=? and race_result_date<? and race_result_person_jockey_id=?" % agg,
+                                     (trainer_id, when, jockey_id)) if jockey_id else dict(zero_rec)}
     styles = {"Leader": h["sf"] or 0, "On pace": h["sp"] or 0, "Midfield": h["sm"] or 0, "Backmarker": h["sb"] or 0}
     settle = max(styles, key=styles.get) if any(styles.values()) else None
     recent_styles = [r["style"] for r in runs[:6] if r["style"]]
@@ -9537,8 +11252,30 @@ class ListCursor:
         self.rows, self.cols = rows, cols
 
     def __iter__(self):
+        cols = self.cols
+        dumps = json.dumps
         for r in self.rows:
-            yield [r.get(c) if not isinstance(r.get(c), (list, dict)) else json.dumps(r.get(c), default=str) for c in self.cols]
+            get = r.get
+            out = []
+            for c in cols:
+                v = get(c)
+                out.append(dumps(v, default=str, separators=(",", ":"), ensure_ascii=False) if isinstance(v, (list, dict)) else v)
+            yield out
+
+
+def _rank_stream(cur):
+    prev_v = None
+    prev_rk = 0
+    for idx, row in enumerate(cur, 1):
+        v = row[-1]
+        if v is None:
+            rk = idx
+        elif idx == 1 or v != prev_v:
+            prev_v = v
+            prev_rk = rk = idx
+        else:
+            rk = prev_rk
+        yield row[:-1] + (rk,)
 
 
 def export_rows(con, which, q):
@@ -9547,7 +11284,10 @@ def export_rows(con, which, q):
         if not has_table(con, name):
             raise ValueError("No such table.")
         cols, w, params, order = raw_where(con, name, q)
-        return cols, con.execute("select * from %s%s%s" % (qident(name), w, order), params)
+        cur = con.cursor()
+        cur.row_factory = None
+        cur.execute("select * from %s%s%s" % (qident(name), w, order), params)
+        return cols, cur
     if which.startswith("list:"):
         PAGE_LOCAL.size = 1000000
         try:
@@ -9555,7 +11295,7 @@ def export_rows(con, which, q):
         finally:
             PAGE_LOCAL.size = None
         rows_ = d.get("rows") or []
-        for r in rows_:          # the rank in the sorted column is called "rank" in the spreadsheet (16.7.14)
+        for r in rows_:
             if "_rank" in r:
                 r["rank"] = r.pop("_rank")
         cols = []
@@ -9564,85 +11304,106 @@ def export_rows(con, which, q):
                 if k not in cols:
                     cols.append(k)
         return cols, ListCursor(rows_, cols)
+    stream_rank = False
     if which == "pedigrees":
         _, sql, _, params = pedigree_query(con, q)
     else:
-        sql, _, params = EXPORTS[which](con, q)
-    cur = con.execute(sql, params)
-    # the Stable table's rank in the sorted column is called "rank" in the spreadsheet (16.7.11)
-    return [("rank" if d[0] == "_rank" else d[0]) for d in cur.description], cur
+        res = EXPORTS[which](con, q)
+        if len(res) == 4:
+            sql, _, params, stream_rank = res
+        else:
+            sql, _, params = res
+    cur = con.cursor()
+    cur.row_factory = None
+    cur.execute(sql, params)
+    cols = [("rank" if d[0] == "_rank" else d[0]) for d in cur.description]
+    return cols, (_rank_stream(cur) if stream_rank else cur)
 
 
 # --------------------------------------------------------------------------- HTTP
 
+EXACT_ROUTES = {
+    "/api/home": lambda con, m, q: api_home(con, q),
+    "/api/search": lambda con, m, q: api_search(con, q),
+    "/api/horses": lambda con, m, q: api_horses(con, q),
+    "/api/races": lambda con, m, q: api_races(con, q),
+    "/api/stables": lambda con, m, q: api_stables(con, q),
+    "/api/auctions": lambda con, m, q: api_auctions(con, q),
+    "/api/auction_houses": lambda con, m, q: api_auction_houses(con, q),
+    "/api/assets": lambda con, m, q: api_assets(con, q),
+    "/api/alerts": lambda con, m, q: api_alerts(con),
+    "/api/concepts": lambda con, m, q: api_concepts(con, q),
+    "/api/qualifying": lambda con, m, q: api_qualifying(con, q),
+    "/api/notes": lambda con, m, q: notes_detail(con) if q.get("detail") else notes_load(),
+    "/api/people_overview": lambda con, m, q: api_people_overview(con, q),
+    "/api/people": lambda con, m, q: api_people(con, q),
+    "/api/careers": lambda con, m, q: api_careers(con, q),
+    "/api/courses": lambda con, m, q: api_courses(con, q),
+    "/api/tables": lambda con, m, q: api_tables(con, q),
+    "/api/custom_table": lambda con, m, q: ct_run(con, json.loads(q.get("def") or "{}"), q),
+    "/api/horse_table": lambda con, m, q: api_horse_table(con, q),
+    "/api/stable_table": lambda con, m, q: api_stable_table(con, q),
+    "/api/stable_rankings": lambda con, m, q: api_stable_rankings(con, q),
+    "/api/pedigrees": lambda con, m, q: api_pedigrees(con, q),
+    "/api/foal_sim": lambda con, m, q: api_foal_sim(con, q),
+    "/api/bloodlines": lambda con, m, q: api_bloodlines(con, q),
+    "/api/foal_sim_coi": lambda con, m, q: api_foal_sim_coi(con, q),
+    "/api/meetings": lambda con, m, q: api_meetings(con, q),
+    "/api/runner": lambda con, m, q: api_runner(con, q),
+    "/api/awards": lambda con, m, q: api_awards(con, q),
+    "/api/news": lambda con, m, q: api_news(con, q),
+    "/api/news_stats": lambda con, m, q: api_news_stats(con, q),
+    "/api/news_follow": lambda con, m, q: api_news_follow(con, q),
+    "/api/news_sires": lambda con, m, q: api_news_sires(con, q),
+}
+
 ROUTES = [
-    (re.compile(r"^/api/home$"), lambda con, m, q: api_home(con, q)),
-    (re.compile(r"^/api/search$"), lambda con, m, q: api_search(con, q)),
-    (re.compile(r"^/api/horses$"), lambda con, m, q: api_horses(con, q)),
+    (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
     (re.compile(r"^/api/horse/(-?\d+)$"), lambda con, m, q: api_horse(con, int(m.group(1)))),
-    (re.compile(r"^/api/races$"), lambda con, m, q: api_races(con, q)),
     (re.compile(r"^/api/race/(-?\d+)$"), lambda con, m, q: api_race(con, int(m.group(1)))),
-    (re.compile(r"^/api/stables$"), lambda con, m, q: api_stables(con, q)),
     (re.compile(r"^/api/stable/(-?\d+)$"), lambda con, m, q: api_stable(con, int(m.group(1)))),
+    (re.compile(r"^/api/person/(-?\d+)$"), lambda con, m, q: api_person(con, int(m.group(1)))),
+    (re.compile(r"^/api/course/(-?\d+)$"), lambda con, m, q: api_course(con, int(m.group(1)))),
+    (re.compile(r"^/api/meeting/(-?\d+)$"), lambda con, m, q: api_meeting(con, int(m.group(1)))),
+    (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/coi/(-?\d+)$"), lambda con, m, q: api_coi(con, int(m.group(1)), q)),
     (re.compile(r"^/api/stable_finance/(-?\d+)$"), lambda con, m, q: api_stable_finance(con, int(m.group(1)), q)),
     (re.compile(r"^/api/stable_horse_money/(-?\d+)$"), lambda con, m, q: api_stable_horse_money(con, int(m.group(1)), q)),
     (re.compile(r"^/api/stable_awards/(-?\d+)$"), lambda con, m, q: api_stable_awards(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/stable_horses/(-?\d+)$"), lambda con, m, q: api_stable_horses(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/stable_races/(-?\d+)$"), lambda con, m, q: api_stable_races(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/stable_breeding/(-?\d+)$"), lambda con, m, q: api_stable_breeding(con, int(m.group(1)))),
+    (re.compile(r"^/api/stable_more/(-?\d+)$"), lambda con, m, q: api_stable_more(con, int(m.group(1)))),
+    (re.compile(r"^/api/stable_courses/(-?\d+)$"), lambda con, m, q: api_stable_courses(con, int(m.group(1)))),
+    (re.compile(r"^/api/stable_auctions/(-?\d+)$"), lambda con, m, q: api_stable_auctions(con, int(m.group(1)))),
+    (re.compile(r"^/api/stable_shares/(-?\d+)$"), lambda con, m, q: api_stable_shares(con, int(m.group(1)))),
     (re.compile(r"^/api/awards_of/(horse|person)/(-?\d+)$"), lambda con, m, q: api_awards_of(con, m.group(1), int(m.group(2)))),
     (re.compile(r"^/api/family/(-?\d+)$"), lambda con, m, q: api_family(con, int(m.group(1)))),
     (re.compile(r"^/api/dynasty/(-?\d+)$"), lambda con, m, q: api_dynasty(con, int(m.group(1)))),
     (re.compile(r"^/api/lifespans/(-?\d+)$"), lambda con, m, q: api_lifespans(con, int(m.group(1)))),
     (re.compile(r"^/api/horse_more/(-?\d+)$"), lambda con, m, q: api_horse_more(con, int(m.group(1)))),
     (re.compile(r"^/api/horse_trials/(-?\d+)$"), lambda con, m, q: api_horse_trials(con, int(m.group(1)))),
+    (re.compile(r"^/api/horse_fans/(-?\d+)$"), lambda con, m, q: api_horse_fans(con, int(m.group(1)))),
     (re.compile(r"^/api/course_trials/(-?\d+)$"), lambda con, m, q: api_course_trials(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/auctions$"), lambda con, m, q: api_auctions(con, q)),
+    (re.compile(r"^/api/course_finances/(-?\d+)$"), lambda con, m, q: api_course_finances(con, int(m.group(1)))),
+    (re.compile(r"^/api/jockey_season/(-?\d+)$"), lambda con, m, q: api_jockey_season(con, int(m.group(1)), q)),
+    (re.compile(r"^/api/concept/(-?\d+)$"), lambda con, m, q: api_concept(con, int(m.group(1)), q)),
     (re.compile(r"^/api/auction/(-?\d+)$"), lambda con, m, q: api_auction(con, int(m.group(1)))),
-    (re.compile(r"^/api/auction_houses$"), lambda con, m, q: api_auction_houses(con, q)),
     (re.compile(r"^/api/auction_house/(-?\d+)$"), lambda con, m, q: api_auction_house(con, int(m.group(1)))),
     (re.compile(r"^/api/auction_house_finances/(-?\d+)$"), lambda con, m, q: api_auction_house_finances(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_auctions/(-?\d+)$"), lambda con, m, q: api_stable_auctions(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_shares/(-?\d+)$"), lambda con, m, q: api_stable_shares(con, int(m.group(1)))),
-    (re.compile(r"^/api/assets$"), lambda con, m, q: api_assets(con, q)),
-    (re.compile(r"^/api/stable_more/(-?\d+)$"), lambda con, m, q: api_stable_more(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_breeding/(-?\d+)$"), lambda con, m, q: api_stable_breeding(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_horses/(-?\d+)$"), lambda con, m, q: api_stable_horses(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/jockey_season/(-?\d+)$"), lambda con, m, q: api_jockey_season(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/alerts$"), lambda con, m, q: api_alerts(con)),
-    (re.compile(r"^/api/concepts$"), lambda con, m, q: api_concepts(con, q)),
-    (re.compile(r"^/api/concept/(-?\d+)$"), lambda con, m, q: api_concept(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/qualifying$"), lambda con, m, q: api_qualifying(con, q)),
-    (re.compile(r"^/api/horse_fans/(-?\d+)$"), lambda con, m, q: api_horse_fans(con, int(m.group(1)))),
-    (re.compile(r"^/api/notes$"), lambda con, m, q: notes_detail(con) if q.get("detail") else notes_load()),
-    (re.compile(r"^/api/people_overview$"), lambda con, m, q: api_people_overview(con, q)),
-    (re.compile(r"^/api/people$"), lambda con, m, q: api_people(con, q)),
-    (re.compile(r"^/api/careers$"), lambda con, m, q: api_careers(con, q)),
-    (re.compile(r"^/api/person/(-?\d+)$"), lambda con, m, q: api_person(con, int(m.group(1)))),
-    (re.compile(r"^/api/courses$"), lambda con, m, q: api_courses(con, q)),
-    (re.compile(r"^/api/course/(-?\d+)$"), lambda con, m, q: api_course(con, int(m.group(1)))),
-    (re.compile(r"^/api/course_finances/(-?\d+)$"), lambda con, m, q: api_course_finances(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_courses/(-?\d+)$"), lambda con, m, q: api_stable_courses(con, int(m.group(1)))),
-    (re.compile(r"^/api/tables$"), lambda con, m, q: api_tables(con, q)),
-    (re.compile(r"^/api/custom_table$"), lambda con, m, q: ct_run(con, json.loads(q.get("def") or "{}"), q)),
-    (re.compile(r"^/api/horse_table$"), lambda con, m, q: api_horse_table(con, q)),
-    (re.compile(r"^/api/stable_table$"), lambda con, m, q: api_stable_table(con, q)),
-    (re.compile(r"^/api/stable_rankings$"), lambda con, m, q: api_stable_rankings(con, q)),
-    (re.compile(r"^/api/pedigrees$"), lambda con, m, q: api_pedigrees(con, q)),
-    (re.compile(r"^/api/pedigree/(-?\d+)$"), lambda con, m, q: api_pedigree(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/coi/(-?\d+)$"), lambda con, m, q: api_coi(con, int(m.group(1)), q)),
-    (re.compile(r"^/api/foal_sim$"), lambda con, m, q: api_foal_sim(con, q)),
-    (re.compile(r"^/api/bloodlines$"), lambda con, m, q: api_bloodlines(con, q)),
-    (re.compile(r"^/api/foal_sim_coi$"), lambda con, m, q: api_foal_sim_coi(con, q)),
-    (re.compile(r"^/api/meetings$"), lambda con, m, q: api_meetings(con, q)),
-    (re.compile(r"^/api/runner$"), lambda con, m, q: api_runner(con, q)),
-    (re.compile(r"^/api/meeting/(-?\d+)$"), lambda con, m, q: api_meeting(con, int(m.group(1)))),
-    (re.compile(r"^/api/stable_races/(-?\d+)$"), lambda con, m, q: api_stable_races(con, int(m.group(1)), q)),
     (re.compile(r"^/api/table/([A-Za-z0-9_]+)$"), lambda con, m, q: api_table(con, m.group(1), q)),
-    (re.compile(r"^/api/awards$"), lambda con, m, q: api_awards(con, q)),
-    (re.compile(r"^/api/news$"), lambda con, m, q: api_news(con, q)),
-    (re.compile(r"^/api/news_stats$"), lambda con, m, q: api_news_stats(con, q)),
-    (re.compile(r"^/api/news_follow$"), lambda con, m, q: api_news_follow(con, q)),
-    (re.compile(r"^/api/news_sires$"), lambda con, m, q: api_news_sires(con, q)),
-    (re.compile(r"^/api/card/(horse|person|stable|race|course)/(-?\d+)$"), lambda con, m, q: api_card(con, m.group(1), int(m.group(2)))),
 ]
+
+
+def match_route(path):
+    fn = EXACT_ROUTES.get(path)
+    if fn is not None:
+        return fn, None
+    for rx, rfn in ROUTES:
+        m = rx.match(path)
+        if m:
+            return rfn, m
+    return None
 
 MIME = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
@@ -9679,22 +11440,16 @@ def fan_label(band):
 
 def fan_rankings(con):
     """Fans of every living horse, most first (for a horse's world rank by fans). Kept for the loaded save."""
-    k = (DB_GEN, "fans")
-    if k not in FAN_CACHE:
-        for x in [x for x in FAN_CACHE if x[0] != DB_GEN]:
-            FAN_CACHE.pop(x, None)
+    def load():
         hc = set(columns(con, "horses"))
-        FAN_CACHE[k] = sorted(r[0] for r in con.execute("select horse_fame_calculated from horses where horse_deceased_date is null and horse_fame_calculated > 0")) \
-            if "horse_fame_calculated" in hc else []
-    return FAN_CACHE[k]
+        return (sorted(r[0] for r in con.execute("select horse_fame_calculated from horses where horse_deceased_date is null and horse_fame_calculated > 0"))
+                if "horse_fame_calculated" in hc else [])
+    return gen_cache_get("fan_rankings", load)
 
 
 def fan_inbox(con):
     """Your inbox's fan and merchandise messages, by horse: {horse: [{date, kind, subject, fans, rank, payout, cost}]}."""
-    k = (DB_GEN, "inbox")
-    if k not in FAN_CACHE:
-        for x in [x for x in FAN_CACHE if x[0] != DB_GEN]:
-            FAN_CACHE.pop(x, None)
+    def load():
         out = {}
         if has_table(con, "inbox"):
             ic = set(columns(con, "inbox"))
@@ -9713,8 +11468,12 @@ def fan_inbox(con):
                 out.setdefault(hid, []).append({"date": d, "kind": FAN_INBOX[t], "subject": subj, "fans": h1.get("fans"), "rank": to_int(h1.get("rank"), None),
                                                 "payout": o.get("payout_raw"), "cost": h1.get("bus_cost_raw") if t == 303 else None,
                                                 "replied": bool(replied)})
-        FAN_CACHE[k] = out
-    return FAN_CACHE[k]
+        return out
+    return gen_cache_get("fan_inbox", load)
+
+
+def fan_merch_ids(con):
+    return gen_cache_get("fan_merch", lambda: {i for i, ms in fan_inbox(con).items() if any(m["kind"] == "merch" for m in ms)})
 
 
 def fan_rank(con, fans, died=None):
@@ -9731,25 +11490,29 @@ def horse_auto(con, ids):
     out = {}
     if not ids:
         return out
-    if len(ids) > 500:      # a whole-list export: SQLite takes only so many ? at once
-        for i in range(0, len(ids), 500):
-            out.update(horse_auto(con, ids[i:i + 500]))
-        return out
     hc = set(columns(con, "horses"))
+    has_fame = "horse_fame_calculated" in hc
+    band_col = "horse_fan_band_notified" if "horse_fan_band_notified" in hc else "0"
+    has_sp = has_table(con, "horse_sponsors")
     gd = META.get("game_date") or time.time()
-    mk = ",".join("?" * len(ids))
-    if "horse_fame_calculated" in hc:
-        for i, f, b, died in con.execute("select horse_horse_id, horse_fame_calculated, %s, horse_deceased_date from horses where horse_horse_id in (%s)"
-                                         % ("horse_fan_band_notified" if "horse_fan_band_notified" in hc else "0", mk), ids):
-            out[i] = {"fans": f, "band": b or 0, "level": fan_label(b or 0), "rank": fan_rank(con, f, died) if b else None, "died": bool(died)}
-    if has_table(con, "horse_sponsors"):
-        for i, brand, pay in con.execute("""select sponsor_horse_id, sponsor_brand_name, sponsor_monthly_payment from horse_sponsors where sponsor_horse_id in (%s)
-                and sponsor_contract_start_date<=? and (sponsor_contract_end_date is null or sponsor_contract_end_date>?)""" % mk, ids + [gd, gd]):
-            out.setdefault(i, {}).update(sponsor=brand, pay=pay)
-    inbox = fan_inbox(con)
-    for i in ids:
-        if any(m["kind"] == "merch" for m in inbox.get(i, [])):
-            out.setdefault(i, {})["merch"] = True
+    ranks = fan_rankings(con) if has_fame else []
+    n_ranks = len(ranks)
+    merch = fan_merch_ids(con)
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        mk = ",".join("?" * len(chunk))
+        if has_fame:
+            for i, f, b, died in con.execute(
+                    "select horse_horse_id, horse_fame_calculated, %s, horse_deceased_date from horses where horse_horse_id in (%s)" % (band_col, mk), chunk):
+                rk = (n_ranks - bisect.bisect_right(ranks, f) + 1) if (b and not died and f and n_ranks) else None
+                out[i] = {"fans": f, "band": b or 0, "level": fan_label(b or 0), "rank": rk, "died": bool(died)}
+        if has_sp:
+            for i, brand, pay in con.execute("""select sponsor_horse_id, sponsor_brand_name, sponsor_monthly_payment from horse_sponsors where sponsor_horse_id in (%s)
+                    and sponsor_contract_start_date<=? and (sponsor_contract_end_date is null or sponsor_contract_end_date>?)""" % mk, chunk + [gd, gd]):
+                out.setdefault(i, {}).update(sponsor=brand, pay=pay)
+        for i in chunk:
+            if i in merch:
+                out.setdefault(i, {})["merch"] = True
     return out
 
 
@@ -9760,9 +11523,9 @@ def auto_filter(con, tag, where, col="h.horse_horse_id"):
         where.append("%s in (select sponsor_horse_id from horse_sponsors where sponsor_contract_start_date<=%r and (sponsor_contract_end_date is null or sponsor_contract_end_date>%r))" % (col, gd, gd))
     elif tag in ("auto:website", "auto:club", "auto:trips", "auto:superfans") and "horse_fan_band_notified" in columns(con, "horses"):
         top = {"auto:website": 100, "auto:club": 50, "auto:trips": 20, "auto:superfans": 10}[tag]
-        where.append("coalesce(h.horse_fan_band_notified,0) between 1 and %d" % top)
+        where.append("h.horse_fan_band_notified between 1 and %d" % top)
     elif tag == "auto:merch":
-        ids = [i for i, ms in fan_inbox(con).items() if any(m["kind"] == "merch" for m in ms)]
+        ids = sorted(fan_merch_ids(con))
         where.append("%s in (%s)" % (col, ",".join(map(str, ids))) if ids else "0=1")
     else:
         where.append("0=1")
@@ -9804,8 +11567,20 @@ def notes_path():
     return os.path.join(slot_dir(ACTIVE["id"]), "notes.json") if ACTIVE["id"] else None
 
 
+NOTES_CACHE = {"key": None, "data": None}
+
+
 def notes_load():
     p = notes_path()
+    sig = None
+    if p:
+        try:
+            st = os.stat(p)
+            sig = (p, NOTES_REV[0], st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = (p, NOTES_REV[0], None, None)
+    if sig is not None and NOTES_CACHE["key"] == sig:
+        return NOTES_CACHE["data"]
     d = read_json(p, None) if p else None
     if not isinstance(d, dict):
         d = {}
@@ -9813,7 +11588,6 @@ def notes_load():
         d["tags"] = [dict(t) for t in TAG_PRESETS]
     if not isinstance(d.get("items"), dict):
         d["items"] = {}
-    # each horse keeps a log of notes; the single note box of the first 15.7 becomes its first entry
     for it in d["items"].values():
         if not isinstance(it, dict):
             continue
@@ -9822,6 +11596,9 @@ def notes_load():
             it["log"] = [{"id": "n1", "text": old, "at": it.get("updated") or time.time(), "gd": None}] if old else []
         it.pop("note", None)
     d["v"] = 2
+    if sig is not None:
+        NOTES_CACHE["key"] = sig
+        NOTES_CACHE["data"] = d
     return d
 
 
@@ -9853,7 +11630,7 @@ def notes_filter(where, q, col="h.horse_horse_id", con=None):
 
 def notes_detail(con):
     """Your notes and tags with each horse's name, stable and whether it's still alive, for the Notes & tags page."""
-    d = notes_load()
+    d = dict(notes_load())
     ids = [int(k.split(":", 1)[1]) for k in d["items"] if k.startswith("horse:") and re.match(r"^-?\d+$", k.split(":", 1)[1])]
     info = {}
     for i in range(0, len(ids), 900):
@@ -9879,6 +11656,7 @@ def notes_post(path, data):
     if not notes_path():
         return {"error": "Load a database first."}, 409
     with NOTES_LOCK:
+        NOTES_CACHE["key"] = None
         d = notes_load()
         if path == "/api/notes/item":
             kind = str(data.get("kind") or "horse")
@@ -9920,6 +11698,7 @@ def notes_post(path, data):
             else:
                 d["items"].pop(key, None)
             write_json(notes_path(), d)
+            NOTES_CACHE["key"] = None
             return {"ok": True, "item": d["items"].get(key), "key": key}, 200
         if path == "/api/notes/tags":
             old = {t["id"]: t for t in d["tags"]}
@@ -9949,6 +11728,7 @@ def notes_post(path, data):
                     d["items"].pop(k)
             d["tags"] = new
             write_json(notes_path(), d)
+            NOTES_CACHE["key"] = None
             return {"ok": True, "tags": new}, 200
     return {"error": "Not found."}, 404
 
@@ -10041,7 +11821,7 @@ import zlib as _zlib
 import struct as _struct
 
 SQZ_MODES = ("smaller", "lossless", "off")
-SQZ_STATE = {"queue": [], "busy": False, "done": 0, "saved": 0, "failed": 0, "thread": None}
+SQZ_STATE = {"queue": deque(), "busy": False, "done": 0, "saved": 0, "failed": 0, "thread": None}
 SQZ_COND = threading.Condition()
 SQZ_MAX_PIXELS = 12_000_000
 
@@ -10083,7 +11863,7 @@ def png_decode(data):
         elif t == b"tRNS":
             trns = body
         elif t in (b"sRGB", b"gAMA", b"cHRM", b"iCCP", b"pHYs"):
-            keep.append((t, body))                       # how the colours are meant to look: carried over
+            keep.append((t, body))
         elif t == b"IEND":
             break
     if not hdr:
@@ -10092,7 +11872,7 @@ def png_decode(data):
     if bd != 8 or il or ct not in (0, 2, 3, 4, 6) or not w or not h or w * h > SQZ_MAX_PIXELS:
         return None
     if ct in (0, 2) and trns:
-        return None                                      # a "this colour is see-through" note: rare, left alone
+        return None
     bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ct]
     raw = _zlib.decompress(b"".join(idat))
     stride = w * bpp
@@ -10102,6 +11882,7 @@ def png_decode(data):
     out = bytearray(h * stride)
     prev = bytes(stride)
     i = 0
+    _abs = abs
     for y in range(h):
         f = raw[i]
         line = raw[i + 1:i + 1 + stride]
@@ -10110,7 +11891,7 @@ def png_decode(data):
             pass
         elif f == 2:
             line = _badd(int.from_bytes(line, "big"), int.from_bytes(prev, "big"), lo, hi).to_bytes(stride, "big")
-        elif f == 1:                                     # each byte plus the one bpp to its left: a running sum, in log steps
+        elif f == 1:
             v = int.from_bytes(line, "big")
             k = bpp
             while k < stride:
@@ -10119,25 +11900,30 @@ def png_decode(data):
             line = v.to_bytes(stride, "big")
         elif f == 3:
             ln = bytearray(line)
-            for x in range(stride):
-                ln[x] = (ln[x] + (((ln[x - bpp] if x >= bpp else 0) + prev[x]) >> 1)) & 255
+            for x in range(bpp):
+                ln[x] = (ln[x] + (prev[x] >> 1)) & 255
+            for x in range(bpp, stride):
+                ln[x] = (ln[x] + ((ln[x - bpp] + prev[x]) >> 1)) & 255
             line = bytes(ln)
         elif f == 4:
             ln = bytearray(line)
-            for x in range(stride):
-                a = ln[x - bpp] if x >= bpp else 0
+            for x in range(bpp):
+                ln[x] = (ln[x] + prev[x]) & 255
+            for x in range(bpp, stride):
+                a = ln[x - bpp]
                 b = prev[x]
-                c = prev[x - bpp] if x >= bpp else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                ln[x] = (ln[x] + (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 255
+                c = prev[x - bpp]
+                pa = _abs(b - c)
+                pb = _abs(a - c)
+                pc = _abs(a + b - c - c)
+                ln[x] = (ln[x] + (a if (pa <= pb and pa <= pc) else (b if pb <= pc else c))) & 255
             line = bytes(ln)
         else:
             return None
         out[y * stride:(y + 1) * stride] = line
         prev = line
     px = bytes(out)
-    if ct == 3:                                          # palette: spelled out as RGBA so it can be packed again
+    if ct == 3:
         if not plte:
             return None
         cols = [plte[j:j + 3] + bytes([trns[j // 3] if trns and j // 3 < len(trns) else 255]) for j in range(0, len(plte), 3)]
@@ -10145,10 +11931,20 @@ def png_decode(data):
         px = b"".join(cols[b] for b in px)
         bpp = 4
     elif ct == 0:
-        px = bytes(b for g in px for b in (g, g, g))
+        ba = bytearray(len(px) * 3)
+        ba[0::3] = px
+        ba[1::3] = px
+        ba[2::3] = px
+        px = bytes(ba)
         bpp = 3
     elif ct == 4:
-        px = b"".join(bytes((px[j], px[j], px[j], px[j + 1])) for j in range(0, len(px), 2))
+        g = px[0::2]
+        ba = bytearray(len(g) * 4)
+        ba[0::4] = g
+        ba[1::4] = g
+        ba[2::4] = g
+        ba[3::4] = px[1::2]
+        px = bytes(ba)
         bpp = 4
     return w, h, bpp, px, keep
 
@@ -10162,23 +11958,25 @@ def _png_pack(w, h, bpp, px):
     stride = w * bpp
     lo, hi = _swar_masks(stride)
     rows = [px[y * stride:(y + 1) * stride] for y in range(h)]
-    best = None
-    for f in (0, 2, 1):
-        parts = []
-        prev = 0
-        for r in rows:
-            v = int.from_bytes(r, "big")
-            if f == 0:
-                parts.append(b"\x00" + r)
-            elif f == 2:
-                parts.append(b"\x02" + _bsub(v, prev, lo, hi).to_bytes(stride, "big"))
-            else:
-                parts.append(b"\x01" + _bsub(v, v >> (8 * bpp), lo, hi).to_bytes(stride, "big"))
-            prev = v
-        z = _zlib.compress(b"".join(parts), 9)
-        if best is None or len(z) < len(best):
-            best = z
-    return best
+    shift = 8 * bpp
+    ints = [int.from_bytes(r, "big") for r in rows]
+    cands = []
+    cands.append(b"\x00" + b"\x00".join(rows))
+    p2 = []
+    prev = 0
+    for v in ints:
+        p2.append(b"\x02" + _bsub(v, prev, lo, hi).to_bytes(stride, "big"))
+        prev = v
+    cands.append(b"".join(p2))
+    cands.append(b"".join(b"\x01" + _bsub(v, v >> shift, lo, hi).to_bytes(stride, "big") for v in ints))
+    best_raw = None
+    best_len = 1 << 60
+    for raw in cands:
+        z = _zlib.compress(raw, 4)
+        if len(z) < best_len:
+            best_len = len(z)
+            best_raw = raw
+    return _zlib.compress(best_raw, 9)
 
 
 def png_squeeze(data, mode="smaller"):
@@ -10187,40 +11985,73 @@ def png_squeeze(data, mode="smaller"):
     if not d:
         return None
     w, h, bpp, px, keep = d
-    if bpp == 4 and all(px[j] == 255 for j in range(3, len(px), 4)):
-        px = b"".join(px[j:j + 3] for j in range(0, len(px), 4))      # every pixel solid: no see-through layer needed
-        bpp = 3
     n = w * h
-    pix = [px[j:j + bpp] for j in range(0, n * bpp, bpp)]
-    counts = {}
-    for p in pix:
-        counts[p] = counts.get(p, 0) + 1
+    if bpp == 4 and px[3::4].count(255) == n:
+        ba = bytearray(px)
+        del ba[3::4]
+        px = bytes(ba)
+        bpp = 3
+    total_bytes = n * bpp
+    counts = Counter()
+    chunk_bytes = 4096 * bpp
+    too_many = False
+    for off in range(0, total_bytes, chunk_bytes):
+        end = off + chunk_bytes if off + chunk_bytes < total_bytes else total_bytes
+        counts.update(px[j:j + bpp] for j in range(off, end, bpp))
         if len(counts) > 8192:
+            too_many = True
             break
     pal = None
-    top = sorted(counts, key=counts.get, reverse=True)
-    keepc = top[:256]                                    # palette slot i holds the i-th commonest colour
-    if len(counts) <= 256:
-        pal = {c: i for i, c in enumerate(keepc)}
-    elif mode == "smaller" and len(counts) <= 4096:
-        rest = top[256:]
-        if sum(counts[c] for c in rest) <= n * 0.03:
+    if not too_many:
+        top = [c for c, _ in counts.most_common()]
+        keepc = top[:256]
+        if len(counts) <= 256:
             pal = {c: i for i, c in enumerate(keepc)}
-            worst = 0
-            for c in rest:
-                best_i, best_e = 0, 1 << 30
-                for i, k in enumerate(keepc):
-                    e = sum((x - y) * (x - y) for x, y in zip(c, k))
-                    if e < best_e:
-                        best_i, best_e = i, e
-                pal[c] = best_i
-                worst = max(worst, max(abs(x - y) for x, y in zip(c, keepc[best_i])))
-            if worst > 48:
-                pal = None                               # a colour would visibly change: pack it as it is instead
+        elif mode == "smaller" and len(counts) <= 4096:
+            rest = top[256:]
+            if sum(counts[c] for c in rest) <= n * 0.03:
+                pal = {c: i for i, c in enumerate(keepc)}
+                worst = 0
+                if bpp == 3:
+                    kt = [(k[0], k[1], k[2]) for k in keepc]
+                    for c in rest:
+                        r0, g0, b0 = c[0], c[1], c[2]
+                        best_i, best_e = 0, 1 << 30
+                        for i, (r1, g1, b1) in enumerate(kt):
+                            dr = r0 - r1; dg = g0 - g1; db = b0 - b1
+                            e = dr * dr + dg * dg + db * db
+                            if e < best_e:
+                                best_i, best_e = i, e
+                        pal[c] = best_i
+                        r1, g1, b1 = kt[best_i]
+                        diff = max(abs(r0 - r1), abs(g0 - g1), abs(b0 - b1))
+                        if diff > worst:
+                            worst = diff
+                            if worst > 48:
+                                pal = None
+                                break
+                else:
+                    kt = [(k[0], k[1], k[2], k[3]) for k in keepc]
+                    for c in rest:
+                        r0, g0, b0, a0 = c[0], c[1], c[2], c[3]
+                        best_i, best_e = 0, 1 << 30
+                        for i, (r1, g1, b1, a1) in enumerate(kt):
+                            dr = r0 - r1; dg = g0 - g1; db = b0 - b1; da = a0 - a1
+                            e = dr * dr + dg * dg + db * db + da * da
+                            if e < best_e:
+                                best_i, best_e = i, e
+                        pal[c] = best_i
+                        r1, g1, b1, a1 = kt[best_i]
+                        diff = max(abs(r0 - r1), abs(g0 - g1), abs(b0 - b1), abs(a0 - a1))
+                        if diff > worst:
+                            worst = diff
+                            if worst > 48:
+                                pal = None
+                                break
     extra = b"".join(_png_chunk(t, b) for t, b in keep)
     if pal is not None:
         cols = keepc
-        idx = bytes(pal[p] for p in pix)
+        idx = bytes(pal[px[j:j + bpp]] for j in range(0, total_bytes, bpp))
         z = _png_pack(w, h, 1, idx)
         plte = b"".join(c[:3] for c in cols)
         trns = bytes(c[3] for c in cols) if bpp == 4 else b""
@@ -10278,7 +12109,7 @@ def squeeze_worker():
                 SQZ_STATE["busy"] = False
                 SQZ_COND.wait()
             SQZ_STATE["busy"] = True
-            root, hid, name, mode = SQZ_STATE["queue"].pop(0)
+            root, hid, name, mode = SQZ_STATE["queue"].popleft()
         try:
             saved = squeeze_file(root, hid, name, mode)
             SQZ_STATE["done"] += 1
@@ -10320,17 +12151,25 @@ def squeeze_status(scan=True):
         out["packed"] += 1 if v.get("to", 0) < v.get("from", 0) else 0
     if scan:
         mode = out["mode"]
-        for hid in os.listdir(root):
-            d = os.path.join(root, hid)
-            if not os.path.isdir(d) or not re.match(r"^-?\d+$", hid):
-                continue
-            for f in os.listdir(d):
-                if re.match(r"^\d+\.(jpg|png|gif|webp)$", f):
-                    out["files"] += 1
-                    out["bytes"] += os.path.getsize(os.path.join(d, f))
-                    rec = log.get("%s/%s" % (hid, f))
-                    if f.endswith(".png") and (not rec or (rec.get("mode") == "lossless" and mode == "smaller")):
-                        out["png_todo"] += 1
+        img_rx = re.compile(r"^\d+\.(jpg|png|gif|webp)$")
+        id_rx = re.compile(r"^-?\d+$")
+        try:
+            for ent in os.scandir(root):
+                if not ent.is_dir() or not id_rx.match(ent.name):
+                    continue
+                hid = ent.name
+                try:
+                    for fe in os.scandir(ent.path):
+                        if img_rx.match(fe.name):
+                            out["files"] += 1
+                            out["bytes"] += fe.stat().st_size
+                            rec = log.get("%s/%s" % (hid, fe.name))
+                            if fe.name.endswith(".png") and (not rec or (rec.get("mode") == "lossless" and mode == "smaller")):
+                                out["png_todo"] += 1
+                except OSError:
+                    pass
+        except OSError:
+            pass
     return out
 
 
@@ -10342,15 +12181,23 @@ def squeeze_all():
         return 0
     log = read_json(squeeze_log_path(root), {})
     items = []
-    for hid in os.listdir(root):
-        d = os.path.join(root, hid)
-        if not os.path.isdir(d) or not re.match(r"^-?\d+$", hid):
-            continue
-        for f in os.listdir(d):
-            if re.match(r"^\d+\.png$", f):
-                rec = log.get("%s/%s" % (hid, f))
-                if not rec or (rec.get("mode") == "lossless" and mode == "smaller"):
-                    items.append((int(hid), f))
+    png_rx = re.compile(r"^\d+\.png$")
+    id_rx = re.compile(r"^-?\d+$")
+    try:
+        for ent in os.scandir(root):
+            if not ent.is_dir() or not id_rx.match(ent.name):
+                continue
+            hid = ent.name
+            try:
+                for fe in os.scandir(ent.path):
+                    if png_rx.match(fe.name):
+                        rec = log.get("%s/%s" % (hid, fe.name))
+                        if not rec or (rec.get("mode") == "lossless" and mode == "smaller"):
+                            items.append((int(hid), fe.name))
+            except OSError:
+                pass
+    except OSError:
+        pass
     return squeeze_queue(root, items, mode)
 
 
@@ -10521,23 +12368,34 @@ def game_images_sync(dry=False):
     return out
 
 
+GAME_IMG_LOCK = threading.Lock()
+
+
 def game_images_auto(force=False):
-    """Run the import now and then (the viewer asks for the photo list on every page): at most every 30 seconds."""
-    if not game_images_enabled() or GAME_IMG_STATE["running"]:
+    """Run the import in the background at most every 30 seconds."""
+    if not game_images_enabled():
         return
-    now = time.time()
-    if not force and now - GAME_IMG_STATE["last"] < 30:
-        return
-    GAME_IMG_STATE["running"] = True
-    GAME_IMG_STATE["last"] = now
-    try:
-        r = game_images_sync()
-        if r["added"] or r["updated"]:
-            GAME_IMG_STATE["result"] = r
-    except Exception:
-        traceback.print_exc()
-    finally:
-        GAME_IMG_STATE["running"] = False
+    with GAME_IMG_LOCK:
+        if GAME_IMG_STATE["running"]:
+            return
+        now = time.time()
+        if not force and now - GAME_IMG_STATE["last"] < 30:
+            return
+        GAME_IMG_STATE["running"] = True
+        GAME_IMG_STATE["last"] = now
+
+    def run():
+        try:
+            r = game_images_sync()
+            if r["added"] or r["updated"]:
+                GAME_IMG_STATE["result"] = r
+        except Exception:
+            traceback.print_exc()
+        finally:
+            with GAME_IMG_LOCK:
+                GAME_IMG_STATE["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def gallery_main(hid, name):
@@ -10657,25 +12515,64 @@ def linux_menu_entry():
 
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+STATIC_CACHE = {}
+STATIC_LOCK = threading.Lock()
+GZIP_EXTS = {".html", ".js", ".css", ".json", ".svg", ".txt"}
+HORSE_IMG_RX = re.compile(r"^/api/horse_images/(-?\d+)$")
+HORSE_IMG_FILE_RX = re.compile(r"^/img/horses/(-?\d+)/(\d+\.(?:jpg|png|gif|webp))$")
+EXPORT_NAMED_RX = re.compile(r"^/api/export/(horse_table|stable_table|pedigrees|stable_races)$")
+EXPORT_RAW_RX = re.compile(r"^/api/export/raw/([A-Za-z0-9_]+)$")
+EXPORT_LIST_RX = re.compile(r"^/api/export/list/(horses|races|stables|people|courses|meetings)$")
+EPOCH_DT = datetime.datetime(1970, 1, 1)
+
+
+def _static_load(full, ext):
+    st = os.stat(full)
+    sig = (st.st_mtime_ns, st.st_size, VERSION if ext == ".html" else "")
+    with STATIC_LOCK:
+        hit = STATIC_CACHE.get(full)
+        if hit is not None and hit[0] == sig:
+            return hit
+    with open(full, "rb") as f:
+        body = f.read()
+    if ext == ".html" and os.path.basename(full) == "index.html":
+        v = VERSION.encode("ascii", "ignore")
+        body = (body.replace(b'href="/app.css"', b'href="/app.css?v=' + v + b'"')
+                    .replace(b'href="/fonts.css"', b'href="/fonts.css?v=' + v + b'"')
+                    .replace(b'src="/app.js"', b'src="/app.js?v=' + v + b'"'))
+    etag = '"%x-%x"' % (int(st.st_mtime_ns), len(body))
+    gz = None
+    if ext in GZIP_EXTS and len(body) >= GZIP_MIN:
+        c = gzip.compress(body, compresslevel=6)
+        if len(c) < len(body):
+            gz = c
+    entry = (sig, etag, body, gz)
+    if st.st_size <= 4 * 1024 * 1024:
+        with STATIC_LOCK:
+            STATIC_CACHE[full] = entry
+    return entry
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    timeout = 15
     server_version = "HRMViewer/1.0"
 
     def log_message(self, fmt, *args):
         pass
 
+    def accepts_gzip(self):
+        return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
     def end_headers(self):
-        # 16.9.5: other websites can't show the viewer inside their own page (to trick a click on it), and the browser
-        # takes each file as the type the viewer says it is
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
     def host_ok(self):
-        """16.9.5: only answer requests addressed to this computer. A website can point its own name at 127.0.0.1
-        ("DNS rebinding") to read the viewer through your browser; its requests then carry its own name, so they're refused."""
+        """Only answer requests addressed to this computer."""
         host = (self.headers.get("Host") or "").strip().lower()
         if not host:
             return True
@@ -10685,31 +12582,60 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "Not allowed."}, 403)
         return False
 
-    def send_body(self, body, code=200):
+    def send_body(self, body, code=200, gz=None, etag=None):
         try:
+            if etag and code == 200 and self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return
+            use_gz = self.accepts_gzip()
+            payload = None
+            encoding = None
+            if use_gz:
+                if gz is not None:
+                    payload = gz
+                    encoding = "gzip"
+                elif body is not None and len(body) >= GZIP_MIN:
+                    c = gzip.compress(body, compresslevel=1)
+                    if len(c) < len(body):
+                        payload = c
+                        encoding = "gzip"
+            if payload is None:
+                payload = body if body is not None else gzip.decompress(gz)
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(payload)))
+            if etag and code == 200:
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+            else:
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass    # (the page moved on before the answer was ready: nothing to send it to)
+            pass
 
     def send_json(self, obj, code=200):
-        self.send_body(json.dumps(obj, default=str).encode("utf-8"), code)
+        self.send_body(json.dumps(obj, default=str, separators=(",", ":"), ensure_ascii=False).encode("utf-8"), code)
 
     def do_GET(self):
         if not self.host_ok():
             return
         url = urlparse(self.path)
         path = unquote(url.path)
+        if path == "/api/ping":
+            return self.send_body(b'{"ok":true}')
         q = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         if path == "/api/status":
             return self.handle_api(lambda con: api_status(con, q), allow_empty=True)
         if path == "/api/import/progress":
             return self.send_json(job_snapshot())
-        if path == "/api/notes/export":       # a backup of your notes and tags (16.5)
+        if path == "/api/notes/export":
             if not notes_path():
                 return self.send_json({"error": "Load a database first."}, 409)
             body = json.dumps(dict(notes_load(), backup="HRM Viewer notes", made=time.time()), ensure_ascii=False, indent=1).encode("utf-8")
@@ -10725,16 +12651,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auto":
             return self.send_json(auto_status())
         if path == "/api/game_display":
-            try:
-                con = connect_ro() if os.path.exists(CURRENT_DB) else None
-                try:
-                    return self.send_json(api_game_display(con))
-                finally:
-                    if con is not None:
-                        con.close()
-            except Exception as e:
-                return self.send_json({"found": False, "error": str(e), "loc": {}, "currencies": []})
-        if path == "/api/custom_tables":      # Settings → Custom tables (16.8)
+            return self.handle_api(lambda con: api_game_display(con), allow_empty=True)
+        if path == "/api/custom_tables":
             return self.send_json({"tables": ct_load(), "sources": ct_catalogue()})
         if path == "/api/github":
             return self.send_json(github_check(force=q.get("force") == "1"))
@@ -10744,7 +12662,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send_json({"error": "Couldn't reach GitHub (%s)." % (getattr(e, "reason", None) or getattr(e, "code", None) or e)}, 502)
         if path == "/api/horse_pics":
-            game_images_auto()          # (16.18) pictures the game has exported since: into their horses' galleries first
+            game_images_auto()
             return self.send_json(gallery_index())
         if path == "/api/image_compress":
             return self.send_json(squeeze_status())
@@ -10752,81 +12670,103 @@ class Handler(BaseHTTPRequestHandler):
             r = game_images_sync(dry=True)
             r["enabled"] = game_images_enabled()
             return self.send_json(r)
-        m = re.match(r"^/api/horse_images/(-?\d+)$", path)
+        hit = match_route(path)
+        if hit is not None:
+            fn, m = hit
+            key = path + "?" + "&".join("%s=%s" % kv for kv in sorted(q.items()) if kv[1] != "")
+            if path == "/api/notes" or q.get("tag"):
+                key += "#notes%d" % NOTES_REV[0]
+            size = to_int(q.get("size"))
+            PAGE_LOCAL.size = max(10, min(MAX_PAGE_ROWS, size)) if size else None
+            try:
+                return self.handle_api(lambda con: fn(con, m, q), cache_key=key)
+            finally:
+                PAGE_LOCAL.size = None
+        m = HORSE_IMG_RX.match(path)
         if m:
             return self.send_json(horse_gallery(int(m.group(1))))
-        m = re.match(r"^/img/horses/(-?\d+)/(\d+\.(?:jpg|png|gif|webp))$", path)
+        m = HORSE_IMG_FILE_RX.match(path)
         if m:
             full = os.path.join(img_root() or "", m.group(1), m.group(2))
             if not os.path.isfile(full):
                 return self.send_json({"error": "Not found"}, 404)
-            body = open(full, "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", MIME[os.path.splitext(full)[1]])
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "max-age=31536000, immutable")   # each picture has its own name, never reused
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                with open(full, "rb") as fh:
+                    body = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", MIME[os.path.splitext(full)[1]])
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=31536000, immutable")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
             return
-        m = re.match(r"^/api/export/(horse_table|stable_table|pedigrees|stable_races)$", path)
+        m = EXPORT_NAMED_RX.match(path)
         if m:
             return self.send_csv(m.group(1), q)
-        m = re.match(r"^/api/export/raw/([A-Za-z0-9_]+)$", path)
+        m = EXPORT_RAW_RX.match(path)
         if m:
             return self.send_csv("raw:" + m.group(1), q)
-        m = re.match(r"^/api/export/list/(horses|races|stables|people|courses|meetings)$", path)
+        m = EXPORT_LIST_RX.match(path)
         if m:
             return self.send_csv("list:" + m.group(1), q)
-        for rx, fn in ROUTES:
-            m = rx.match(path)
-            if m:
-                key = path + "?" + "&".join("%s=%s" % kv for kv in sorted(q.items()) if kv[1] != "")
-                if path == "/api/notes" or q.get("tag"):
-                    key += "#notes%d" % NOTES_REV[0]      # your notes change without the save changing
-                size = to_int(q.get("size"))
-                PAGE_LOCAL.size = max(10, min(MAX_PAGE_ROWS, size)) if size else None
-                try:
-                    return self.handle_api(lambda con: fn(con, m, q), cache_key=key)
-                finally:
-                    PAGE_LOCAL.size = None
         if path.startswith("/api/"):
             return self.send_json({"error": "Unknown address"}, 404)
-        self.serve_static(path)
+        self.serve_static(path, bool(q.get("v")))
 
     def handle_api(self, fn, allow_empty=False, cache_key=None):
         refresh_meta_if_changed()
         if cache_key:
-            body = cache_get(cache_key)
-            if body is not None:
-                return self.send_body(body)
-        DB_LOCK.acquire_read()
-        con = None
+            entry = cache_get(cache_key)
+            if entry is not None:
+                return self.send_body(entry[0], gz=entry[1], etag=entry[2])
+        with ACTIVE_REQS_LOCK:
+            ACTIVE_REQS[0] += 1
         try:
-            if os.path.exists(CURRENT_DB):
-                con = POOL.get()
-            elif not allow_empty:
-                return self.send_json({"error": "No database loaded yet."}, 409)
+            DB_LOCK.acquire_read()
+            con = None
+            result = None
             gen = DB_GEN
-            result = fn(con)
+            try:
+                if os.path.exists(CURRENT_DB):
+                    con = POOL.get()
+                elif not allow_empty:
+                    return self.send_json({"error": "No database loaded yet."}, 409)
+                gen = DB_GEN
+                try:
+                    result = fn(con)
+                except sqlite3.OperationalError as oe:
+                    if con is not None and "decode" in str(oe).lower():
+                        con.text_factory = _decode_fallback
+                        result = fn(con)
+                    else:
+                        raise
+            except Exception as e:
+                traceback.print_exc()
+                if con:
+                    try:
+                        con.close()
+                    except Exception:
+                        pass
+                    con = None
+                return self.send_json({"error": str(e)}, 500)
+            finally:
+                if con:
+                    POOL.put(con)
+                DB_LOCK.release_read()
             if result is None:
                 return self.send_json({"error": "Not found"}, 404)
-            body = json.dumps(result, default=str).encode("utf-8")
-            self.send_body(body)
+            body = json.dumps(result, default=str, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             if cache_key and gen == DB_GEN:
-                cache_put(cache_key, body)
-        except Exception as e:
-            traceback.print_exc()
-            if con:
-                try:
-                    con.close()
-                except Exception:
-                    pass
-                con = None
-            self.send_json({"error": str(e)}, 500)
+                entry = cache_pack(body)
+                cache_put(cache_key, entry)
+                self.send_body(entry[0] if entry[0] is not None else body, gz=entry[1], etag=entry[2])
+            else:
+                self.send_body(body)
         finally:
-            if con:
-                POOL.put(con)
-            DB_LOCK.release_read()
+            with ACTIVE_REQS_LOCK:
+                ACTIVE_REQS[0] -= 1
 
     def handle_dbs(self, action):
         length = to_int(self.headers.get("Content-Length"), 0)
@@ -10960,66 +12900,91 @@ class Handler(BaseHTTPRequestHandler):
         refresh_meta_if_changed()
         DB_LOCK.acquire_read()
         con = None
+        sent = False
         try:
             if not os.path.exists(CURRENT_DB):
                 return self.send_json({"error": "No database loaded yet."}, 409)
-            con = connect_ro()
+            con = POOL.get()
             cols, cur = export_rows(con, which, q)
-            date_cols = {i for i, c in enumerate(cols) if c in ("birth", "died", "last_run", "founded", "liquidated", "date", "race_time")} if not which.startswith("raw:") else set()
+            date_cols = [i for i, c in enumerate(cols) if c in ("birth", "died", "last_run", "founded", "liquidated", "date", "race_time")] if not which.startswith("raw:") else []
+            check_blob = which.startswith("raw:")
             fname = "%s.csv" % which.replace("raw:", "").replace("list:", "").replace("_", "-")
+            self.close_connection = True
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="%s"' % fname)
+            self.send_header("Connection", "close")
             self.end_headers()
+            sent = True
             buf = io.StringIO()
             w = csv.writer(buf)
-            self.wfile.write(b"\xef\xbb\xbf")  # BOM so Excel reads the names correctly
+            self.wfile.write(b"\xef\xbb\xbf")
             w.writerow(cols)
+            day_cache = {}
+            td = datetime.timedelta
             for row in cur:
-                row = list(row)
-                for i in date_cols:
-                    if isinstance(row[i], (int, float)):
-                        # datetime arithmetic works for dates before 1970 on Windows too
-                        row[i] = (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=row[i])).strftime("%Y-%m-%d")
-                w.writerow(["<binary>" if isinstance(v, (bytes, bytearray)) else v for v in row])
+                if date_cols or check_blob:
+                    row = list(row)
+                    for i in date_cols:
+                        v = row[i]
+                        if isinstance(v, (int, float)):
+                            d = int(v // 86400)
+                            s = day_cache.get(d)
+                            if s is None:
+                                s = day_cache[d] = (EPOCH_DT + td(days=d)).strftime("%Y-%m-%d")
+                            row[i] = s
+                    if check_blob:
+                        row = ["<binary>" if isinstance(v, (bytes, bytearray)) else v for v in row]
+                w.writerow(row)
                 if buf.tell() > 1 << 16:
                     self.wfile.write(buf.getvalue().encode("utf-8")); buf.seek(0); buf.truncate()
-            self.wfile.write(buf.getvalue().encode("utf-8"))
+            rem = buf.getvalue()
+            if rem:
+                self.wfile.write(rem.encode("utf-8"))
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
         except Exception as e:
             traceback.print_exc()
-            try:
-                self.send_json({"error": str(e)}, 500)
-            except Exception:
-                pass
+            if not sent:
+                try:
+                    self.send_json({"error": str(e)}, 500)
+                except Exception:
+                    pass
         finally:
             if con:
-                con.close()
+                POOL.put(con)
             DB_LOCK.release_read()
 
-    def serve_static(self, path):
+    def serve_static(self, path, versioned=False):
         if path in ("", "/"):
             path = "/index.html"
         full = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
-        if not full.startswith(os.path.join(STATIC_DIR, "")) or not os.path.isfile(full):      # (inside static, not a folder named like it)
+        if not full.startswith(os.path.join(STATIC_DIR, "")) or not os.path.isfile(full):
             full = os.path.join(STATIC_DIR, "index.html")
-        # the browser keeps its copy and only asks whether it changed, so pages open without re-reading the files
-        st = os.stat(full)
-        etag = '"%x-%x"' % (int(st.st_mtime_ns), st.st_size)
-        if self.headers.get("If-None-Match") == etag:
-            self.send_response(304)
+        ext = os.path.splitext(full)[1].lower()
+        _, etag, body, gz = _static_load(full, ext)
+        cc = "public, max-age=31536000, immutable" if (ext == ".woff2" or (versioned and ext != ".html")) else "no-cache"
+        try:
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cc)
+                self.end_headers()
+                return
+            use_gz = gz is not None and self.accepts_gzip()
+            payload = gz if use_gz else body
+            self.send_response(200)
+            self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
+            if use_gz:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(payload)))
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cc)
             self.end_headers()
-            return
-        with open(full, "rb") as f:
-            body = f.read()
-        self.send_response(200)
-        self.send_header("Content-Type", MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("ETag", etag)
-        self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        self.wfile.write(body)
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def do_POST(self):
         if not self.host_ok():
@@ -11660,49 +13625,52 @@ def supervise(argv):
 GUIDE_NAME = "HRM Viewer - Quick Guide.pdf"
 
 
+def _files_same(a, b):
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+
 def sync_guide():
-    """Updates carry the Quick Guide as static/quick-guide.pdf; keep a copy next to HRM Viewer.exe where it's easy to find
-    (replacing the older HTML guide from 11.2/11.3)."""
+    """Keep a copy of static/quick-guide.pdf next to the app."""
     src = os.path.join(STATIC_DIR, "quick-guide.pdf")
     if not os.path.exists(src):
         return
     dst = os.path.join(APP_DIR, GUIDE_NAME)
     try:
-        new = open(src, "rb").read()
-        if not (os.path.exists(dst) and open(dst, "rb").read() == new):
+        if not _files_same(src, dst):
             tmp = dst + ".tmp"
-            with open(tmp, "wb") as f:
-                f.write(new)
+            shutil.copyfile(src, tmp)
             os.replace(tmp, dst)
         old = os.path.join(APP_DIR, "HRM Viewer - Quick Guide.html")
         if os.path.exists(old):
             os.remove(old)
-    except OSError as e:     # e.g. the PDF is open in a reader: try again next time
+    except OSError as e:
         print("Couldn't put the Quick Guide in place: %s" % e)
 
 
 def sync_desktop_exe():
-    """Updates carry the desktop app as static/desktop-app.exe; put it in place as HRM Viewer.exe.
-    If HRM Viewer.exe is open (and so can't be replaced), leave the new one as HRM Viewer.new.exe:
-    the app swaps it in the next time it starts."""
+    """Put static/desktop-app.exe in place as HRM Viewer.exe."""
     src = os.path.join(STATIC_DIR, "desktop-app.exe")
     if os.name != "nt" or not os.path.exists(src):
         return
     dst = os.path.join(APP_DIR, DESKTOP_EXE)
     try:
-        new = open(src, "rb").read()
-        if os.path.exists(dst) and open(dst, "rb").read() == new:
+        if _files_same(src, dst):
             return
         pending = os.path.join(APP_DIR, "HRM Viewer.new.exe")
-        if os.path.exists(pending) and open(pending, "rb").read() == new:
+        if _files_same(src, pending):
             return
         tmp = dst + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(new)
+        shutil.copyfile(src, tmp)
         try:
             os.replace(tmp, dst)
         except PermissionError:
-            os.replace(tmp, pending)   # the app is running; it picks this up next time
+            os.replace(tmp, pending)
     except OSError as e:
         print("Couldn't put the desktop app in place: %s" % e)
 
@@ -11783,9 +13751,8 @@ def bind_viewer(port, auto):
 
 
 class ViewerServer(ThreadingHTTPServer):
-    """On Windows, SO_REUSEADDR lets a second program bind a port another one is already using (and the other one keeps
-    getting the visitors), so the viewer asks for its port to itself there: if anything else has it, starting says so."""
     allow_reuse_address = os.name != "nt"
+    request_queue_size = 64
 
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -11823,9 +13790,6 @@ def main():
 
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(DBS_DIR, exist_ok=True)
-    sync_desktop_exe()
-    sync_guide()
-    remove_launchers()
     set_paths(resolve_active())
     remember_active(ACTIVE["id"])
     for sid in list_slots():
@@ -11906,6 +13870,7 @@ def main():
     PORT = args.port
     threading.Thread(target=reaper, daemon=True).start()
     threading.Thread(target=auto_watcher, daemon=True).start()
+    threading.Thread(target=lambda: (sync_desktop_exe(), sync_guide(), remove_launchers()), daemon=True).start()
     mark_started()
     warm_up()
     url = "http://127.0.0.1:%d/" % args.port
