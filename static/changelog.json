@@ -2,14 +2,14 @@
   {
     "version": "16.20.0",
     "date": "2026-12-11",
-    "title": "Faster pages (thanks to Jon)",
+    "title": "Faster pages (thanks to Jon). The first start after updating takes longer",
     "changes": [
+      "**This update will take longer to load the first time: your stored data is updated once for the new version (about 15 seconds on a large save, longer on a very large one). Please leave the viewer open until it's done.** After that, loading a new save takes a little longer than before (more fast lookups are built) and the stored data is a little bigger (about 7%).",
       "Pages open faster: the viewer keeps its database connections open between pages, can answer several at once, keeps more of its work ready, and compresses what it sends to the window (about a fifth of the data it sent before). In testing, opening pages for the first time took about a third less time overall (yearly news, Top sires and Top dams, the newspaper's stallions and more), and pages you've already seen still open instantly.",
       "New faster lookups for the busiest lists (living horses by earnings and rating, Group 1 winners, travel history, trades), and quicker horse, race, stable, people, family tree, sectional times and Broodmare sire & female family pages.",
       "The pages themselves do less work: repeated requests for the same data are shared, charts, dates and tables are quicker, and the fonts no longer hold up the first page.",
       "The desktop app finds a free port and waits for the viewer more efficiently.",
       "Fixed: the Racecourses column in the stable table showed 0 for stables that own racecourses.",
-      "After this update, the first load of your stored data is updated once for the new version (about 15 seconds on a large save). Loading a new save takes a little longer than before (more fast lookups are built), and the stored data is a little bigger (about 7%).",
       "Thanks to Jon for this update."
     ]
   },

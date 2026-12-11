@@ -9007,7 +9007,7 @@ async function versionsPage() {
     const tag = cmpVer(vt, cur) === 0 ? '<span class="badge good">Installed</span>' : cmpVer(vt, cur) > 0 ? '<span class="badge listed">Newer</span>' : "";
     return `<div class="cl-item ${cmpVer(vt, cur) === 0 ? "cl-cur" : ""}"><div class="cl-head"><b>Version ${esc(v.version)}</b> <span>${esc(v.title || "")}</span> ${tag}
       <span class="muted small">${esc(v.date ? DTF_NZ_DATE_UTC.format(new Date(v.date + "T00:00:00Z")) : "")}</span></div>
-      <ul>${(v.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
+      <ul>${(v.changes || []).map((c) => `<li>${esc(c).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</li>`).join("")}</ul></div>`;
   }).join("")}</div>` : '<div class="empty">No change list found.</div>') + `</div>`;
   return html;
 }
