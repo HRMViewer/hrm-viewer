@@ -2087,3 +2087,18 @@ table.data tr.bl-rep > td { background: rgba(181,135,44,.10); }
 .bl-notes li { margin: 3px 0; }
 table.data td.bl-cross, table.data th.bl-cross { min-width: 190px; }
 table.bl-tend tr.bl-sec td { font-weight: 700; color: var(--ink) !important; background: var(--soft, rgba(0,0,0,.04)); padding-top: 8px; }
+
+/* 16.20.1: box titles with a hover explanation, and the folded Broodmare sire & female family box */
+.tip-t { cursor: help; }
+.tip-i { margin-left: 5px; font-size: .78em; font-weight: 400; color: var(--muted); opacity: .75; vertical-align: 1px; }
+.tip-t:hover .tip-i { opacity: 1; color: var(--blue, #1d63d6); }
+.panel-head h2 .tip-t, .tile .label .tip-t { text-transform: inherit; }
+.bl-details { border: 1px solid var(--line); border-radius: 12px; background: var(--panel, #fff); }
+.bl-details > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 14px 18px; }
+.bl-details > summary::-webkit-details-marker { display: none; }
+.bl-details > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; display: inline-block; }
+.bl-details[open] > summary::before { transform: rotate(90deg); }
+.bl-sum-t { font-weight: 700; font-size: calc(var(--tf) + 4px); color: var(--ink); }
+.bl-sum-x { margin-left: auto; color: var(--blue, #1d63d6); font-weight: 600; font-size: calc(var(--tf) - 1px); }
+.bl-details > .bl-box { padding: 0 14px 14px; }
+.bl-details .bl-head { margin: 0 0 10px; }

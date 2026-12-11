@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.20.1",
+    "date": "2026-12-11",
+    "title": "Plain-words explanations on the pedigree and Foal Simulation boxes",
+    "changes": [
+      "Every box on a family tree, in Broodmare sire & female family and in Foal Simulation now explains what it shows when you point at its title (look for the small ⓘ), in plain words: inbreeding (COI), repeated ancestors, most influential ancestors, the sire's and dam's foals, brothers and sisters, the broodmare sire, the nick, tendencies, the female family and more. The less obvious columns (Her whole family, Against his usual, Sire side × dam side, Comes through, Share) explain themselves too.",
+      "On a horse's Pedigree and the family tree page, Broodmare sire & female family is now at the bottom and folded away to begin with: click it to open it and see everything (it's only worked out when you open it, so the page loads quicker). In Foal Simulation it stays open."
+    ]
+  },
+  {
     "version": "16.20.0",
     "date": "2026-12-11",
     "title": "Faster pages (thanks to Jon). The first start after updating takes longer",
