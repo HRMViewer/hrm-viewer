@@ -1,0 +1,7 @@
+total 59304
+drwxr-xr-x   6 runner  staff       192 Dec 11 07:24 .
+drwxr-xr-x  13 runner  staff       416 Dec 11 07:24 ..
+drwxr-xr-x   3 runner  staff        96 Dec 11 07:24 HRM Viewer.app
+-rw-r--r--   1 runner  staff  29829700 Dec 11 07:24 HRM-Viewer-16.20.1-mac.zip
+-rw-r--r--@  1 runner  staff    136276 Dec 11 07:24 mac-screenshot.png
+-rw-r--r--   1 runner  staff         7 Dec 11 07:24 version.txt

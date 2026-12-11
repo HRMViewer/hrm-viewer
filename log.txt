@@ -1,0 +1,139 @@
+Architectures in the fat file: /Users/runner/work/_temp/HRM Viewer are: x86_64 arm64 
+dist/HRM Viewer.app
+dist/HRM Viewer.app/Contents/Resources/python-arm64/bin/python3.13: replacing existing signature
+dist/HRM Viewer.app/Contents/Resources/python-arm64/lib/libpython3.13.dylib: replacing existing signature
+dist/HRM Viewer.app/Contents/Resources/python-arm64/lib/python3.13/lib-dynload/_ctypes_test.cpython-313-darwin.so: replacing existing signature
+dist/HRM Viewer.app/Contents/Resources/python-arm64/lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so: replacing existing signature
+signed        6 libraries
+dist/HRM Viewer.app: replacing existing signature
+dist/HRM Viewer.app: valid on disk
+dist/HRM Viewer.app: satisfies its Designated Requirement
+total 59032
+drwxr-xr-x   5 runner  staff       160 Dec 11 07:24 .
+drwxr-xr-x  13 runner  staff       416 Dec 11 07:24 ..
+drwxr-xr-x   3 runner  staff        96 Dec 11 07:24 HRM Viewer.app
+-rw-r--r--   1 runner  staff  29829700 Dec 11 07:24 HRM-Viewer-16.20.1-mac.zip
+-rw-r--r--   1 runner  staff         7 Dec 11 07:24 version.txt
+/Users/runner/work/_temp/dl/HRM Viewer.app: rejected
+App has failed one or more pre-distribution checks.
+---------------------------------------------------------------
+Notary Ticket Missing
+    File: HRM Viewer.app 
+    Severity: Fatal 
+    Full Error: A Notarization ticket is not stapled to this application. 
+    Type: Distribution Error 
+
+Internal Xprotect Error
+    Severity: Fatal 
+    Full Error: One or more files in your application triggered an Xprotect 
+        error. 
+    Type: Distribution Error 
+
+---------------------------------------------------------------
+      60 /Users/runner/work/_temp/xprotect.txt
+2026-12-11 07:23:45.577 Df launchd[1:1010] [system/com.apple.XProtect.daemon.scan.startup [88]:] exited due to exit(0), ran for 57767ms
+2026-12-11 07:23:45.577 Df launchd[1:1010] [system/com.apple.XProtect.daemon.scan.startup [88]:] service state: exited
+2026-12-11 07:23:45.577 Df launchd[1:1010] [system/com.apple.XProtect.daemon.scan.startup [88]:] internal event: EXITED, code = 0
+2026-12-11 07:23:45.577 Df launchd[1:1010] [system/com.apple.XProtect.daemon.scan.startup [88]:] service state: not running
+2026-12-11 07:23:45.577 Df launchd[1:1010] [pid/88 [XProtect]:] shutting down
+2026-12-11 07:23:45.577 Df launchd[1:1010] [pid/88 [XProtect]:] cleaning up
+2026-12-11 07:23:45.579 Df XProtect[441:11b5] [com.apple.xpc:connection] [0x15a704510] invalidated because the current process cancelled the connection by calling xpc_connection_cancel()
+2026-12-11 07:23:45.579 Df XProtect[441:11b5] [com.apple.XProtectFramework:Runner] Finished system scan, ran as 501
+2026-12-11 07:23:45.579 Df XProtectPluginService[734:1265] [com.apple.xpc:connection] [0x1012bf930] invalidated because the client process (pid 441) either cancelled the connection or exited
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [gui/501/com.apple.XProtect.agent.scan.startup [441]:] exited due to exit(0), ran for 44078ms
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [gui/501/com.apple.XProtect.agent.scan.startup [441]:] service state: exited
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [gui/501/com.apple.XProtect.agent.scan.startup [441]:] internal event: EXITED, code = 0
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [gui/501/com.apple.XProtect.agent.scan.startup [441]:] service state: not running
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [pid/441 [XProtect]:] shutting down
+2026-12-11 07:23:45.581 Df launchd[1:1d6] [pid/441 [XProtect]:] cleaning up
+2026-12-11 07:24:39.295 Df syspolicyd[192:2768] [com.apple.network:quic] quic_frame_write_CONNECTION_CLOSE [C1.1.2.1:2] [-00758a5f020365bd3866430f70bc81aa2ee8f991] sending CONNECTION_CLOSE, code NO_ERROR, type UNKNOWN, reason <null>
+2026-12-11 07:24:39.296 Df syspolicyd[192:2768] [com.apple.network:quic] quic_frame_write_CONNECTION_CLOSE [C1.1.2.2:2] [-0015e3facf2e3efb36035caa4eedd4ca25577859] sending CONNECTION_CLOSE, code NO_ERROR, type UNKNOWN, reason <null>
+2026-12-11 07:24:39.348 Df syspolicyd[192:2754] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-11 07:24:39.451 Df syspolicyd[192:2754] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-11 07:24:39.483 Df syspolicyd[192:2754] [com.apple.securityd:security_exception] MacOS error: -67018
+2026-12-11 07:24:39.534 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService:] initialized endpoint after lookup
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService:] internal event: WILL_SPAWN, code = 0
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService:] service state: spawn scheduled
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService:] service state: spawning
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService:] launching: ipc (mach)
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] xpcproxy spawned with pid 2140
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] internal event: SPAWNED, code = 0
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] service state: xpcproxy
+2026-12-11 07:24:39.537 Df launchd[1:1010] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] internal event: SOURCE_ATTACH, code = 0
+2026-12-11 07:24:39.547 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] service state: running
+2026-12-11 07:24:39.547 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] internal event: INIT, code = 0
+2026-12-11 07:24:39.547 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] Successfully spawned XprotectService[2140] because ipc (mach)
+2026-12-11 07:24:39.552 Df launchd[1:234] [pid/2140 [XprotectService]:] uncorking exec source upfront
+2026-12-11 07:24:39.552 Df launchd[1:234] [pid/2140 [XprotectService]:] created
+2026-12-11 07:24:39.554 A  XprotectService[2140:277d] (libsystem_info.dylib) Retrieve User by ID
+2026-12-11 07:24:39.573 Df XprotectService[2140:277d] [com.apple.xpc:connection] [0x100255380] activating connection: mach=false listener=true peer=false name=com.apple.XprotectFramework.AnalysisService
+2026-12-11 07:24:39.574 Df launchd[1:1010] [pid/2140 [XprotectService]:] uncorking domain
+2026-12-11 07:24:39.576 Df XprotectService[2140:277e] [com.apple.xpc:connection] [0x100256520] activating connection: mach=false listener=false peer=true name=com.apple.XprotectFramework.AnalysisService.peer[2138].0x100256520
+2026-12-11 07:24:39.577 Df XprotectService[2140:277e] [com.apple.xpc:connection] [0x1002581c0] activating connection: mach=true listener=false peer=false name=com.apple.lsd.mapdb
+2026-12-11 07:24:39.584 Df XprotectService[2140:277e] [com.apple.xprotect:xprotect] Using meta-plist from: /var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.meta.plist
+2026-12-11 07:24:39.586 Df XprotectService[2140:277e] [com.apple.xpc:connection] [0x9ea0ac000] activating connection: mach=true listener=false peer=false name=com.apple.security.syspolicy
+2026-12-11 07:24:39.600 Df syspolicyd[192:2525] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-11 07:24:39.703 Df syspolicyd[192:2525] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-11 07:24:39.731 Df syspolicyd[192:2525] [com.apple.securityd:security_exception] MacOS error: -67018
+2026-12-11 07:24:39.752 Df XprotectService[2140:277e] [com.apple.xpc:connection] [0x9ea0ac700] activating connection: mach=true listener=false peer=false name=com.apple.cfprefsd.daemon
+2026-12-11 07:24:39.752 Df XprotectService[2140:2780] [com.apple.xpc:connection] [0x9ea0ac800] activating connection: mach=true listener=false peer=false name=com.apple.cfprefsd.agent
+2026-12-11 07:24:39.756 Df XprotectService[2140:277e] [com.apple.xprotect:xprotect] Using XProtect rules location: /var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.yara
+2026-12-11 07:24:40.722 Df XprotectService[2140:277e] [com.apple.xpc:connection] [0x9ea0ac900] activating connection: mach=true listener=false peer=false name=com.apple.analyticsd
+2026-12-11 07:24:40.723 Df XprotectService[2140:2780] [com.apple.xpc:connection] [0x100256520] invalidated because the client process (pid 2138) either cancelled the connection or exited
+2026-12-11 07:24:40.731 Df XprotectService[2140:277e] [com.apple.CoreAnalytics:client] Received configuration update from daemon (initial)
+2026-12-11 07:24:40.819 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] signaled service: Killed: 9
+2026-12-11 07:24:40.819 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] service state: SIGKILLed
+2026-12-11 07:24:40.819 Df launchd[1:234] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] scheduling cleanup in 3 sec after sending Killed: 9
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] exited due to SIGKILL | sent by launchd[1] during teardown of process-scoped services after host exited, ran for 1282ms
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] service state: exited
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] internal event: EXITED, code = 0
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] internal event: PETRIFIED, code = 0
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2138/com.apple.XprotectFramework.AnalysisService [2140]:] service state: not running
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2140 [XprotectService]:] shutting down
+2026-12-11 07:24:40.820 Df launchd[1:1012] [pid/2140 [XprotectService]:] cleaning up
+/Users/runner/work/_temp/nopy.app: replacing existing signature
+--- without the Pythons:
+App has failed one or more pre-distribution checks.
+Notary Ticket Missing
+Internal Xprotect Error
+    Full Error: One or more files in your application triggered an Xprotect 
+File Doesn't Exist, Will Create: /Users/runner/work/_temp/Hello.app/Contents/Info.plist
+/Users/runner/work/_temp/Hello.app: replacing existing signature
+--- a plain hello app:
+App has failed one or more pre-distribution checks.
+Notary Ticket Missing
+Internal Xprotect Error
+    Full Error: One or more files in your application triggered an Xprotect 
+dist/HRM Viewer.app: valid on disk
+dist/HRM Viewer.app: satisfies its Designated Requirement
+== 1. opening /Users/runner/work/hrm-viewer/hrm-viewer/dist/HRM Viewer.app (arm64)
+platform mac, own window True, version 16.20.1
+python arm64 3.13.10 sqlite 3.50.4
+== 2. quarantine on the copies
+not quarantined
+== 3. a download goes to Downloads
+{"ok":true,"path":"/Users/runner/Downloads/smoke test.csv"}
+== 4. install version 14.9 from inside the viewer, then reopen the app
+{"version":"14.9","current":"16.20.1","notes":"The same filters on every table","files":192,"older":true,"same":false,"skipped":[],"ok":true,"restarting":true}
+after the update: version 14.9
+reopened: version 14.9
+== 5. quit
+Mac app OK
+2026-12-11 07:24:44  putting version 16.20.1 in place (had "")
+2026-12-11 07:24:45  putting Python (arm64) in place
+2026-12-11 07:24:45  starting: /Users/runner/Library/Application Support/HRM Viewer/python/bin/python3 app.py --no-browser --port 8765
+Database: My save
+HRM Database Viewer is running at http://127.0.0.1:8765/
+Leave this window open while you use it. Close it (or press Ctrl+C) to stop.
+2026-12-11 07:24:46  showing http://127.0.0.1:8765/
+
+Restarting the viewer...
+
+Database: My save
+HRM Database Viewer is running at http://127.0.0.1:8765/
+Leave this window open while you use it. Close it (or press Ctrl+C) to stop.
+2026-12-11 07:24:58  starting: /Users/runner/Library/Application Support/HRM Viewer/python/bin/python3 app.py --no-browser --port 8765
+Database: My save
+HRM Database Viewer is running at http://127.0.0.1:8765/
+Leave this window open while you use it. Close it (or press Ctrl+C) to stop.
+2026-12-11 07:24:59  showing http://127.0.0.1:8765/
