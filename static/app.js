@@ -2235,7 +2235,8 @@ document.addEventListener("click", (e) => {
 // (list pages with server-side sorting keep their own [data-sort] headings)
 const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 function sortKey(txt) {
-  const t = txt.replace(/\s+/g, " ").trim();
+  // (16.21.5) markers in front of a value don't count: † (died), ~ (about), and emoji icons
+  const t = txt.replace(/\s+/g, " ").trim().replace(/^(?:[†‡~*]|\p{Extended_Pictographic}|\uFE0F|\s)+/u, "");
   if (!t || /^[—–-]$/.test(t) || t === "unraced" || t === "Unknown") return { k: null };
   let m = t.match(/^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})(?: (\d{1,2}):(\d{2}))?/);
   if (m && m[2] in MON) return { k: Date.UTC(+m[3], MON[m[2]], +m[1], +(m[4] || 0), +(m[5] || 0)), num: true };
@@ -6034,7 +6035,7 @@ async function peoplePage(route) {
       { h: "Name", sort: "name", f: (r) => `${L.person(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}${r.id === (STATUS.player || {}).id ? ' <span class="badge good">You</span>' : ""}` },
       { h: "Role", f: (r) => esc(r.role || "—") },
       { h: "Stable", f: (r) => L.stable(r.stable_id, r.stable_name) },
-      { h: "Age", cls: "num", sort: "birth", f: (r) => fNum(age(r.birth, r.died)) },
+      { h: "Age", cls: "num", sort: "age", f: (r) => fNum(age(r.birth, r.died)) },
       { h: "Rides", cls: "num", f: (r) => fNum(r.jockey_starts) },
       { h: "Wins", cls: "num", sort: "jockey_wins", f: (r) => fNum(r.jockey_wins) },
       { h: "Jockey prize money", cls: "num", sort: "jockey_winnings", f: (r) => fMoneyShort(r.jockey_winnings) },
@@ -6152,7 +6153,7 @@ async function careersPage(route) {
     rowClass: (r) => (r.id === me ? "me" : ""),
     cols: [
       { h: "Name", sort: "name", f: (r) => `${L.person(r.id, r.name)}${r.died ? ' <span class="badge dead">Dead</span>' : ""}${r.id === me ? ' <span class="badge good">You</span>' : ""}` },
-      { h: "Age", cls: "num", sort: "birth", f: (r) => fNum(age(r.birth, r.died)) },
+      { h: "Age", cls: "num", sort: "age", f: (r) => fNum(age(r.birth, r.died)) },
       { h: "Job now", f: (r) => (r.jobs && r.jobs.length ? [...new Set(r.jobs.map((j) => j.role))].map(esc).join(", ") : '<span class="muted">—</span>') },
       { h: "Rides", cls: "num g-j", sort: "jockey_starts", f: (r) => z(r.j_starts, fNum) },
       { h: "Wins", cls: "num g-j", sort: "jockey_wins", f: (r) => z(r.j_wins, fNum) },
@@ -8512,7 +8513,7 @@ async function horseTablePage(route) {
   const baseCols = [
     { h: "Horse", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${horseTagsHtml(r.id, true, r.auto)}` },
     { h: "Sex", sort: "gender", f: (r) => esc(r.gender) },
-    { h: "Age", sort: "birth", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
+    { h: "Age", sort: "age", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
   ];
   return listPage({
     title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings", data,
@@ -11105,7 +11106,7 @@ function clFirstLine(td) {
 }
 // a number from text: dates (as ms), race times (seconds), money and amounts with K/M/B, percentages, distances…
 function clNum(text) {
-  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const t = String(text || "").replace(/\s+/g, " ").trim().replace(/^~/, "");
   if (!t || /^[—–-]$/.test(t)) return null;
   let m = t.match(/^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})/);
   if (m && m[2] in MON) return { v: Date.UTC(+m[3], MON[m[2]], +m[1]), date: true };

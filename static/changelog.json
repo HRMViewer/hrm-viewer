@@ -1,5 +1,17 @@
 [
   {
+    "version": "16.21.5",
+    "date": "2026-12-13",
+    "title": "Sorting fixes",
+    "changes": [
+      "**Age now sorts by age.** It sorted by date of birth, so the first click put the youngest first, and a horse or person that died young sorted among the oldest. Now ▼ is oldest first and ▲ youngest first, counting age at death for those that have died (horse table, people, jockeys and trainers).",
+      "Names sort ignoring capitals, so \"da Vinci\" and \"van Gogh\" sit among the Ds and Vs instead of after Z (stables, races, meetings, sales, auction houses, sires and every other name column).",
+      "Blank values always go to the bottom, whichever way you sort: horses with no sponsor, earnings rank or pedigree rank used to come first.",
+      "Past sales: the Commission column showed the auction house's total takings as a huge percentage (like 162,178%), so it sorted wrongly too. It now shows the sale's commission rate.",
+      "Sorting by clicking a heading in the other tables ignores the † (died), ~ (about) and icons in front of a value, so † Exotic Rate sorts under E."
+    ]
+  },
+  {
     "version": "16.21.4",
     "date": "2026-12-13",
     "title": "Every horse a stable has ever had, and when each joined and left",

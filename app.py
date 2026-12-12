@@ -2169,18 +2169,30 @@ def page_args(q):
     return page, (page - 1) * page_size()
 
 
+TEXT_SORT_KEYS = {"name", "stable", "sire", "dam", "house", "owner", "country", "course", "category", "type", "gender", "race", "sale", "job", "brand", "city", "horse", "seller", "buyer", "breed"}
+
+
+def sort_args(q, allowed, default):
+    """(16.21.5) The ORDER BY expression for a list's sort, and its direction. Names and other text sort ignoring capitals
+    (so "da Vinci" sits among the Ds, not after Z), and {GD} in an expression is today's game date (ages)."""
+    s = q.get("sort") or default
+    if s not in allowed:
+        s = default
+    d = "asc" if (q.get("dir") or "").lower() == "asc" else "desc"
+    col = allowed[s]
+    if "{GD}" in col:
+        col = col.replace("{GD}", repr(float(META.get("game_date") or time.time())))
+    if s in TEXT_SORT_KEYS and "collate" not in col.lower():
+        col = "%s collate nocase" % col
+    return col, d
+
+
 def order_sql(col, d):
     """Empty values last either way. SQLite sorts NULL lowest, so a descending sort already puts them last
     and can then use an index instead of sorting the whole table."""
     return "%s desc" % col if d == "desc" else "(%s is null), %s asc" % (col, col)
 
 
-def sort_args(q, allowed, default):
-    s = q.get("sort") or default
-    if s not in allowed:
-        s = default
-    d = "asc" if (q.get("dir") or "").lower() == "asc" else "desc"
-    return allowed[s], d
 
 
 def name_map(con, table, idcol, namecol, ids):
@@ -3616,7 +3628,8 @@ def api_search(con, q):
 
 
 HORSE_SORTS = {"earnings": "h.horse_career_earnings", "rating": "h.horse_international_rating", "name": "h.horse_name",
-               "birth": "h.horse_birth_date", "value": "h.horse_value_calculated", "g1": "h.horse_g1_wins"}
+               "birth": "h.horse_birth_date", "value": "h.horse_value_calculated", "g1": "h.horse_g1_wins",
+               "age": "(coalesce(h.horse_deceased_date, {GD}) - h.horse_birth_date)"}
 
 
 HORSE_ROLES = ("racing", "breeding", "retired", "unraced")
@@ -4426,11 +4439,11 @@ def auction_sale_stats(con, shell_ids=None):
                 sum(case when auction_result_accepted in (1,'1','true') then auction_result_final_price else 0 end),
                 max(case when auction_result_accepted in (1,'1','true') then auction_result_final_price end), sum(coalesce(auction_result_cut_to_auctionhouse,0))
                 from auction_results%s group by 1""" % w):
-            out[sid] = {"entries": n, "sold": sold or 0, "total": tot or 0, "top": top, "commission": cut or 0}
+            out[sid] = {"entries": n, "sold": sold or 0, "total": tot or 0, "top": top, "commission_paid": cut or 0}
     if has_table(con, "auction_participants"):
         w = (" where auction_participant_shell_id in (%s)" % ",".join(str(int(i)) for i in shell_ids)) if shell_ids else ""
         for sid, n in con.execute("select auction_participant_shell_id, count(*) from auction_participants%s group by 1" % w):
-            out.setdefault(sid, {"sold": 0, "total": 0, "top": None, "commission": 0})["entries"] = max(n, (out.get(sid) or {}).get("entries") or 0)
+            out.setdefault(sid, {"sold": 0, "total": 0, "top": None, "commission_paid": 0})["entries"] = max(n, (out.get(sid) or {}).get("entries") or 0)
     return out
 
 
@@ -6592,7 +6605,8 @@ def api_stable_horse_money(con, sid, q):
 
 
 PEOPLE_SORTS = {"fame": "p.person_fame_calculated", "name": "p.person_full_name", "jockey_wins": "p.person_jockey_wins",
-                "jockey_winnings": "p.person_jockey_winnings", "birth": "p.person_birth_date", "reputation": "p.person_reputation"}
+                "jockey_winnings": "p.person_jockey_winnings", "birth": "p.person_birth_date", "reputation": "p.person_reputation",
+                "age": "(coalesce(p.person_deceased_date, {GD}) - p.person_birth_date)"}
 
 
 def api_people(con, q):
@@ -6651,7 +6665,7 @@ def api_people(con, q):
 
 
 # People → Jockeys: every person's jockey, trainer and stable (management) numbers side by side
-CAREER_SORTS = {"name": "p.person_full_name", "birth": "p.person_birth_date",
+CAREER_SORTS = {"name": "p.person_full_name", "birth": "p.person_birth_date", "age": "(coalesce(p.person_deceased_date, {GD}) - p.person_birth_date)",
                 "jockey_starts": "p.person_jockey_starts", "jockey_wins": "p.person_jockey_wins", "jockey_winnings": "p.person_jockey_winnings",
                 "jockey_strike": "(1.0*p.person_jockey_wins/nullif(p.person_jockey_starts,0))",
                 "trainer_starts": "(coalesce(p.person_trainer_starts,0)+coalesce(p.person_head_trainer_starts,0))",
@@ -9854,9 +9868,10 @@ def gwins(alias_h, alias_s, g):
 # --------------------------------------------------------------------------- Horse table tab
 
 HT_SORTS = {
-    "fans": "coalesce(fans,0)", "sponsor_pay": "coalesce(sponsor_pay,0)",
-    "earn_pct": "coalesce(earn_pct,101)", "ped_pct": "coalesce(ped_pct,-1)",
+    "fans": "coalesce(fans,0)", "sponsor_pay": "sponsor_pay",
+    "earn_pct": "earn_pct", "ped_pct": "ped_pct",
     "name": "h.horse_name", "gender": "h.horse_gender", "birth": "h.horse_birth_date", "stable": "st.stable_name",
+    "age": "(coalesce(h.horse_deceased_date, {GD}) - h.horse_birth_date)",
     "sire": "sp.horse_name", "dam": "dp.horse_name", "rating": "h.horse_international_rating", "peak": "h.horse_peak_rating",
     "starts": "coalesce(s.starts,0)", "wins": "coalesce(s.wins,0)", "seconds": "coalesce(s.seconds,0)", "thirds": "coalesce(s.thirds,0)",
     "winpct": "(case when s.starts>0 then 1.0*s.wins/s.starts end)", "g1": gwins("h", "s", "g1"), "g2": gwins("h", "s", "g2"),
@@ -13867,7 +13882,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.21.4"
+VERSION = "16.21.5"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
