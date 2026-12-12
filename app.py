@@ -9877,7 +9877,17 @@ def horse_table_query(con, q, parts=False):
     if q.get("gender"):
         where.append("h.horse_gender=?"); params.append(q["gender"])
     if q.get("stable"):
-        where.append("h.horse_stable_id=?"); params.append(to_int(q["stable"]))
+        sid = to_int(q["stable"])
+        ever = horse_ever_sql(con) if q.get("ever") == "1" else []
+        if ever:
+            # (16.21.4) every horse that was ever with the stable: there now, raced for it, kept by it (its yearly costs),
+            # bred by it, or bought or sold by it. So horses sold on, rehomed or retired elsewhere still show
+            where.append("(h.horse_stable_id=? or h.horse_horse_id in (%s))" % " union ".join(sql for sql, _ in ever))
+            params.append(sid)
+            for _, n in ever:
+                params.extend([sid] * n)
+        else:
+            where.append("h.horse_stable_id=?"); params.append(sid)
     if q.get("stableq"):
         where.append("st.stable_name like ?"); params.append("%" + q["stableq"] + "%")
     if q.get("sire"):
@@ -9938,7 +9948,8 @@ def horse_table_query(con, q, parts=False):
         coalesce(s.seconds,0) as seconds, coalesce(s.thirds,0) as thirds, %s as g1, %s as g2, %s as g3, %s as listed,
         h.horse_career_earnings as earnings, h.horse_value_calculated as value, h.horse_form as form, s.last_run as last_run,
         h.horse_distance_preference as distance_pref, h.horse_condition as condition, h.horse_breeding_ability as breeding,
-        h.horse_color as color, h.horse_breed as breed, %s, %s """ % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"), fan_sel, sp_sel)
+        h.horse_color as color, h.horse_breed as breed, %s, %s, %s """ % (gwins("h", "s", "g1"), gwins("h", "s", "g2"), gwins("h", "s", "g3"), gwins("h", "s", "listed"), fan_sel, sp_sel,
+        "h.horse_rehomed_date as rehomed, h.horse_rehomed_destination as rehomed_to" if {"horse_rehomed_date", "horse_rehomed_destination"} <= hc else "null as rehomed, null as rehomed_to")
     sort, d = sort_args(q, HT_SORTS, "earnings")
     sort = re.sub(r"\b(fans|sponsor_pay|earn_pct|ped_pct)\b", lambda m: x[m.group(1)], sort)
     natural_asc = (q.get("sort") or "earnings") in ("name", "gender", "stable", "sire", "dam", "earn_pct")
@@ -9957,6 +9968,22 @@ def horse_table_query(con, q, parts=False):
     if d == natural_d and "select " not in sort.lower():
         return sel + ", %s as _rank " % sort + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params, True
     return sel + rank_select(sort, natural_asc, d) + base + w + " order by " + order_sql(sort, d), "select count(*) " + cbase + w, params
+
+
+def horse_ever_sql(con):
+    """[(sql picking horse ids for a stable id, how many times it needs the id)] for every record that ties a horse to a
+    stable in the past: its race results, its yearly costs, the breeding that produced it, mares it had covered, and horse trades."""
+    out = []
+    for table, col, idcol, extra in (("race_results", "race_result_stable_id", "race_result_horse_id", ""),
+                                     ("horse_financial_history", "hfh_stable_id", "hfh_horse_id", ""),
+                                     ("breeding", "breeding_stable_id", "breeding_horse_id", " and breeding_horse_id>0"),
+                                     ("breeding", "breeding_stable_id", "breeding_mare_id", "")):      # its mares when they were covered
+        if has_table(con, table) and {col, idcol} <= set(columns(con, table)):
+            out.append(("select %s from %s where %s=?%s" % (idcol, table, col, extra), 1))
+    if has_table(con, "trades") and {"trades_entity_type", "trades_entity_id", "trades_seller_stable_id", "trades_buyer_stable_id"} <= set(columns(con, "trades")):
+        out.append(("select trades_entity_id from trades where trades_entity_type='horse' and trades_seller_stable_id=? "
+                    "union select trades_entity_id from trades where trades_entity_type='horse' and trades_buyer_stable_id=?", 2))
+    return out
 
 
 def api_horse_table(con, q):
@@ -13749,7 +13776,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.21.3"
+VERSION = "16.21.4"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

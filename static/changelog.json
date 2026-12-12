@@ -1,5 +1,14 @@
 [
   {
+    "version": "16.21.4",
+    "date": "2026-12-13",
+    "title": "All horses ever really means ever",
+    "changes": [
+      "**A stable's All horses ever now includes horses that have left:** ones sold on, rehomed or moved to another stable. Before, it only listed horses still registered to the stable (alive or dead), so a mare you'd rehomed dropped off. A horse counts if it's there now, raced for the stable, had its yearly costs paid by it, was bred by it, was covered while one of its mares, or was bought or sold by it.",
+      "In that list the Stable column shows where each horse is now, with a Left badge if it's no longer with the stable, and Rehomed (and where to) for rehomed horses."
+    ]
+  },
+  {
     "version": "16.21.3",
     "date": "2026-12-12",
     "title": "Tidier In foal badge",

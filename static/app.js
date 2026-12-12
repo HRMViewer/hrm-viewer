@@ -4616,7 +4616,7 @@ function stableHead(d, on) {
       const mg = (d.staff || []).filter((x) => x.role === "Manager");
       return mg.length ? ` · Manager ${mg.map((x) => `${L.person(x.id, x.name)}${x.id === (STATUS.meta || {}).player_id ? ' <span class="badge good">You</span>' : ""}`).join(", ")}` : "";
     })()}${d.city ? ` · ${esc(d.city.city)}, ${esc(d.city.country)}` : ""} · Founded ${fDate(s.stable_founded_date)}</div>${removedNote(d)}</div>
-    <div style="display:flex;gap:8px"><a class="btn primary" href="#/stable/${id}/races">Every race</a><a class="btn" href="#/horse-table?stable=${id}&status=all">All horses ever</a></div></div>
+    <div style="display:flex;gap:8px"><a class="btn primary" href="#/stable/${id}/races">Every race</a><a class="btn" href="#/horse-table?stable=${id}&status=all&ever=1">All horses ever</a></div></div>
     <div class="subtabs"><a href="#/stable/${id}" class="${on === "overview" ? "on" : ""}">Overview</a><a href="#/stable/${id}/horses" class="${on === "horses" ? "on" : ""}">Stable horses <span class="tab-n">${fNum((d.horses || []).length)}</span></a><a href="#/stable/${id}/financials" class="${on === "financials" ? "on" : ""}">Financials</a><a href="#/stable/${id}/horse-money" class="${on === "horse-money" ? "on" : ""}">Horse finances</a><a href="#/stable/${id}/awards" class="${on === "awards" ? "on" : ""}">Awards</a>${(d.racecourses_owned || []).length || on === "racecourses" ? `<a href="#/stable/${id}/racecourses" class="${on === "racecourses" ? "on" : ""}">Racecourses <span class="tab-n">${fNum((d.racecourses_owned || []).length)}</span></a>` : ""}${d.breeding_n || on === "breeding" ? `<a href="#/stable/${id}/breeding" class="${on === "breeding" ? "on" : ""}">Breeding</a>` : ""}${d.auction_n || on === "auctions" ? `<a href="#/stable/${id}/auctions" class="${on === "auctions" ? "on" : ""}">Auctions</a>` : ""}<a href="#/stable/${id}/shares" class="${on === "shares" ? "on" : ""}">Ownership &amp; shares</a></div>`;
 }
 // the stable's money charts (moved here from the Overview tab in 10.2): same data, now on a log scale
@@ -8486,7 +8486,8 @@ async function horseTablePage(route) {
     const nm = (pedRes && pedRes.horse && pedRes.horse.name) || ("#" + pid);
     chip = `<span class="chip">${q.sire ? "Sire" : "Dam"}: ${esc(nm)} <a href="${hashFor(["horse-table"], { ...q, sire: "", dam: "" })}" title="Remove">✕</a></span>`;
   }
-  if (q.stable) chip += `<span class="chip">Stable #${esc(q.stable)} <a href="${hashFor(["horse-table"], { ...q, stable: "" })}">✕</a></span>`;
+  if (q.stable) chip += `<span class="chip">${q.ever === "1" ? "Ever with stable" : "Stable"} #${esc(q.stable)} <a href="${hashFor(["horse-table"], { ...q, stable: "", ever: "" })}">✕</a></span>`
+    + (q.ever === "1" ? ` <span class="muted small">Includes horses sold, rehomed or moved on: the Stable column shows where each one is now.</span>` : "");
   return listPage({
     title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings", data,
     // 16.9.6: these start hidden; tick them in Table ▾ → Columns to show them
@@ -8504,7 +8505,8 @@ async function horseTablePage(route) {
       { h: "Horse", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${horseTagsHtml(r.id, true, r.auto)}` },
       { h: "Sex", sort: "gender", f: (r) => esc(r.gender) },
       { h: "Age", sort: "birth", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
-      { h: "Stable", sort: "stable", cls: "ell", f: (r) => L.stable(r.stable_id, r.stable) },
+      { h: "Stable", sort: "stable", cls: "ell", f: (r) => (r.rehomed && !(r.stable_id > 0) ? `<span class="muted" data-tip="Rehomed ${fDate(r.rehomed)}${r.rehomed_to ? `: ${esc(r.rehomed_to)}` : ""}">Rehomed${r.rehomed_to ? ` · ${esc(r.rehomed_to)}` : ""}</span>`
+        : `${q.ever === "1" && q.stable && String(r.stable_id) !== String(q.stable) ? '<span class="badge" data-tip="No longer with this stable: this is where it is now">Left</span> ' : ""}${L.stable(r.stable_id, r.stable)}`) },
       { h: "Sire", sort: "sire", cls: "ell", f: (r) => L.horse(r.sire_id, r.sire) },
       { h: "Dam", sort: "dam", cls: "ell", f: (r) => L.horse(r.dam_id, r.dam) },
       { h: "Rating", sort: "rating", cls: "num grp-start", f: (r) => fNum(r.rating) },
