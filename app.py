@@ -10005,7 +10005,7 @@ def api_horse_table(con, q):
     for r in data:
         r["auto"] = auto.get(r["id"])
         r["codes"] = codes.get(r["id"], [])
-    if q.get("ever") == "1" and to_int(q.get("stable")):
+    if q.get("view") == "moves" and to_int(q.get("stable")):
         spells = horse_stable_spells(con, [r["id"] for r in data], to_int(q.get("stable")))
         for r in data:
             r["with"] = spells.get(r["id"])

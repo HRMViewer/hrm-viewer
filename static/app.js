@@ -8475,22 +8475,25 @@ pedigreePage.after = (route) => {
 };
 
 // ------------------------------------------------------------------ v2: Horse table tab
-// 16.21.4: a stable's horses, ever: when each joined and left, and where it went (in place of the Stable column)
-const EVER_HOW = { bred: "Bred here", bought: "Bought", given: "Moved in" };
-const EVER_COLS = [
-  { h: "Joined", cls: "nowrap", f: (r) => { const w = r.with || {};
-    if (!isNum(w.joined)) return '<span class="muted">—</span>';
-    const how = w.approx ? "First on record" : w.how === "bred" ? "Bred here" : `${EVER_HOW[w.how] || ""}${w.from_id ? ` from ${esc(w.from_name || "#" + w.from_id)}` : ""}${w.price ? ` · ${fMoneyShort(w.price)}` : ""}`;
-    return `${w.approx ? "~" : ""}${fDate(w.joined)}<div class="muted small" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-tip="${esc(w.approx ? "No change of owner on record for this stable: this is its first race or year of costs with it" : how)}">${how}</div>`; } },
-  { h: "Left", cls: "nowrap", f: (r) => { const w = r.with || {};
+// 16.21.4: a stable's horses as "Joined & left": when each came and went, how, and from or to where. One plain value per
+// cell (no second lines, nothing cut short)
+const MOVES_HOW = { bred: "Bred here", bought: "Bought", given: "Moved in" };
+const MOVES_WENT = { sold: "Sold", given: "Moved", moved: "Moved", rehomed: "Rehomed", died: "Died" };
+const MOVES_DASH = '<span class="muted">—</span>';
+const MOVES_COLS = [
+  { h: "Joined", cls: "num nowrap grp-start", f: (r) => { const w = r.with || {}; return isNum(w.joined) ? (w.approx ? `<span data-tip="No change of owner on record for this stable: this is its first race or year of costs with it">~${fDate(w.joined)}</span>` : fDate(w.joined)) : MOVES_DASH; } },
+  { h: "How", cls: "nowrap", f: (r) => { const w = r.with || {}; return w.approx ? '<span class="muted">On record</span>' : esc(MOVES_HOW[w.how] || "—"); } },
+  { h: "From", cls: "nowrap", f: (r) => { const w = r.with || {}; return w.from_id ? L.stable(w.from_id, w.from_name) : MOVES_DASH; } },
+  { h: "Paid", cls: "num nowrap", f: (r) => { const w = r.with || {}; return w.price ? fMoneyShort(w.price) : MOVES_DASH; } },
+  { h: "Left", cls: "num nowrap grp-start", f: (r) => { const w = r.with || {};
     if (!w.end) return '<span class="badge good">Still here</span>';
-    return isNum(w.left) ? `${w.approx && w.end !== "rehomed" ? "~" : ""}${fDate(w.left)}${w.spells > 1 ? ` <span class="muted small" data-tip="It was with the stable ${w.spells} separate times: joined is the first, left the last">${w.spells} times</span>` : ""}` : '<span class="muted">—</span>'; } },
-  { h: "Went to", cls: "ell", f: (r) => { const w = r.with || {};
-    if (!w.end) return '<span class="muted">—</span>';
-    if (w.end === "died") return '<span class="muted">Died here</span>';
-    if (w.end === "rehomed") return `<span data-tip="Rehomed${w.rehomed_to ? `: ${esc(w.rehomed_to)}` : ""}">Rehomed${w.rehomed_to ? ` · ${esc(w.rehomed_to)}` : ""}</span>`;
-    const verb = w.end === "sold" ? `Sold${w.sold_for ? ` for ${fMoneyShort(w.sold_for)}` : ""}` : w.end === "given" ? "Moved, no sale" : "Moved";
-    return `${w.to_id ? L.stable(w.to_id, w.to_name) : "—"}<div class="muted small">${verb}</div>`; } },
+    const times = w.spells > 1 ? ` <span class="muted small" data-tip="It was with the stable ${w.spells} separate times: Joined is the first, Left the last">${w.spells}×</span>` : "";
+    return isNum(w.left) ? `${w.approx && w.end !== "rehomed" ? "~" : ""}${fDate(w.left)}${times}` : MOVES_DASH; } },
+  { h: "Went", cls: "nowrap", f: (r) => { const w = r.with || {}; return w.end ? esc(MOVES_WENT[w.end] || "Moved") : MOVES_DASH; } },
+  { h: "To", cls: "nowrap", f: (r) => { const w = r.with || {};
+    if (w.end === "rehomed") return w.rehomed_to ? esc(w.rehomed_to) : MOVES_DASH;
+    return w.end && w.end !== "died" && w.to_id ? L.stable(w.to_id, w.to_name) : MOVES_DASH; } },
+  { h: "Sold for", cls: "num nowrap", f: (r) => { const w = r.with || {}; return w.end === "sold" && w.sold_for ? fMoneyShort(w.sold_for) : MOVES_DASH; } },
 ];
 async function horseTablePage(route) {
   const q = route.q, pid = q.sire || q.dam;
@@ -8504,26 +8507,29 @@ async function horseTablePage(route) {
     chip = `<span class="chip">${q.sire ? "Sire" : "Dam"}: ${esc(nm)} <a href="${hashFor(["horse-table"], { ...q, sire: "", dam: "" })}" title="Remove">✕</a></span>`;
   }
   if (q.stable) chip += `<span class="chip">Stable #${esc(q.stable)} <a href="${hashFor(["horse-table"], { ...q, stable: "", ever: "" })}">✕</a></span>`;
-  const ever = !!q.stable && q.ever === "1";
+  const ever = !!q.stable && q.ever === "1", moves = !!q.stable && q.view === "moves";
+  const stableCol = { h: "Stable", sort: "stable", cls: "ell", f: (r) => (r.rehomed && !(r.stable_id > 0) ? `<span class="muted" data-tip="Rehomed ${fDate(r.rehomed)}${r.rehomed_to ? `: ${esc(r.rehomed_to)}` : ""}">Rehomed</span>` : L.stable(r.stable_id, r.stable)) };
+  const baseCols = [
+    { h: "Horse", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${horseTagsHtml(r.id, true, r.auto)}` },
+    { h: "Sex", sort: "gender", f: (r) => esc(r.gender) },
+    { h: "Age", sort: "birth", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
+  ];
   return listPage({
     title: "Horse table", noun: "horses", endpoint: "horse_table", defaultSort: "earnings", data,
     // 16.9.6: these start hidden; tick them in Table ▾ → Columns to show them
     hideCols: ["Peak", "2nd", "3rd", "Last run", "Distance", "Condition", "Breeding ability", "Fans", "Fan level", "Sponsor", "Colour"],
     ascDefault: ["name", "gender", "stable", "sire", "dam", "earn_pct"], exportName: "horse_table", wide: true, rankCol: true,
     tableOpts: { tcls: "ranked ht-compact" },      // 16.13.3: tighter, so more of it fits
-    intro: ever ? "Every horse this stable has ever had: there now, sold, given away, rehomed or died. Joined and Left come from the game's record of every change of owner (dates marked ~ are from races or yearly costs, where no change of owner is on record). Export CSV gives the usual columns."
+    intro: moves ? `${ever ? "Every horse this stable has ever had" : "The stable's horses now"}: when each joined and how (bred here, bought or moved in, and from where), and when it left, how and where to. The dates come from the game's record of every change of owner; ones marked ~ come from races or yearly costs, where no change of owner is on record.`
+      : ever ? "Every horse this stable has ever had, including ones sold, moved, rehomed or that died: the Stable column shows where each is now. Switch to Joined & left to see when each came and went."
       : "Click any column heading to sort. Export CSV downloads every matching horse, not just this page.",
-    filters: (q) => (q.stable ? viewSeg("ever", q, [["", "Horses now"], ["1", "All horses ever"]], "") : "") + searchBox(q, "Search horses") + searchBox(q, "Search stables", "stableq") + statusSeg("horse", q, ever ? "all" : "alive") +
+    filters: (q) => (q.stable ? viewSeg("ever", q, [["", "Horses now"], ["1", "All horses ever"]], "") + seg("view", q, [["", "Racing table"], ["moves", "Joined & left"]], "") : "") + searchBox(q, "Search horses") + searchBox(q, "Search stables", "stableq") + statusSeg("horse", q, ever ? "all" : "alive") +
       select("gender", q, [["", "Any sex"], ["Colt", "Colts"], ["Filly", "Fillies"], ["Stallion", "Stallions"], ["Mare", "Mares"], ["Gelding", "Geldings"]]) + roleFilters(q) +
       select("minstarts", q, [["", "Any starts"], ["1", "Raced"], ["5", "5+ starts"], ["10", "10+ starts"], ["20", "20+ starts"]]) +
       select("code", q, CODE_OPTS("Any code")) + select("stakes", q, [["", "Any class"], ["1", "Stakes winners only"]]) + select("tag", q, tagFilterOpts()) +
       rangeBox("Age", `<input type="number" min="0" data-q="agemin" value="${esc(q.agemin || "")}" placeholder="any" aria-label="Youngest age">`,
         `<input type="number" min="0" data-q="agemax" value="${esc(q.agemax || "")}" placeholder="any" aria-label="Oldest age">`) + chip,
-    cols: [
-      { h: "Horse", sort: "name", f: (r) => `${horseThumb(r.id)}${L.horse(r.id, r.name)}${horseTagsHtml(r.id, true, r.auto)}` },
-      { h: "Sex", sort: "gender", f: (r) => esc(r.gender) },
-      { h: "Age", sort: "birth", cls: "num", f: (r) => fNum(age(r.birth, r.died)) },
-      ...(ever ? EVER_COLS : [{ h: "Stable", sort: "stable", cls: "ell", f: (r) => (r.rehomed && !(r.stable_id > 0) ? `<span class="muted" data-tip="Rehomed ${fDate(r.rehomed)}${r.rehomed_to ? `: ${esc(r.rehomed_to)}` : ""}">Rehomed${r.rehomed_to ? ` · ${esc(r.rehomed_to)}` : ""}</span>` : L.stable(r.stable_id, r.stable)) }]),
+    cols: moves ? baseCols.concat(MOVES_COLS) : baseCols.concat([stableCol,
       { h: "Sire", sort: "sire", cls: "ell", f: (r) => L.horse(r.sire_id, r.sire) },
       { h: "Dam", sort: "dam", cls: "ell", f: (r) => L.horse(r.dam_id, r.dam) },
       { h: "Rating", sort: "rating", cls: "num grp-start", f: (r) => fNum(r.rating) },
@@ -8551,7 +8557,7 @@ async function horseTablePage(route) {
       { h: `<span data-tip="Where its career earnings rank among all horses, as the game works it out">Earn rank</span>`, sort: "earn_pct", cls: "num", f: (r) => (isNum(r.earn_pct) ? pctTop(r.earn_pct) : '<span class="muted">—</span>') },
       { h: `<span data-tip="How its family's earnings compare with other horses'">Pedigree</span>`, sort: "ped_pct", cls: "num", f: (r) => (isNum(r.ped_pct) ? pctBetter(r.ped_pct) : '<span class="muted">—</span>') },
       { h: "Colour", f: (r) => esc(r.color || "") },
-    ],
+    ]),
   }, route);
 }
 
