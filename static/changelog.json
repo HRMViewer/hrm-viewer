@@ -2,10 +2,12 @@
   {
     "version": "16.21.4",
     "date": "2026-12-13",
-    "title": "All horses ever really means ever",
+    "title": "Every horse a stable has ever had, with when each joined and left",
     "changes": [
-      "**A stable's All horses ever now includes horses that have left:** ones sold on, rehomed or moved to another stable. Before, it only listed horses still registered to the stable (alive or dead), so a mare you'd rehomed dropped off. A horse counts if it's there now, raced for the stable, had its yearly costs paid by it, was bred by it, was covered while one of its mares, or was bought or sold by it.",
-      "In that list the Stable column shows where each horse is now, with a Left badge if it's no longer with the stable, and Rehomed (and where to) for rehomed horses."
+      "**New toggle on a stable's horse list: Horses now / All horses ever.** All horses ever lists every horse the stable has had, including ones sold, given to another stable, rehomed or that died. Before, it only listed horses still registered to the stable, so a mare you'd rehomed dropped off.",
+      "With All horses ever on, the Stable column is replaced by **Joined** (the date, and whether it was bred there, bought and from whom for how much, or moved in), **Left** (the date, or Still here) and **Went to** (the stable it went to and whether it was sold and for how much, Rehomed and where, or Died here).",
+      "The dates come from the game's record of every change of owner. A horse with no change of owner on record for the stable (only races or yearly costs) gets its first and last dates from those, marked ~.",
+      "The All horses ever button on a stable's page opens it."
     ]
   },
   {

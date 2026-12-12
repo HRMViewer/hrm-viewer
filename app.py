@@ -9871,7 +9871,7 @@ def horse_table_query(con, q, parts=False):
     where, params = [], []
     if q.get("q"):
         where.append("h.horse_name like ?"); params.append("%" + q["q"] + "%")
-    status = q.get("status") or "alive"
+    status = q.get("status") or ("all" if (q.get("ever") == "1" and q.get("stable")) else "alive")
     if status in ("alive", "dead"):
         where.append(HORSE_STATUS_SQL[status])
     if q.get("gender"):
@@ -10005,7 +10005,98 @@ def api_horse_table(con, q):
     for r in data:
         r["auto"] = auto.get(r["id"])
         r["codes"] = codes.get(r["id"], [])
+    if q.get("ever") == "1" and to_int(q.get("stable")):
+        spells = horse_stable_spells(con, [r["id"] for r in data], to_int(q.get("stable")))
+        for r in data:
+            r["with"] = spells.get(r["id"])
     return {"total": total, "page": page, "page_size": size, "rows": data}
+
+
+def horse_stable_spells(con, hids, sid):
+    """(16.21.4) When each horse joined and left one stable, how, and where it went. The game logs every change of hands
+    in "trades" (auction sales included), so a horse's owners run: its breeder from birth (the seller in its first trade),
+    then each buyer from the trade's date. Rehoming isn't a trade: the horse just leaves the books on its rehomed date.
+    A horse tied to the stable only by races or yearly costs (no ownership on record) gets dates from those, marked approx."""
+    out = {}
+    hids = [int(h) for h in hids if h]
+    if not hids:
+        return out
+    mk = ",".join("?" * len(hids))
+    hc = set(columns(con, "horses"))
+    rh = ", h.horse_rehomed_date as rehomed, h.horse_rehomed_destination as rehomed_to" if {"horse_rehomed_date", "horse_rehomed_destination"} <= hc else ", null as rehomed, null as rehomed_to"
+    hs = {r["id"]: r for r in rows(con, "select h.horse_horse_id as id, h.horse_birth_date as birth, h.horse_deceased_date as died, h.horse_stable_id as stable_id%s from horses h where h.horse_horse_id in (%s)" % (rh, mk), hids)}
+    tr = {}
+    if has_table(con, "trades"):
+        for t in rows(con, """select trades_entity_id as hid, trades_seller_stable_id as seller, trades_buyer_stable_id as buyer, trades_cash as price, trades_date as date
+                from trades where trades_entity_type='horse' and trades_entity_id in (%s) order by trades_date, trades_trade_id""" % mk, hids):
+            tr.setdefault(t["hid"], []).append(t)
+    last_st = {}     # for a horse with no trades that's off the books: the last stable it raced for or was kept by
+    seen = {}        # races and yearly costs with this stable: (first, last)
+    if has_table(con, "race_results"):
+        for hid, st, a, b in con.execute("""select race_result_horse_id, race_result_stable_id, min(race_result_date), max(race_result_date) from race_results
+                where race_result_horse_id in (%s) group by 1, 2""" % mk, hids):
+            if st == sid:
+                seen[hid] = [a, b]
+            if b is not None and (hid not in last_st or b > last_st[hid][1]):
+                last_st[hid] = (st, b)
+    if has_table(con, "horse_financial_history"):
+        for hid, st, a, b in con.execute("""select hfh_horse_id, hfh_stable_id, min(hfh_year), max(hfh_year) from horse_financial_history
+                where hfh_horse_id in (%s) group by 1, 2""" % mk, hids):
+            ya = year_start(int(a)) if to_int(a) else None
+            yb = (year_start(int(b) + 1) - 86400) if to_int(b) else None
+            if st == sid and ya is not None:
+                s0 = seen.setdefault(hid, [ya, yb])
+                s0[0], s0[1] = min(x for x in (s0[0], ya) if x is not None), max(x for x in (s0[1], yb) if x is not None)
+            if yb is not None and (hid not in last_st or yb > last_st[hid][1]):
+                last_st[hid] = (st, yb)
+    ids = set()
+    for hid in hids:
+        h = hs.get(hid)
+        if not h:
+            continue
+        ts = tr.get(hid, [])
+        if ts:
+            spells = [{"st": ts[0]["seller"], "from": h["birth"], "how": "bred"}]
+            for t in ts:
+                spells.append({"st": t["buyer"], "from": t["date"], "how": "bought" if t["price"] else "given", "price": t["price"], "prev": t["seller"]})
+        else:
+            st = h["stable_id"] if (h["stable_id"] or 0) > 0 else (last_st.get(hid) or (None,))[0]
+            spells = [{"st": st, "from": h["birth"], "how": "bred"}]
+        for i, sp in enumerate(spells):
+            nx = spells[i + 1] if i + 1 < len(spells) else None
+            sp["to"] = nx["from"] if nx else None
+            sp["next"] = nx
+        last = spells[-1]
+        if not last.get("next"):
+            if (h["stable_id"] or 0) <= 0 and h.get("rehomed"):
+                last["to"], last["end"] = h["rehomed"], "rehomed"
+            elif h.get("died"):
+                last["to"], last["end"] = h["died"], "died"
+        mine = [sp for sp in spells if sp["st"] == sid]
+        if mine:
+            a, b = mine[0], mine[-1]
+            r = {"joined": a["from"], "how": a["how"], "price": a.get("price"), "from_id": a.get("prev"), "left": b["to"], "spells": len(mine), "approx": False}
+            if b.get("next"):
+                n = b["next"]
+                r.update({"end": "sold" if n.get("price") else "given", "to_id": n["st"], "sold_for": n.get("price")})
+            elif b.get("end"):
+                r["end"] = b["end"]
+            else:
+                r["end"] = None      # still here
+        else:
+            a, b = seen.get(hid, [None, None])
+            r = {"joined": a, "how": None, "left": b if (h["stable_id"] != sid) else None, "spells": 1, "approx": True,
+                 "end": "moved" if h["stable_id"] != sid else None, "to_id": h["stable_id"] if (h["stable_id"] or 0) > 0 else None}
+            if (h["stable_id"] or 0) <= 0 and h.get("rehomed"):
+                r.update({"end": "rehomed", "left": h["rehomed"]})
+        if r.get("end") == "rehomed":
+            r["rehomed_to"] = h.get("rehomed_to")
+        out[hid] = r
+        ids.update(x for x in (r.get("from_id"), r.get("to_id")) if x)
+    names = {i: n for i, n in con.execute("select stable_stable_id, stable_name from stables where stable_stable_id in (%s)" % ",".join(str(int(i)) for i in ids))} if ids else {}
+    for r in out.values():
+        r["from_name"], r["to_name"] = names.get(r.get("from_id")), names.get(r.get("to_id"))
+    return out
 
 
 # --------------------------------------------------------------------------- Stable table tab
