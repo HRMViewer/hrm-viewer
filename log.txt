@@ -1,0 +1,24 @@
+version 16.21.5 mode add at Sun Dec 13 01:59:35 UTC 2026
+{
+  "check": {
+    "result": "success",
+    "outputs": {
+      "version": "16.21.5",
+      "new": "add",
+      "mac": "true",
+      "linux": "false"
+    }
+  },
+  "linux": {
+    "result": "skipped",
+    "outputs": {}
+  }
+}
+total 27280
+drwxr-xr-x 2 runner runner     4096 Dec 13 01:59 .
+drwxr-xr-x 9 runner runner     4096 Dec 13 01:59 ..
+-rw-r--r-- 1 runner runner 20900602 Dec 13 01:59 HRM-Viewer-16.21.5-full.zip
+-rw-r--r-- 1 runner runner  7012804 Dec 13 01:59 HRM-Viewer-update-16.21.5.zip
+-rw-r--r-- 1 runner runner     1283 Dec 13 01:59 notes.md
+-rw-r--r-- 1 runner runner        7 Dec 13 01:59 version.txt
+job: success
