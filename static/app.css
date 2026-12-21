@@ -1952,6 +1952,12 @@ html.dark .tg.auto.bred { border-color: #3f7a57; color: #8fd3aa; }
 .sr-ad { position: relative; border: 2px solid var(--gz-rule); background: var(--panel); }
 .sr-ad::before { content: ""; position: absolute; inset: 4px; border: 1px solid var(--line); pointer-events: none; }
 .sr-rank { position: absolute; top: 10px; right: 14px; font: 800 13px var(--gz-head); color: var(--muted); }
+/* 16.22: picture buttons on a horse's box (not in the picture itself); they show when you point at the box */
+.sr-snap { position: absolute; top: 8px; left: 12px; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; z-index: 2; }
+.sh-ad:hover .sr-snap, .sh-ad:focus-within .sr-snap { opacity: 1; }
+.sr-snap .btn { display: inline-flex; align-items: center; gap: 5px; }
+.sr-snap .btn svg { width: 14px; height: 14px; }
+@media (hover: none) { .sr-snap { opacity: 1; } }
 .sr-big { padding: 14px 22px 12px; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .sr-car .gz-slide { padding: 2px 2px 12px; }
 .sr-head { text-align: center; border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 12px; }

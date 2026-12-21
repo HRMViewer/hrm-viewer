@@ -7171,8 +7171,9 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
           ${fMoneyShort(b.earnings)} won by ${male ? "his" : "her"} foals${male && r.stud_fee ? ` · stud fee ${fMoneyShort(r.stud_fee)}` : ""}<br>
           <b>G1 winners: ${fNum(b.g1_winners)}</b>${b.g1_wins ? ` (${fNum(b.g1_wins)} G1 wins)` : ""} · <b>Other Group &amp; listed winners: ${fNum(b.other_gl)}</b></p></div>
         <div class="sh-bkids"><h3>Best offspring</h3>${kids || '<p class="np-foot">None has won yet.</p>'}</div></div>` : "";
-    return `<article class="sr-ad sr-big sh-ad">
-      <div class="sr-rank">${n} of ${list.length}</div>
+    return `<article class="sr-ad sr-big sh-ad" data-snap-name="${esc(r.name || "")}">
+      <div class="sr-snap" data-snap-skip><button class="btn sm" data-snap="gallery" data-hid="${r.id}" data-tip="Take a picture of this box and keep it in ${esc(r.name || "the horse")}'s gallery">${ICON_PHOTO}Save to gallery</button><button class="btn sm" data-snap="download" data-hid="${r.id}" data-tip="Take a picture of this box and download it (PNG)">${ICON_DL}Download</button></div>
+      <div class="sr-rank" data-snap-skip>${n} of ${list.length}</div>
       <header class="sr-head"><h2>${L.horse(r.id, r.name)}</h2><div class="sr-sub">${esc(r.color || "")} · ${esc(r.gender || "")} · ${fNum(age(r.birth, r.died))} years old</div></header>
       <div class="sr-body sh-body">
         <figure class="sr-fig">${pic}</figure>
@@ -7216,6 +7217,65 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
   const note = (thisOnly ? "Counting only races run for this stable · " : "") + (hview === "slider" ? "Best Group records first" : "Click a heading to sort");
   return `<section class="panel"><div class="panel-head"><h2>Horses <span class="muted small">${fNum(list.length)}</span></h2><span class="note">${note} · <a href="#/stable/${sid}/horses">Full records on Stable horses →</a></span></div>${bar}${body}</section>`;
 }
+
+// ------------------------------------------------------------------ 16.22: a picture of a horse's box on a stable's Overview
+// The box is drawn into a PNG in the page itself (html-to-image, loaded the first time it's needed), without the buttons
+// and the "3 of 139"; then it's added to the horse's gallery or downloaded.
+let SNAP_LIB = null;
+function snapLib() {
+  if (window.htmlToImage) return Promise.resolve(window.htmlToImage);
+  return SNAP_LIB || (SNAP_LIB = new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = "/html-to-image.js?v=" + encodeURIComponent((STATUS && STATUS.version) || "");
+    s.onload = () => ok(window.htmlToImage); s.onerror = () => { SNAP_LIB = null; no(new Error("the picture maker didn't load")); };
+    document.head.appendChild(s);
+  }));
+}
+function snapBg(el) {
+  for (let e = el; e; e = e.parentElement) {
+    const c = getComputedStyle(e).backgroundColor;
+    if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) return c;
+  }
+  return getComputedStyle(document.body).backgroundColor || "#111";
+}
+async function snapBox(box) {
+  const lib = await snapLib();
+  await document.fonts.ready;
+  return lib.toBlob(box, {
+    pixelRatio: Math.max(2, window.devicePixelRatio || 1), backgroundColor: snapBg(box), cacheBust: false,
+    style: { margin: "0", transform: "none" },
+    filter: (n) => !(n.dataset && "snapSkip" in n.dataset),
+  });
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-snap]");
+  if (!b) return;
+  e.preventDefault();
+  const box = b.closest(".sh-ad"), hid = b.dataset.hid, name = (box && box.dataset.snapName) || "Horse";
+  if (!box || b.disabled) return;
+  b.disabled = true;
+  const t = toast("Taking the picture…", null, 60000);
+  try {
+    const blob = await snapBox(box);
+    if (!blob) throw new Error("the picture came out empty");
+    t.remove();
+    if (b.dataset.snap === "download") {
+      const day = (GD() && new Date(GD() * 1000).toISOString().slice(0, 10)) || "";
+      saveBlob(blob, `${name.replace(/[\\/:*?"<>|]+/g, "").trim() || "Horse"}${day ? " " + day : ""}.png`);
+    } else {
+      const r = await fetch(`/api/horse_images/${hid}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "it couldn't be saved (" + r.status + ")");
+      await loadHorsePics(true);
+      toast(`Saved to ${esc(name)}'s gallery.`, ["Open gallery", () => galleryOpen(hid, name)]);
+    }
+  } catch (err) {
+    t.remove();
+    toast(`Couldn't take the picture: ${esc(err.message || String(err))}`);
+  } finally {
+    b.disabled = false;
+  }
+});
 
 // ------------------------------------------------------------------ 16.13.3: a stable's Stable horses tab
 // This stable's horses, or every horse your stables own or bred (yours: the ones you own and those held by more than half);
