@@ -5221,6 +5221,7 @@ def api_stable_horses(con, sid, q):
         h.horse_deceased_date as died, h.horse_stable_id as stable_id, st.stable_name as stable, h.horse_international_rating as rating,
         h.horse_form as form, h.horse_value_calculated as value, h.horse_condition as condition, h.horse_career_earnings as earnings,
         h.horse_color as color, h.horse_peak_rating as peak,
+        h.horse_breeding_parent_stallion_id as sire_id, h.horse_breeding_parent_mare_id as dam_id,
         coalesce(s.starts, 0) as starts, coalesce(s.wins, 0) as wins, coalesce(s.seconds, 0) + coalesce(s.thirds, 0) as places,
         coalesce(s.seconds, 0) as seconds, coalesce(s.thirds, 0) as thirds, h.horse_sex as sex, h.horse_stud_fee as stud_fee,
         %s as g1, %s as g2, %s as g3, %s as listed%s
@@ -5255,6 +5256,10 @@ def api_stable_horses(con, sid, q):
             if hid in id_set:
                 bred[hid] = bsid
     bn = name_map(con, "stables", "stable_stable_id", "stable_name", list(set(bred.values())))
+    # (16.22) the sire's and dam's names, for the line under each horse's name on the Overview's slider
+    pn = name_map(con, "horses", "horse_horse_id", "horse_name", list({x for r in data for x in (r.get("sire_id"), r.get("dam_id")) if x and x > 0}))
+    for r in data:
+        r["sire"], r["dam"] = pn.get(r.get("sire_id")), pn.get(r.get("dam_id"))
     ads = q.get("ads") == "1"
     big = {}
     if q.get("wins") == "1" and ids:

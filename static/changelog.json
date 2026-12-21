@@ -2,10 +2,11 @@
   {
     "version": "16.22.0",
     "date": "2026-12-22",
-    "title": "A picture of a horse's box",
+    "title": "A picture of a horse's box, and its sire and dam",
     "changes": [
       "**Save a horse's box as a picture.** On a stable's Overview, point at a horse's box in the slider for two new buttons: **Save to gallery** puts a picture of the box (photo, racing career, Group wins, top races, breeding record and value) into that horse's gallery, and **Download** saves the same picture as a PNG.",
-      "The buttons and the \"3 of 139\" are left out of the picture. It's made at double size so it stays sharp, in your current colours."
+      "The buttons and the \"3 of 139\" are left out of the picture. It's made at double size so it stays sharp, in your current colours.",
+      "Each horse's box on a stable's Overview now shows its sire and dam under its name (by … out of …), each a link to that horse."
     ]
   },
   {

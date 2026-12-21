@@ -7174,7 +7174,8 @@ function stableHorsesShow(sid, d, sh, hat, hview, q) {
     return `<article class="sr-ad sr-big sh-ad" data-snap-name="${esc(r.name || "")}">
       <div class="sr-snap" data-snap-skip><button class="btn sm" data-snap="gallery" data-hid="${r.id}" data-tip="Take a picture of this box and keep it in ${esc(r.name || "the horse")}'s gallery">${ICON_PHOTO}Save to gallery</button><button class="btn sm" data-snap="download" data-hid="${r.id}" data-tip="Take a picture of this box and download it (PNG)">${ICON_DL}Download</button></div>
       <div class="sr-rank" data-snap-skip>${n} of ${list.length}</div>
-      <header class="sr-head"><h2>${L.horse(r.id, r.name)}</h2><div class="sr-sub">${esc(r.color || "")} · ${esc(r.gender || "")} · ${fNum(age(r.birth, r.died))} years old</div></header>
+      <header class="sr-head"><h2>${L.horse(r.id, r.name)}</h2><div class="sr-sub">${esc(r.color || "")} · ${esc(r.gender || "")} · ${fNum(age(r.birth, r.died))} years old</div>
+        ${r.sire || r.dam ? `<div class="sr-sub sr-par">by ${r.sire_id > 0 ? L.horse(r.sire_id, r.sire || "unknown") : "unknown"} out of ${r.dam_id > 0 ? L.horse(r.dam_id, r.dam || "unknown") : "unknown"}</div>` : ""}</header>
       <div class="sr-body sh-body">
         <figure class="sr-fig">${pic}</figure>
         <div class="sh-side">
