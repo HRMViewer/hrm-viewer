@@ -1,0 +1,35 @@
+{
+  "check": {
+    "result": "success",
+    "outputs": {
+      "new": "yes",
+      "mac": "true",
+      "linux": "true",
+      "version": "16.23.2"
+    }
+  },
+  "linux": {
+    "result": "success",
+    "outputs": {}
+  },
+  "mac": {
+    "result": "success",
+    "outputs": {}
+  },
+  "mac_2": {
+    "result": "skipped",
+    "outputs": {}
+  },
+  "mac_3": {
+    "result": "skipped",
+    "outputs": {}
+  },
+  "release": {
+    "result": "success",
+    "outputs": {}
+  },
+  "add-mac": {
+    "result": "success",
+    "outputs": {}
+  }
+}
