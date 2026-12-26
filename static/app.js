@@ -223,6 +223,13 @@ function axisMoney(v, step) {
   if (dp) t = t.replace(FMT_AXIS_TRIM_RE, "");
   return withSym(c < 0, t + u[1]);
 }
+// (16.22.1) a length of time worked out from two race times (like a runner's last 50%), as m:ss.sss like the finish time;
+// rounded, not cut, since the difference of two times has nothing left to match the game's display
+function fDur(sec) {
+  if (!isNum(sec) || sec <= 0) return "—";
+  const ms = Math.round(sec * 1000), m = Math.floor(ms / 60000), s = (ms - m * 60000) / 1000;
+  return m ? `${m}:${s.toFixed(3).padStart(6, "0")}` : s.toFixed(3);
+}
 function fTime(sec) {
   if (!isNum(sec) || sec <= 0) return "—";
   // Match the game's display: it keeps times at single precision and cuts (not rounds) to 3 decimals.
@@ -4356,7 +4363,7 @@ function fastestSections(list, dist) {
   if (tops) cells.push(`<div class="fs"><div class="l">Top speed <span class="muted">${SEC_NAMES[tops.t.k - 1]}</span></div>
       <div class="v"><span class="sec-best">${fSpeed(tops.t.kmh)}</span> ${L.horse(tops.x.horse_id, tops.x.horse)}</div><div class="s">fastest section speed in the race · finished ${ord(tops.x.rank)}</div></div>`);
   if (late) cells.push(`<div class="fs"><div class="l">Last 50% <span class="muted">${fLenRange(Math.round(D / 2), D)}</span></div>
-      <div class="v"><b>${late.v.toFixed(2)}</b> ${L.horse(late.x.horse_id, late.x.horse)}</div><div class="s">${fSpeed((D / 2 / late.v) * 3.6)} · finished ${ord(late.x.rank)}</div></div>`);
+      <div class="v"><b>${fDur(late.v)}</b> ${L.horse(late.x.horse_id, late.x.horse)}</div><div class="s">${fSpeed((D / 2 / late.v) * 3.6)} · finished ${ord(late.x.rank)}</div></div>`);
   return `<div class="rp-h" style="margin-top:0">Fastest sections</div><div class="fastest">${cells.join("")}</div>`;
 }
 // Top speed: the fastest average speed the runner held over any one section of the race
@@ -4394,7 +4401,7 @@ function sectionalsTable(list, dist) {
     { h: "Finish time", cls: "num", f: (x) => `<b>${fTime(x.t5)}</b>` },
     { h: `<span title="Fastest average speed this runner held over any one section of the race">Top speed</span><div class="sec-m">and where</div>`, cls: "num",
       f: (x) => { const t = topSpeed(x, D); return t ? `<span class="${Math.abs(t.kmh - topBest) < 1e-6 ? "sec-best" : ""}">${fSpeed(t.kmh)}</span><div class="sec-sub">${SEC_NAMES[t.k - 1]}</div>` : "—"; } },
-    { h: "Last 50% <div class=\"sec-m\">late speed</div>", cls: "num", f: (x) => (isNum(x.t5) && isNum(x.t2) ? `${(x.t5 - x.t2).toFixed(2)}<div class="sec-sub">${kmh(D / 2, x.t5 - x.t2)}</div>` : "—") },
+    { h: "Last 50% <div class=\"sec-m\">time · speed</div>", cls: "num", f: (x) => (isNum(x.t5) && isNum(x.t2) ? `${fDur(x.t5 - x.t2)}<div class="sec-sub">${kmh(D / 2, x.t5 - x.t2)}</div>` : "—") },
     { h: `<span title="The game's own speed reading as the horse crossed the line">Speed at finish</span>`, cls: "num", f: (x) => (isNum(x.v5) ? fSpeed(x.v5 * 3.6) : "—") },
   ]);
   return `<div class="rp-h">All runners</div>` + table(cols, list, { wide: true });

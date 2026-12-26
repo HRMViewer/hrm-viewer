@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.22.1",
+    "date": "2026-12-26",
+    "title": "Last 50% shown as a time",
+    "changes": [
+      "Sectionals: the **Last 50%** time is now shown like the finish time (1:11.200 rather than 71.20), with the speed under it, so it can't be mistaken for a speed. The same goes for the Last 50% box in Fastest sections. The column heading now says time · speed."
+    ]
+  },
+  {
     "version": "16.22.0",
     "date": "2026-12-22",
     "title": "A picture of a horse's box, and its sire and dam",
