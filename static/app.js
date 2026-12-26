@@ -6690,7 +6690,7 @@ function newsHeadlines(d, N, name, nm, listsHref) {
   // a picture: the horse's profile photo, or a drawn panel for the section
   const art = (horseId, cls, big, small) => {
     const pic = horseId && horsePic(horseId);
-    return pic ? `<div class="nw-img ${cls}">${horsePicBox(horseId, "nw-pic")}</div>`
+    return pic ? `<div class="nw-img nw-photo ${cls}">${horsePicBox(horseId, "nw-pic")}</div>`
       : `<div class="nw-img nw-art ${cls}"><span class="nw-big">${big}</span>${small ? `<span class="nw-small">${esc(small)}</span>` : ""}</div>`;
   };
   const race = (r, lead) => {

@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.23.1",
+    "date": "2026-12-26",
+    "title": "Whole photos in the Gazette",
+    "changes": [
+      "Racing Gazette front page: a horse's photo now shows whole, at the same 4:3 shape as on the stable page, instead of a thin strip cut out of the middle. The drawn panels (G1, sales, shares and so on) stay as they were."
+    ]
+  },
+  {
     "version": "16.23.0",
     "date": "2026-12-26",
     "title": "What each column means",

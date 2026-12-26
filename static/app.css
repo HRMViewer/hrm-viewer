@@ -2116,3 +2116,7 @@ table.bl-tend tr.bl-sec td { font-weight: 700; color: var(--ink) !important; bac
 table.data thead th.th-tip { cursor: help; }
 table.data thead th.th-tip:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 table.data thead th.sortable.th-tip, table.data thead th[data-sort].th-tip { cursor: pointer; }
+
+/* 16.23.1: a horse's photo in the Gazette shows whole, at its own shape, instead of a thin strip cut from the middle */
+.nw-img.nw-photo, .gz-story .nw-img.nw-photo, .gz-lead-fig .nw-img.nw-photo { height: auto; }
+.nw-img.nw-photo .nw-pic { height: auto; aspect-ratio: 4 / 3; }   /* the same shape as the stable slider and the photo framing */
