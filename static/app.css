@@ -2117,7 +2117,8 @@ table.data thead th.th-tip { cursor: help; }
 table.data thead th.th-tip:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 table.data thead th.sortable.th-tip, table.data thead th[data-sort].th-tip { cursor: pointer; }
 
-/* 16.23.1: a horse's photo in the Gazette shows whole (4:3, the stable slider's shape), centred in the same size box as the
-   drawn panels, instead of a thin strip cut from the middle */
-.nw-img.nw-photo { display: flex; justify-content: center; background: linear-gradient(135deg, var(--header-3), var(--header)); }
-.nw-img.nw-photo .nw-pic { height: 100%; width: auto; aspect-ratio: 4 / 3; }
+/* 16.23.1: a horse's photo in the Gazette's grid of stories shows whole (4:3, the stable slider's shape), centred in the same
+   size box as the drawn panels, instead of a thin strip cut from the middle */
+.gz-story .nw-img.nw-photo { display: flex; justify-content: center; background: linear-gradient(135deg, var(--header-3), var(--header)); }
+.gz-story .nw-img.nw-photo .nw-pic { height: 100%; width: auto; aspect-ratio: 4 / 3; }
+/* (16.23.2) the lead story's photo stays as it was: filling its frame */

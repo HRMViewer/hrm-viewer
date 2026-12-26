@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.23.2",
+    "date": "2026-12-26",
+    "title": "Gazette lead story photo back as it was",
+    "changes": [
+      "The lead story's photo at the top of the Racing Gazette fills its frame again, as before 16.23.1 (16.23.1 had put thin bars down its sides). The smaller whole-horse photos in the grid of stories below stay."
+    ]
+  },
+  {
     "version": "16.23.1",
     "date": "2026-12-26",
     "title": "Whole photos in the Gazette",
