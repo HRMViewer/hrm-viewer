@@ -1,5 +1,15 @@
 [
   {
+    "version": "16.23.0",
+    "date": "2026-12-26",
+    "title": "What each column means",
+    "changes": [
+      "**Point at any column heading in any table** to see a short description of what that column shows (a dotted underline appears). This covers every table in the viewer, from race results and sectionals to finances, breeding, sales and shares.",
+      "Chart legends do the same: point at a line's name for what it shows (click still hides or shows the line).",
+      "Headings that already had their own description keep it."
+    ]
+  },
+  {
     "version": "16.22.1",
     "date": "2026-12-26",
     "title": "Last 50% shown as a time",

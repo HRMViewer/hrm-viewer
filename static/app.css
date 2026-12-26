@@ -2111,3 +2111,8 @@ table.bl-tend tr.bl-sec td { font-weight: 700; color: var(--ink) !important; bac
 .bl-sum-x { margin-left: auto; color: var(--blue, #1d63d6); font-weight: 600; font-size: calc(var(--tf) - 1px); }
 .bl-details > .bl-box { padding: 0 14px 14px; }
 .bl-details .bl-head { margin: 0 0 10px; }
+
+/* 16.23: column headings with a description on hover */
+table.data thead th.th-tip { cursor: help; }
+table.data thead th.th-tip:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+table.data thead th.sortable.th-tip, table.data thead th[data-sort].th-tip { cursor: pointer; }
