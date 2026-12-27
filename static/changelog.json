@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.24.1",
+    "date": "2026-12-27",
+    "title": "Yearly totals fix",
+    "changes": [
+      "Fixed **Yearly totals after 5 years** stopping with \"NOT NULL constraint failed: transactions.transaction_from_entity_account\" the first time it ran (with Compact now, or a load from stored data made before 16.24). Nothing was changed when it stopped: the stored data stayed as it was. The setting is still off unless you switch it on."
+    ]
+  },
+  {
     "version": "16.24.0",
     "date": "2026-12-27",
     "title": "Smaller stored data, and a new Yearly totals setting (off unless you switch it on)",

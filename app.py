@@ -1316,10 +1316,14 @@ def rollup_old(con, prior):
         out["max_id"]["transactions"] = max(out["max_id"].get("transactions") or 0,
                                             last_id_before(con, "transactions", "transaction_transaction_id", "transaction_date", cut))
         nxt = min(ROLL_ID_BASE, con.execute("select coalesce(min(transaction_transaction_id), 0) from transactions").fetchone()[0]) - 1
+        # any other column (the game's account columns, which it marks NOT NULL, while they're still there) takes the
+        # group's smallest value (16.24.1)
+        rest = [c for c in columns(con, "transactions") if c not in need]
         before = con.total_changes
-        con.execute("""insert into transactions (transaction_transaction_id, %s, transaction_date, transaction_amount)
-            select %d - (row_number() over ()), %s, min(transaction_date), sum(transaction_amount) from transactions where %s
-            group by %s, %s having count(*) >= 2""" % (", ".join(key), nxt, ", ".join(key), cand, yr("transaction_date"), ", ".join(key)))
+        con.execute("""insert into transactions (transaction_transaction_id, %s, transaction_date, transaction_amount%s)
+            select %d - (row_number() over ()), %s, min(transaction_date), sum(transaction_amount)%s from transactions where %s
+            group by %s, %s having count(*) >= 2""" % (", ".join(key), "".join(", " + qident(c) for c in rest), nxt, ", ".join(key),
+                                                     "".join(", min(%s)" % qident(c) for c in rest), cand, yr("transaction_date"), ", ".join(key)))
         made = con.total_changes - before
         if made:
             con.execute("""create index hrmv_rollup_tmp on transactions(transaction_type, transaction_from_entity_id, transaction_to_entity_id)
@@ -14238,7 +14242,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.24.0"
+VERSION = "16.24.1"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
