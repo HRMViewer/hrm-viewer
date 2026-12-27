@@ -946,7 +946,7 @@ def fdate(ts):
 # (and those horses' parents) are never thinned; that set only grows (meta "compact_keep").
 #  - (16.24) the columns the viewer never reads are dropped from the tables below, and two whole tables it never reads
 #    (story_relationships: who knows whom, city_travel_matrix: the distance between every pair of cities)
-#  - (16.24, "rollup", on unless switched off) other people's history older than 5 years is kept as yearly totals: see ROLLUP below
+#  - (16.24, "rollup", off unless switched on) other people's history older than 5 years is kept as yearly totals: see ROLLUP below
 COMPACT_DROP = ("rating_history", "race_replays", "story_relationships", "city_travel_matrix")
 COMPACT_COLS = {
     "transactions": ("transaction_from_entity_account", "transaction_from_entity_account_id",
@@ -968,7 +968,7 @@ COMPACT_DUP_KEY = re.compile(r"(\bINTEGER\s+PRIMARY\s+KEY(?:\s+NOT\s+NULL)?)\s+U
 def compact_settings():
     c = read_json(CONFIG_FILE, {}).get("compact") or {}
     on = bool(c.get("on"))
-    return {"on": on, "thin": on and bool(c.get("thin")), "rollup": on and c.get("rollup") is not False,
+    return {"on": on, "thin": on and bool(c.get("thin")), "rollup": on and c.get("rollup") is True,
             "rollup_years": ROLLUP_YEARS, "disk": os.name == "nt" and c.get("disk") is True, "disk_available": os.name == "nt"}
 
 
@@ -1201,7 +1201,7 @@ def compact_pre(con, thin, prior_keep, rollup=False, prior_roll=None):
 
 
 # --------------------------------------------------------------------------- older history as yearly totals (16.24)
-# With compacting on (and "rollup" not switched off), other people's history older than ROLLUP_YEARS whole years before
+# With compacting on and "rollup" switched on (off to begin with), other people's history older than ROLLUP_YEARS whole years before
 # the game year is kept as yearly totals, so the stored data stops growing with every year played:
 #  - payments: one row per year, payer, payee, kind, category and note (the amounts added up, dated on the first of them).
 #    A payment that's the only one of its kind that year (a race prize, a horse sale) stays as it is. The totals get
