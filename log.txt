@@ -1,0 +1,26 @@
+version 16.24.3 mode yes at Sun Dec 27 06:38:12 UTC 2026
+{
+  "check": {
+    "result": "success",
+    "outputs": {
+      "version": "16.24.3",
+      "new": "yes",
+      "mac": "true",
+      "linux": "true"
+    }
+  },
+  "linux": {
+    "result": "success",
+    "outputs": {}
+  }
+}
+total 64180
+drwxr-xr-x 2 runner runner     4096 Dec 27 06:38 .
+drwxr-xr-x 9 runner runner     4096 Dec 27 06:38 ..
+-rw-r--r-- 1 runner runner 20929348 Dec 27 06:38 HRM-Viewer-16.24.3-full.zip
+-rw-r--r-- 1 runner runner 37630519 Dec 27 06:38 HRM-Viewer-16.24.3-linux.tar.gz
+-rw-r--r-- 1 runner runner  7039725 Dec 27 06:38 HRM-Viewer-update-16.24.3.zip
+-rw-r--r-- 1 runner runner    95158 Dec 27 06:38 linux-screenshot.png
+-rw-r--r-- 1 runner runner      840 Dec 27 06:38 notes.md
+-rw-r--r-- 1 runner runner        7 Dec 27 06:38 version.txt
+job: success
