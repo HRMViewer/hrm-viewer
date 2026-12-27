@@ -6890,8 +6890,18 @@ def api_stable_horse_money(con, sid, q):
             for hid, d, fee, payer in con.execute("select breeding_stallion_id, breeding_birth_date, breeding_fee, breeding_stable_id from breeding where breeding_stallion_id in (%s) and breeding_fee>0" % marks, chunk):
                 if payer != sid and within(H[hid], d):
                     put(hid, "inc", "Stud fees", yr(d), fee)
-            for hid, d, fee in con.execute("select breeding_mare_id, breeding_birth_date, breeding_fee from breeding where breeding_mare_id in (%s) and breeding_stable_id=? and breeding_fee>0" % marks, chunk + [sid]):
-                put(hid, "exp", "Breeding fees", yr(d), fee)
+        # (16.24.3) the fee this stable paid to put a mare to a stallion goes on the foal it made, if the foal's one of its
+        # horses (a covering with no foal, or one that never joined, stays on the mare)
+        for mare, foal, d, fee in con.execute("""select breeding_mare_id, breeding_horse_id, breeding_birth_date, breeding_fee from breeding
+                where breeding_stable_id=? and breeding_fee>0""", (sid,)):
+            try:
+                foal = int(foal) if foal is not None else None
+            except (TypeError, ValueError):
+                foal = None
+            if foal in H and foal not in (0, -1):
+                put(foal, "exp", "Breeding fee", yr(d), fee)
+            elif mare in H:
+                put(mare, "exp", "Breeding fees (no foal)", yr(d), fee)
     hfh_years = {}
     for r in hfh:
         hfh_years.setdefault(r["id"], set()).add(r["year"])
@@ -14242,7 +14252,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.24.2"
+VERSION = "16.24.3"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")
