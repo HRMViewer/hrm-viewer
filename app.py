@@ -6278,8 +6278,8 @@ def merge_horse_money(parts, ids):
         for k in ("inc", "exp"):
             for c, v in m[k].items():
                 tot[k][c] = tot[k].get(c, 0) + v
-        if m["current_in"] is not None:      # still in one of the group's stables: with the group until now (16.24.4)
-            m["status"], m["now_stable_id"], m["now_stable"], m["to"] = "current", None, None, None
+        if m["current_in"] is not None:
+            m["status"], m["now_stable_id"], m["now_stable"] = "current", None, None
         elif m.get("now_stable_id") in ids:      # moved to another of the group's stables and left from there
             m["now_stable_id"], m["now_stable"] = None, None
         m.update(income=inc, expenses=exp, net=inc - exp, years=[{"year": y, **v} for y, v in sorted(m["years"].items())])
@@ -14255,7 +14255,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.24.4"
+VERSION = "16.24.3"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

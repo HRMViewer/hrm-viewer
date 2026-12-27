@@ -1,13 +1,5 @@
 [
   {
-    "version": "16.24.4",
-    "date": "2026-12-27",
-    "title": "Group horse finances dates fix",
-    "changes": [
-      "**Horse finances → Whole group**: a horse that moved between the group's stables and is still in one of them shows as with the group until now, not until the day it moved."
-    ]
-  },
-  {
     "version": "16.24.3",
     "date": "2026-12-27",
     "title": "Breeding fees on the foals",
