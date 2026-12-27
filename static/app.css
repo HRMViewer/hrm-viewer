@@ -731,6 +731,7 @@ table.fin-detail tr.fin-type td:first-child { padding-left: 28px; }
 table.fin-detail .amt { font-weight: inherit; }
 table.fd-pay { margin: 2px 0 4px; }
 table.fd-pay th { font-size: var(--fs-xs); }
+.fd-yearly { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 /* 10.5: Horse finances tab */
 table.hm-table td { vertical-align: middle; }
 table.hm-table .amt { display: inline; font-weight: 600; }

@@ -3144,7 +3144,7 @@ async function personFinancePage(route) {
     return finSect("Monthly", "Cash, and money in and out, month by month", bar) + `<div class="grid cols-2">${panel(tipT("Cash", FIN_TIPS.cash_chart), lineChart([{ name: "Cash", points: c }], MO))}
       ${panel("Money in vs out", lineChart([
         { name: "Money in", color: "#1f5240", points: m.map((x) => [x.date, x.income_total]) }, { name: "Money out", color: "#c0504d", points: m.map((x) => [x.date, x.expense_total]) }], MO),
-        "Monthly · older years the game only keeps as yearly totals aren't in here")}</div>`;
+        "Monthly · older years the game only keeps as yearly totals aren't in here" + rollupNote(f.monthly_from))}</div>`;
   };
   FIN_VIEW = { yrs: (v) => yearlyHtml(v), mrs: (v) => monthlyHtml(v) };
   html += `<div id="fin-yrs">${yearlyHtml(q.yrs || finYearsDefault())}</div><div id="fin-mrs">${monthlyHtml(q.mrs || chartDefaultRange())}</div>`;
@@ -4898,7 +4898,9 @@ function finDetailSection(fin, q, id) {
     const payee = (x) => (x.to_type === "person" && x.to_name ? L.person(x.to_id, x.to_name) : x.to_type === "stable" && x.to_name ? L.stable(x.to_id, x.to_name)
       : x.to_type === "racecourse" && x.to_name ? L.course(x.to_id, x.to_name) : esc(finLabel(x.to_type || "—")));
     const bar = (pct, cls) => `<span class="sbar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%"></i></span>`;
-    const payRows = (list, extra) => list.map((x) => `<tr data-fsearch="${esc(`${x.note || ""} ${x.to_name || ""} ${extra}`.toLowerCase())}"><td class="nowrap">${fDate(x.date)}</td><td>${payee(x)}</td><td>${esc(x.note || "")}</td><td class="num">${fMoney(x.amount)}</td></tr>`).join("");
+    const payRows = (list, extra) => list.map((x) => `<tr data-fsearch="${esc(`${x.note || ""} ${x.to_name || ""} ${extra}`.toLowerCase())}"><td class="nowrap">${x.yearly
+      ? `<span class="fd-yearly" data-tip="Every payment like this in ${new Date(x.date * 1000).getUTCFullYear()}, added up: the viewer keeps other people's payments from more than ${ROLLUP_YEARS()} years back as yearly totals">${new Date(x.date * 1000).getUTCFullYear()} total</span>`
+      : fDate(x.date)}</td><td>${payee(x)}</td><td>${esc(x.note || "")}</td><td class="num">${fMoney(x.amount)}</td></tr>`).join("");
     const sid = id;
     const top = det.categories[0];
     // long lists start tidy: only the biggest category is opened out
@@ -4931,6 +4933,7 @@ function finDetailSection(fin, q, id) {
       </div>
       <div class="fd-tools">${pick}<input type="search" class="fd-filter" placeholder="${W.filter}" aria-label="${W.filter}">
         <span class="grow"></span><button class="btn sm" data-fd-all="open" data-tip="Show every type in every category">Open all</button><button class="btn sm" data-fd-all="close" data-tip="Fold everything back to the categories">Close all</button></div>
+      ${fin.rollup_year && year < fin.rollup_year ? `<div class="note-line">${year} is more than ${ROLLUP_YEARS()} years back, so the viewer keeps these payments as yearly totals: one line for each payer, payee and kind of payment (one-offs stay as they were), and no month-by-month detail.</div>` : ""}
       ${!qMonth && yearMonths.some((m) => !logMonths.includes(m)) ? `<div class="note-line">The payment log covers ${MNS[logMonths[0] - 1]}–${MNS[logMonths[logMonths.length - 1] - 1]} ${year} only; pick an earlier month to see it from the monthly figures.</div>` : ""}
       <div class="fd-none empty" hidden>Nothing matches that filter.</div>
       <div class="tbl-wrap"><table class="data fin-detail nosort${inc ? " is-in" : ""}"><thead><tr><th>Category / type</th><th class="num">Payments</th><th class="num">Total</th><th class="num">Average</th><th class="fd-share">Share</th></tr></thead>
@@ -4939,9 +4942,12 @@ function finDetailSection(fin, q, id) {
   let html = finSect("Payments &amp; months", "Every payment for the year or month you pick, and each month's figures", "");
   html += `<div>${panel(`${W.what} detail${allYears.length ? " · " + esc(period) : ""}`, body,
     fromLog ? "From the game's payment log, so it can differ a little from the monthly totals above · ▸ shows each payment" : "From the game's monthly figures, by category")}</div>`;
-  html += `<div style="margin-top:16px">${panel("Month by month", finMonthly(fin.months || []), "Each month's income and expenses · ▸ shows the categories")}</div>`;
+  html += `<div style="margin-top:16px">${panel("Month by month", finMonthly(fin.months || []), "Each month's income and expenses · ▸ shows the categories" + rollupNote(fin.monthly_from))}</div>`;
   return html;
 }
+// 16.24: other people's history from more than ROLLUP_YEARS years back is kept as yearly totals (Settings → Stored data)
+const ROLLUP_YEARS = () => (STATUS && STATUS.compact && STATUS.compact.rollup_years) || 5;
+const rollupNote = (from) => (from ? ` · month by month from ${new Date(from * 1000).getUTCFullYear()}: earlier years are kept as yearly totals` : "");
 const finSect = (title, sub, bar) => `<div class="fin-sect"><div class="fin-sect-h"><h2>${title}</h2><span class="muted small">${sub}</span></div>${bar}</div>`;
 const finRangeBar = (name, cur, opts) => `<div class="fin-range"><div class="seg">${opts.map(([v, t]) => `<button data-fsel="${name}" data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>
     <span class="small muted">Starts on <a href="#/settings?s=pages">your chart setting</a></span></div>`;
@@ -5013,7 +5019,7 @@ async function stableFinancePage(route) {
     return sect("Monthly", "Cash, net worth, income and expenses month by month", bar) + `<div class="grid cols-2">${panel("Net worth & cash", lineChart([
       { name: "Net worth", points: m.map((f) => [f.date, f.net_worth]) }, { name: "Cash", points: m.map((f) => [f.date, f.cash]) }], MO))}
       ${panel("Income vs expenses", lineChart([
-        { name: "Income", color: "#1f5240", points: m.map((f) => [f.date, f.income]) }, { name: "Expenses", color: "#c0504d", points: m.map((f) => [f.date, f.expenses]) }], MO), lf.snapshot_date ? "Monthly · latest " + fDate(lf.snapshot_date) : "Monthly")}</div>`;
+        { name: "Income", color: "#1f5240", points: m.map((f) => [f.date, f.income]) }, { name: "Expenses", color: "#c0504d", points: m.map((f) => [f.date, f.expenses]) }], MO), (lf.snapshot_date ? "Monthly · latest " + fDate(lf.snapshot_date) : "Monthly") + rollupNote(d.monthly_from || fin.monthly_from))}</div>`;
   };
   FIN_VIEW = { yrs: (v) => yearlyHtml(v), mrs: (v) => monthlyHtml(v) };
   html += `<div id="fin-yrs">${yearlyHtml(q.yrs || finYearsDefault())}</div><div id="fin-mrs">${monthlyHtml(q.mrs || chartDefaultRange())}</div>`;
@@ -10881,7 +10887,10 @@ function compactBox() {
   return [
     row("Compact stored data", `Drops the parts of each save the viewer never shows, so the stored copy is smaller. Loading takes a little longer. <b>What's dropped can't be brought back.</b>`,
       sw("set-compact", c.on),
-      `Each time a save is loaded it drops the game's rating history and race replays, its <i>Yearly Summary</i> story entries and their hidden data, and other people's horses' raw race positions once their sectional times are worked out (the sectionals are kept). It also rebuilds the biggest tables without a duplicate copy of their ID index. Older records the game has since deleted only exist in your stored copy, which is why what's dropped can't come back.`),
+      `Each time a save is loaded it drops the game's rating history and race replays, its <i>Yearly Summary</i> story entries and their hidden data, and other people's horses' raw race positions once their sectional times are worked out (the sectionals are kept). It also rebuilds the biggest tables without a duplicate copy of their ID index, and leaves out the columns and tables no page reads (who-knows-whom and the city distance table, and a few unused columns of payments, race results, stat snapshots, story entries and illnesses). Older records the game has since deleted only exist in your stored copy, which is why what's dropped can't come back.`),
+    row(`Yearly totals after ${c.rollup_years || 5} years`, `Other people's history from more than ${c.rollup_years || 5} years before the game year is kept as yearly totals instead of every payment, so the stored data stops growing with each year you play and loads stay quicker. Needs Compact stored data on. <b>The detail it replaces can't be brought back.</b>`,
+      sw("set-compact-rollup", c.rollup, !c.on),
+      `Payments become one line a year for each payer, payee and kind of payment (one-offs like a race prize or a horse sale stay as they are), a stable's monthly figures one line a year, and horses' stat and value history and stables' valuations the year's last one. So pages about other people show those years as yearly totals, and their month-by-month charts and tables start ${c.rollup_years || 5} years back. Your stables, your family and the horses you've raced, bred, ridden or traded (and their parents) keep everything. It's done once each game year, the first time a year falls behind the cut-off${m.rollup && m.rollup.cut ? `; it now covers the years before <b>${new Date(m.rollup.cut * 1000).getUTCFullYear()}</b>` : ""}.`),
     // hidden from Settings in 16.7.11 (it still works): shown only while it's on, so it can be switched off
     c.thin ? row("Also thin other horses' charts", `Other people's horses keep one chart point per quarter instead of every one. Needs Compact stored data on.`,
       sw("set-compact-thin", c.thin, !c.on),
@@ -10905,6 +10914,7 @@ function wireCompact() {
   };
   $("#set-compact").onchange = (e) => set({ on: e.target.checked });
   if ($("#set-compact-thin")) $("#set-compact-thin").onchange = (e) => set({ thin: e.target.checked });
+  if ($("#set-compact-rollup")) $("#set-compact-rollup").onchange = (e) => set({ rollup: e.target.checked });
   if ($("#set-compact-disk")) $("#set-compact-disk").onchange = (e) => {
     set({ disk: e.target.checked });
     // Windows works on the file in the background: show the new size on disk once it has had a moment

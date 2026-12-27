@@ -352,6 +352,33 @@ def apply_staging_pragmas(con):
             pass
 
 
+def ram_bytes():
+    """The computer's memory, or None if it can't be told."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+                return int(m.ullTotalPhys)
+            return None
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def index_sort_kib():
+    """The page cache (in KiB) to build the lookups with: an eighth of the computer's memory, between 256 MB and 1 GB.
+    SQLite sorts each lookup's keys in pieces this size before merging them, so fewer, bigger pieces mean less merging."""
+    ram = ram_bytes() or 0
+    return max(256 * 1024, min(1024 * 1024, ram // 8 // 1024))
+
+
 def finish_staging_db(con):
     try:
         con.commit()
@@ -805,8 +832,9 @@ def read_save_info(path):
         con.close()
 
 
-def merge_missing(target_path, other_path, target_gd, other_gd):
+def merge_missing(target_path, other_path, target_gd, other_gd, rolled=None):
     """Copy rows that exist in other_path but not in target_path into target_path (target wins on conflicts).
+    rolled: meta "rollup" of target_path; other_path's rows that are already in its yearly totals are left out (16.24).
 
     Returns {table: rows_added}."""
     con = sqlite3.connect(target_path)
@@ -830,6 +858,11 @@ def merge_missing(target_path, other_path, target_gd, other_gd):
             if t in FUTURE_COLS and FUTURE_COLS[t] in cols and target_gd is not None:
                 cond += " and (o.%s is null or o.%s<=?)" % (qident(FUTURE_COLS[t]), qident(FUTURE_COLS[t]))
                 params.append(target_gd)
+            if rolled and rolled.get("cut") and t in ROLLUP_GUARD and (rolled.get("max_id") or {}).get(t):
+                gi, gdc = ROLLUP_GUARD[t]
+                if gi == pk and gdc in cols:
+                    cond += " and not (o.%s between 1 and ? and o.%s < ?)" % (qident(gi), qident(gdc))
+                    params += [rolled["max_id"][t], rolled["cut"]]
             if t not in KEEP_ENTITIES and t != "staff":
                 before = con.total_changes
                 con.execute("insert into main.%s (%s) select %s from other.%s o where %s" % (
@@ -911,7 +944,20 @@ def fdate(ts):
 #  - with "thin": other people's horses' stat and value snapshots are kept to one per quarter (charts get fewer points)
 # Your stables, your family and every horse that has raced for, been bred or traded by your stables or ridden by you
 # (and those horses' parents) are never thinned; that set only grows (meta "compact_keep").
-COMPACT_DROP = ("rating_history", "race_replays")
+#  - (16.24) the columns the viewer never reads are dropped from the tables below, and two whole tables it never reads
+#    (story_relationships: who knows whom, city_travel_matrix: the distance between every pair of cities)
+#  - (16.24, "rollup", on unless switched off) other people's history older than 5 years is kept as yearly totals: see ROLLUP below
+COMPACT_DROP = ("rating_history", "race_replays", "story_relationships", "city_travel_matrix")
+COMPACT_COLS = {
+    "transactions": ("transaction_from_entity_account", "transaction_from_entity_account_id",
+                     "transaction_to_entity_account", "transaction_to_entity_account_id"),
+    "race_results": ("race_result_experience_received", "race_result_grade_received", "race_result_fame_received", "race_result_was_live",
+                     "race_result_caretaker_id", "race_result_finish_position", "race_result_enquiry", "race_result_enquiry_horse_id",
+                     "race_result_condition", "race_result_distance_fit"),
+    "horse_stats_snapshots": ("snapshot_temperament", "snapshot_health_risk"),
+    "story_events": ("event_location",),
+    "illness_injury_history": ("illness_injury_history_severity_modifier",),
+}
 COMPACT_REBUILD_ROWS = 100000          # rebuild a table without its duplicate key index from this many rows
 COMPACT_THIN = (("horse_stats_snapshots", "snapshot_id", "snapshot_horse_id", "snapshot_date"),
                 ("horse_valuation_history", "valuation_history_id", "valuation_history_horse_id", "valuation_history_date"))
@@ -922,8 +968,8 @@ COMPACT_DUP_KEY = re.compile(r"(\bINTEGER\s+PRIMARY\s+KEY(?:\s+NOT\s+NULL)?)\s+U
 def compact_settings():
     c = read_json(CONFIG_FILE, {}).get("compact") or {}
     on = bool(c.get("on"))
-    return {"on": on, "thin": on and bool(c.get("thin")), "disk": os.name == "nt" and c.get("disk") is True,
-            "disk_available": os.name == "nt"}
+    return {"on": on, "thin": on and bool(c.get("thin")), "rollup": on and c.get("rollup") is not False,
+            "rollup_years": ROLLUP_YEARS, "disk": os.name == "nt" and c.get("disk") is True, "disk_available": os.name == "nt"}
 
 
 # --------------------------------------------------------------------------- compressing the stored data on disk (Windows, 16.7.2)
@@ -1043,25 +1089,64 @@ def compact_keep_sets(con, prior):
     return {k: [r[0] for r in con.execute("select id from temp.%s order by id" % t)] for k, t in (("persons", "ck_p"), ("stables", "ck_s"), ("horses", "ck_h"))}
 
 
-def compact_rebuild(con, t):
-    """Rebuild a table without the extra UNIQUE index the game puts on its INTEGER PRIMARY KEY (it only copies the key).
-    The table's other indexes and triggers are made again. Returns True if it was rebuilt."""
+def compact_rebuild(con, t, drop=()):
+    """Rebuild a table without the extra UNIQUE index the game puts on its INTEGER PRIMARY KEY (it only copies the key),
+    and (16.24) without the columns in drop, in one pass. The table's other indexes and triggers are made again (an index
+    or trigger on a dropped column is left out). Returns True if it was rebuilt."""
     r = con.execute("select sql from sqlite_master where type='table' and name=?", (t,)).fetchone()
-    if not r or not r[0] or not COMPACT_DUP_KEY.search(r[0]):
+    if not r or not r[0]:
         return False
-    if not con.execute("select 1 from sqlite_master where type='index' and tbl_name=? and name like 'sqlite_autoindex%'", (t,)).fetchone():
+    info = con.execute("pragma table_info(%s)" % qident(t)).fetchall()
+    gone = {c[1] for c in info if c[1] in set(drop)}
+    dup = bool(COMPACT_DUP_KEY.search(r[0])) and con.execute(
+        "select 1 from sqlite_master where type='index' and tbl_name=? and name like 'sqlite_autoindex%'", (t,)).fetchone() is not None
+    if not dup and not gone:
         return False
-    new = COMPACT_DUP_KEY.sub(r"\1", r[0], count=1)
-    new = re.sub(r"^\s*CREATE\s+TABLE\s+(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\S+?)(?=\s*\()", "CREATE TABLE hrmv_compact_new", new, count=1, flags=re.I)
-    if "hrmv_compact_new" not in new:
+    if gone and len(gone) >= len(info):
         return False
-    extra = [x[0] for x in con.execute("select sql from sqlite_master where tbl_name=? and type in ('index','trigger') and sql is not null", (t,))]
+    if gone:
+        # made again from the columns' names, types, NOT NULL and defaults; the game's tables have no constraints the viewer needs beyond that
+        pks = [c for c in sorted(info, key=lambda c: c[5]) if c[5]]
+        defs = []
+        for cid, name, typ, notnull, dflt, pk in info:
+            if name in gone:
+                continue
+            d = qident(name) + (" " + typ if typ else "")
+            if pk and len(pks) == 1:
+                d += " PRIMARY KEY"
+            if notnull:
+                d += " NOT NULL"
+            if dflt is not None:
+                d += " DEFAULT " + dflt
+            defs.append(d)
+        if len(pks) > 1:
+            if any(c[1] in gone for c in pks):
+                return False
+            defs.append("PRIMARY KEY (%s)" % ", ".join(qident(c[1]) for c in pks))
+        new = "CREATE TABLE hrmv_compact_new (%s)" % ", ".join(defs)
+    else:
+        new = COMPACT_DUP_KEY.sub(r"\1", r[0], count=1)
+        new = re.sub(r"^\s*CREATE\s+TABLE\s+(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\S+?)(?=\s*\()", "CREATE TABLE hrmv_compact_new", new, count=1, flags=re.I)
+        if "hrmv_compact_new" not in new:
+            return False
+    keep_cols = [c[1] for c in info if c[1] not in gone]
+    extra = []
+    for name, typ, sql in con.execute("select name, type, sql from sqlite_master where tbl_name=? and type in ('index','trigger') and sql is not null", (t,)).fetchall():
+        if gone:
+            if typ == "index":
+                used = {x[2] for x in con.execute("pragma index_info(%s)" % qident(name))}
+                if used & gone or (None in used and any(re.search(r"\b%s\b" % re.escape(g), sql) for g in gone)):
+                    continue
+            elif any(re.search(r"\b%s\b" % re.escape(g), sql) for g in gone):
+                continue
+        extra.append(sql)
     con.commit()
     try:
         con.execute("begin")
         con.execute("drop table if exists hrmv_compact_new")
         con.execute(new)
-        con.execute("insert into hrmv_compact_new select * from %s" % qident(t))
+        cl = ", ".join(qident(c) for c in keep_cols)
+        con.execute("insert into hrmv_compact_new (%s) select %s from %s" % (cl, cl, qident(t)))
         con.execute("drop table %s" % qident(t))
         con.execute("alter table hrmv_compact_new rename to %s" % qident(t))
         for sql in extra:
@@ -1074,11 +1159,16 @@ def compact_rebuild(con, t):
         return False
 
 
-def compact_pre(con, thin, prior_keep):
+def compact_pre(con, thin, prior_keep, rollup=False, prior_roll=None):
     """The compacting that can be done before the stats are worked out. Returns what to remember in meta.json."""
     info = {"thin": thin, "events": 0, "snapshots": 0, "rebuilt": []}
     set_job(step="Compacting the stored data (1 of 3)", pct=56)
     info["keep"] = compact_keep_sets(con, prior_keep)
+    if rollup:
+        set_job(step="Turning other people's history older than %d years into yearly totals" % ROLLUP_YEARS, pct=56)
+        info["rollup"] = rollup_old(con, prior_roll)
+    elif prior_roll:
+        info["rollup"] = dict(prior_roll, on=False)
     for t in COMPACT_DROP:
         con.execute("drop table if exists %s" % qident(t))
     if has_table(con, "story_events"):
@@ -1101,10 +1191,214 @@ def compact_pre(con, thin, prior_keep):
             and tbl_name not like 'hrmv_%'""").fetchall():
         if con.execute("select count(*) from (select 1 from %s limit %d)" % (qident(t), COMPACT_REBUILD_ROWS)).fetchone()[0] >= COMPACT_REBUILD_ROWS:
             big.append(t)
+    for t in COMPACT_COLS:
+        if t not in big and has_table(con, t) and set(COMPACT_COLS[t]) & set(columns(con, t)):
+            big.append(t)
     for t in big:
-        if compact_rebuild(con, t):
+        if compact_rebuild(con, t, COMPACT_COLS.get(t, ())):
             info["rebuilt"].append(t)
     return info
+
+
+# --------------------------------------------------------------------------- older history as yearly totals (16.24)
+# With compacting on (and "rollup" not switched off), other people's history older than ROLLUP_YEARS whole years before
+# the game year is kept as yearly totals, so the stored data stops growing with every year played:
+#  - payments: one row per year, payer, payee, kind, category and note (the amounts added up, dated on the first of them).
+#    A payment that's the only one of its kind that year (a race prize, a horse sale) stays as it is. The totals get
+#    ids below ROLL_ID_BASE; the game's own rows are all positive.
+#  - a stable's monthly figures: one row per stable and year (money in and out added up, cash, worth and the like as at
+#    the year's last month), also with an id below ROLL_ID_BASE
+#  - horse stat and value snapshots and stable valuations: the year's last one per horse (or stable)
+# Your stables, your family and the horses in compact_keep are never rolled up. It's done once per game year: rows are
+# only looked at the first time they fall behind the cut-off (meta "rollup": cut, and for each table the last id that
+# was before it, so a row the game hands back that's already in a yearly total isn't counted twice).
+ROLLUP_YEARS = 5
+ROLL_ID_BASE = -(1 << 40)
+ROLLUP_THIN = (("horse_stats_snapshots", "snapshot_id", "snapshot_horse_id", "snapshot_date", "ck_h"),
+               ("horse_valuation_history", "valuation_history_id", "valuation_history_horse_id", "valuation_history_date", "ck_h"),
+               ("stable_valuation_history", "valuation_id", "valuation_stable_id", "valuation_date", "ck_s"))
+ROLLUP_GUARD = {"transactions": ("transaction_transaction_id", "transaction_date"),
+                "stable_financial_snapshots": ("snapshot_id", "snapshot_date")}
+ROLLUP_GUARD.update({t: (i, d) for t, i, e, d, k in ROLLUP_THIN})
+
+
+def rollup_cut(gd):
+    """Where the yearly totals end: 1 January ROLLUP_YEARS years before the game year."""
+    return calendar.timegm((gmt(gd)[0] - ROLLUP_YEARS, 1, 1, 0, 0, 0)) if gd else None
+
+
+def rollup_info():
+    """The yearly-totals cut-off of the stored data ({"cut", "year"}), or None while none have been made."""
+    r = META.get("rollup") or {}
+    if not r.get("cut"):
+        return None
+    return {"cut": r["cut"], "year": gmt(r["cut"])[0], "on": r.get("on") is not False}
+
+
+KEPT_CACHE = {"sig": None, "sets": {}}
+
+
+def rolled_for(kind, ids):
+    """For a page about other people's money (kind "stables" or "persons", ids: the stable or its group, or the person):
+    the yearly-totals cut-off {"cut", "year"} that applies, or None when every year is kept month by month (theirs are
+    yours, nothing's been rolled up, or it's switched off and never was)."""
+    r = rollup_info()
+    if not r:
+        return None
+    sig = (META.get("loaded_at"), id(META.get("compact_keep")))
+    if KEPT_CACHE["sig"] != sig:
+        keep = META.get("compact_keep") or {}
+        KEPT_CACHE["sets"] = {k: set(int(i) for i in keep.get(k) or ()) for k in ("stables", "persons", "horses")}
+        KEPT_CACHE["sig"] = sig
+    kept = KEPT_CACHE["sets"].get(kind) or set()
+    for i in ids:
+        try:
+            if int(i) in kept:
+                return None
+        except (TypeError, ValueError):
+            pass
+    return r
+
+
+def last_id_before(con, t, idc, dc, ts):
+    """The biggest id in t whose row is dated before ts, assuming ids go up with the date (the game adds rows as they
+    happen), found by halving the id range: a handful of lookups instead of reading the table."""
+    lo, hi = con.execute("select min(%s), max(%s) from %s where %s > 0" % (idc, idc, qident(t), idc)).fetchone()
+    if lo is None:
+        return 0
+    at = lambda i: con.execute("select %s, %s from %s where %s >= ? order by %s limit 1" % (idc, dc, qident(t), idc, idc), (i,)).fetchone()
+    first = at(lo)
+    if first is None or first[1] is None or first[1] >= ts:
+        return 0
+    best = first[0]
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        r = at(mid)
+        if r is None:
+            hi = mid - 1
+        elif r[1] is not None and r[1] < ts:
+            best, lo = r[0], r[0] + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def rollup_old(con, prior):
+    """Make the yearly totals (needs temp.ck_p / ck_s / ck_h). Returns meta "rollup":
+    {"cut", "max_id": {table: id}, "rows": {table: rows taken away}, "made": {table: totals made}}."""
+    prior = prior or {}
+    gd = read_save_info_con(con)["game_date"]
+    cut = rollup_cut(gd)
+    lo = prior.get("cut")
+    out = {"cut": cut, "on": True, "max_id": dict(prior.get("max_id") or {}), "rows": dict(prior.get("rows") or {}),
+           "made": dict(prior.get("made") or {}), "at": time.time()}
+    if cut is None:
+        return dict(prior, on=True) if prior else None
+    if lo and lo >= cut:
+        return dict(prior, on=True)
+    lo = lo or -(1 << 62)
+    yr = lambda c: "cast(strftime('%%Y', %s, 'unixepoch') as int)" % c
+    ks = "(select id from temp.ck_s)"
+    kp = "(select id from temp.ck_p)"
+    # payments
+    tc = set(columns(con, "transactions")) if has_table(con, "transactions") else set()
+    need = {"transaction_transaction_id", "transaction_from_entity_id", "transaction_from_entity_type", "transaction_to_entity_id",
+            "transaction_to_entity_type", "transaction_date", "transaction_amount", "transaction_type", "transaction_note", "transaction_category"}
+    if need <= tc:
+        cand = """transaction_date >= %d and transaction_date < %d and transaction_transaction_id > 0 and coalesce(transaction_type,'') <> 'Yearly Summary'
+            and not (transaction_from_entity_type='stable' and cast(transaction_from_entity_id as integer) in %s)
+            and not (transaction_to_entity_type='stable' and cast(transaction_to_entity_id as integer) in %s)
+            and not (transaction_from_entity_type='person' and cast(transaction_from_entity_id as integer) in %s)
+            and not (transaction_to_entity_type='person' and cast(transaction_to_entity_id as integer) in %s)""" % (lo, cut, ks, ks, kp, kp)
+        key = ["transaction_from_entity_id", "transaction_from_entity_type", "transaction_to_entity_id", "transaction_to_entity_type",
+               "transaction_type", "transaction_category", "transaction_note"]
+        # (the last id before the cut-off is found before any rows are taken away: afterwards the year's last ones may be gone)
+        out["max_id"]["transactions"] = max(out["max_id"].get("transactions") or 0,
+                                            last_id_before(con, "transactions", "transaction_transaction_id", "transaction_date", cut))
+        nxt = min(ROLL_ID_BASE, con.execute("select coalesce(min(transaction_transaction_id), 0) from transactions").fetchone()[0]) - 1
+        before = con.total_changes
+        con.execute("""insert into transactions (transaction_transaction_id, %s, transaction_date, transaction_amount)
+            select %d - (row_number() over ()), %s, min(transaction_date), sum(transaction_amount) from transactions where %s
+            group by %s, %s having count(*) >= 2""" % (", ".join(key), nxt, ", ".join(key), cand, yr("transaction_date"), ", ".join(key)))
+        made = con.total_changes - before
+        if made:
+            con.execute("""create index hrmv_rollup_tmp on transactions(transaction_type, transaction_from_entity_id, transaction_to_entity_id)
+                where transaction_transaction_id < %d""" % ROLL_ID_BASE)
+            before = con.total_changes
+            con.execute("""delete from transactions where %s and exists (select 1 from transactions r where r.transaction_transaction_id < %d
+                and r.transaction_type is transactions.transaction_type and r.transaction_from_entity_id is transactions.transaction_from_entity_id
+                and r.transaction_to_entity_id is transactions.transaction_to_entity_id
+                and r.transaction_from_entity_type is transactions.transaction_from_entity_type and r.transaction_to_entity_type is transactions.transaction_to_entity_type
+                and r.transaction_category is transactions.transaction_category and r.transaction_note is transactions.transaction_note
+                and r.transaction_date >= %d and %s = %s)""" % (cand, ROLL_ID_BASE, lo, yr("r.transaction_date"), yr("transactions.transaction_date")))
+            out["rows"]["transactions"] = out["rows"].get("transactions", 0) + con.total_changes - before
+            out["made"]["transactions"] = out["made"].get("transactions", 0) + made
+            con.execute("drop index hrmv_rollup_tmp")
+        con.commit()
+    # a stable's monthly figures
+    if has_table(con, "stable_financial_snapshots"):
+        fc = columns(con, "stable_financial_snapshots")
+        if {"snapshot_id", "snapshot_stable_id", "snapshot_date"} <= set(fc):
+            flow = [c for c in fc if c.startswith(("snapshot_income_", "snapshot_expense_")) or c == "snapshot_net_income"]
+            stock = [c for c in fc if c not in flow and c not in ("snapshot_id", "snapshot_stable_id", "snapshot_date")]
+            cand = "snapshot_date >= %d and snapshot_date < %d and snapshot_id > 0 and cast(snapshot_stable_id as integer) not in %s" % (lo, cut, ks)
+            out["max_id"]["stable_financial_snapshots"] = max(out["max_id"].get("stable_financial_snapshots") or 0,
+                                                              last_id_before(con, "stable_financial_snapshots", "snapshot_id", "snapshot_date", cut))
+            nxt = min(ROLL_ID_BASE, con.execute("select coalesce(min(snapshot_id), 0) from stable_financial_snapshots").fetchone()[0]) - 1
+            con.execute("drop table if exists temp.ru_sfs")
+            con.execute("""create temp table ru_sfs as select snapshot_stable_id as s, %s as y, count(*) as n, max(snapshot_date) as d%s
+                from stable_financial_snapshots where %s group by 1, 2 having count(*) >= 2""" % (
+                yr("snapshot_date"), "".join(", sum(%s) as %s" % (qident(c), qident(c)) for c in flow), cand))
+            made = con.execute("select count(*) from temp.ru_sfs").fetchone()[0]
+            if made:
+                cols = ["snapshot_id", "snapshot_stable_id", "snapshot_date"] + flow + stock
+                con.execute("""insert into stable_financial_snapshots (%s) select %d - (row_number() over ()), g.s, g.d%s%s from temp.ru_sfs g
+                    join stable_financial_snapshots l on l.snapshot_stable_id=g.s and l.snapshot_date=g.d and l.snapshot_id > 0
+                    group by g.s, g.y""" % (", ".join(qident(c) for c in cols), nxt, "".join(", g." + qident(c) for c in flow),
+                                             "".join(", l." + qident(c) for c in stock)))
+                before = con.total_changes
+                con.execute("""delete from stable_financial_snapshots where %s and exists (select 1 from temp.ru_sfs g
+                    where g.s is stable_financial_snapshots.snapshot_stable_id and g.y = %s)""" % (cand, yr("stable_financial_snapshots.snapshot_date")))
+                out["rows"]["stable_financial_snapshots"] = out["rows"].get("stable_financial_snapshots", 0) + con.total_changes - before
+                out["made"]["stable_financial_snapshots"] = out["made"].get("stable_financial_snapshots", 0) + made
+            con.execute("drop table temp.ru_sfs")
+            con.commit()
+    # snapshots: the year's last one
+    for t, idc, ec, dc, keep in ROLLUP_THIN:
+        if not has_table(con, t) or not {idc, ec, dc} <= set(columns(con, t)):
+            continue
+        cand = "%s >= %d and %s < %d and %s > 0 and cast(%s as integer) not in (select id from temp.%s)" % (dc, lo, dc, cut, idc, ec, keep)
+        out["max_id"][t] = max(out["max_id"].get(t) or 0, last_id_before(con, t, idc, dc, cut))
+        before = con.total_changes
+        con.execute("""delete from %s where %s and %s not in (select i from (select %s as i, row_number() over
+            (partition by %s, %s order by %s desc, %s desc) as rn from %s where %s) where rn = 1)""" % (
+            qident(t), cand, idc, idc, ec, yr(dc), dc, idc, qident(t), cand))
+        n = con.total_changes - before
+        if n:
+            out["rows"][t] = out["rows"].get(t, 0) + n
+        con.commit()
+    return out
+
+
+def rollup_guard(con, schema="main", prev_schema="prev"):
+    """Before the stored data's rows are added: the rows the save has that are already in a yearly total (they're older
+    than the cut-off of the last yearly totals, no later than the last id that was before it, and gone from the stored
+    data) are taken out of it, so they aren't counted twice. Needs the stored data attached as prev_schema."""
+    r = META.get("rollup") or {}
+    cut, mx = r.get("cut"), r.get("max_id") or {}
+    n = 0
+    if not cut:
+        return 0
+    for t, (idc, dc) in ROLLUP_GUARD.items():
+        top = mx.get(t)
+        if not top or not has_table_in(con, schema, t) or not has_table_in(con, prev_schema, t):
+            continue
+        before = con.total_changes
+        con.execute("""delete from %s.%s where %s between 1 and ? and %s < ? and not exists (select 1 from %s.%s p where p.%s=%s.%s.%s)""" % (
+            schema, qident(t), idc, dc, prev_schema, qident(t), idc, schema, qident(t), idc), (top, cut))
+        n += con.total_changes - before
+    con.commit()
+    return n
 
 
 # Tables the viewer never keeps: daily_function_performance is the game's own log of how long its daily routines
@@ -1189,7 +1483,7 @@ def compact_early(path, prior):
     try:
         apply_staging_pragmas(con)
         set_job(step="Compacting the save before keeping older records", pct=40)
-        for t in NEVER_KEEP:
+        for t in NEVER_KEEP + COMPACT_DROP:
             con.execute("drop table if exists %s" % qident(t))
         con.commit()
         # which tables are big enough to rebuild, decided before any rows are dropped (as compacting after the merge did)
@@ -1212,12 +1506,31 @@ def compact_early(path, prior):
                 con.commit()
             finally:
                 con.execute("detach database prev")
+        for t in COMPACT_COLS:
+            if t not in big and has_table(con, t) and set(COMPACT_COLS[t]) & set(columns(con, t)):
+                big.append(t)
         for t in big:
-            if compact_rebuild(con, t):
+            if compact_rebuild(con, t, COMPACT_COLS.get(t, ())):
                 rebuilt.append(t)
     finally:
         con.close()
     return rebuilt
+
+
+def rollup_guard_file(path):
+    """rollup_guard for a save copied to path, against the stored data. Returns the rows taken out."""
+    if not (META.get("rollup") or {}).get("cut") or not os.path.exists(CURRENT_DB):
+        return 0
+    con = sqlite3.connect(path)
+    try:
+        apply_staging_pragmas(con)
+        con.execute("attach database ? as prev", (CURRENT_DB,))
+        try:
+            return rollup_guard(con)
+        finally:
+            con.execute("detach database prev")
+    finally:
+        con.close()
 
 
 def compact_post(con, info):
@@ -1246,6 +1559,7 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
     mode = "fresh"
     added = {}
     early_rebuilt = []
+    guarded = 0
     if os.path.exists(CURRENT_DB):
         old = stored_save_info()
         same = bool(old.get("save_id")) and old.get("save_id") == new.get("save_id")
@@ -1289,11 +1603,12 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
         if mode == "merge_new":
             if compact_settings()["on"]:
                 early_rebuilt = compact_early(INCOMING_DB, META.get("compact_keep") or META.get("slim_keep"))
+            guarded = rollup_guard_file(INCOMING_DB)
             added = merge_missing(INCOMING_DB, CURRENT_DB, new["game_date"], old["game_date"])
         elif mode == "merge_old":
             set_job(step="Copying the stored data", pct=40)
             shutil.copyfile(CURRENT_DB, WORK_DB)
-            added = merge_missing(WORK_DB, INCOMING_DB, old["game_date"], new["game_date"])
+            added = merge_missing(WORK_DB, INCOMING_DB, old["game_date"], new["game_date"], rolled=META.get("rollup"))
             os.replace(WORK_DB, INCOMING_DB)
 
     con = sqlite3.connect(INCOMING_DB)
@@ -1312,7 +1627,8 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
         carried, carried_rec = carry_sectionals(con, carry)
         fork_fixed = fix_fork_rollups(con) if carry else 0
         if cset["on"]:
-            compact_info = compact_pre(con, cset["thin"], (META.get("compact_keep") or META.get("slim_keep")) if carry else None)
+            compact_info = compact_pre(con, cset["thin"], (META.get("compact_keep") or META.get("slim_keep")) if carry else None,
+                                       cset["rollup"], META.get("rollup") if carry else None)
             compact_info["rebuilt"] = early_rebuilt + compact_info["rebuilt"]
         set_job(step="Checking for data an older version of the game didn't save", pct=59)
         missing = fill_missing_fields(con)
@@ -1324,6 +1640,10 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
 
         po_bg = po_scan_beside(con, INCOMING_DB)
         todo = index_plan(con)
+        try:        # (16.24) more memory to sort in while the lookups are built, on a computer that has it
+            con.execute("pragma cache_size=-%d" % index_sort_kib())
+        except sqlite3.Error:
+            pass
         for i, ix in enumerate(todo):
             set_job(step="Building fast lookups (%d of %d)" % (i + 1, len(todo)), pct=75 + int(16 * i / max(1, len(todo))))
             make_index(con, *ix)
@@ -1391,7 +1711,14 @@ def process_incoming(source_label, source_path, decision=None, validated=False, 
         "missing": missing,
         "schema_check": SCHEMA_CHECK,
     }
+    if compact_info and compact_info.get("rollup"):
+        meta["rollup"] = compact_info.pop("rollup")
+        if guarded:
+            meta["rollup"]["guarded"] = guarded
+    elif carry and META.get("rollup"):
+        meta["rollup"] = dict(META["rollup"], on=False)
     if compact_info:
+        compact_info.pop("rollup", None)
         meta["compact_keep"] = compact_info.pop("keep")
         compact_info.update(at=time.time(), before=size_before, after=os.path.getsize(INCOMING_DB))
         meta["compact"] = compact_info
@@ -1558,9 +1885,11 @@ def fill_missing_fields(con):
     shown = ref.get("shown") or {}
     out = {"tables": [], "columns": [], "count": 0}
     skip = set(NEVER_KEEP) | set(COMPACT_DROP)
+    dropped = COMPACT_COLS if compact_settings()["on"] else {}
     for t, cols in (ref.get("tables") or {}).items():
         if t in skip or not cols:
             continue
+        cols = [c for c in cols if c not in dropped.get(t, ())]
         nice_t = t.replace("_", " ").capitalize()
         if not has_table(con, t):
             con.execute("create table %s (%s)" % (qident(t), ", ".join(qident(c) for c in cols)))
@@ -5986,6 +6315,10 @@ def api_stable(con, sid):
             snapshot_income_total as income, snapshot_expense_total as expenses, snapshot_net_income as net_income,
             snapshot_share_price as share_price, snapshot_market_cap as market_cap, snapshot_total_shares as total_shares
             from stable_financial_snapshots where snapshot_stable_id=? order by snapshot_date""", (sid,))
+        rl = rolled_for("stables", [sid])
+        if rl:      # (16.24) month by month only from the yearly-totals cut-off
+            out["finance"] = [r for r in out["finance"] if (r["date"] or 0) >= rl["cut"]]
+            out["monthly_from"] = rl["cut"]
         out["latest_finance"] = one(con, "select * from stable_financial_snapshots where snapshot_stable_id=? order by snapshot_date desc limit 1", (sid,))
     gids, gperson = ownership_group(con, sid)
     if len(gids) > 1:
@@ -6055,6 +6388,9 @@ def api_stable_finance(con, sid, q):
     SW = "snapshot_stable_id in (%s)" % gin           # the stable, or every stable in its group
     if len(grp) > 1:
         out["group"] = grp
+    rl = rolled_for("stables", grp)       # (16.24) other stables' years before this are only kept as yearly totals
+    if rl:
+        out["monthly_from"], out["rollup_year"] = rl["cut"], rl["year"]
     if has_table(con, "stable_financial_snapshots"):
         cols = columns(con, "stable_financial_snapshots")
         inc = [c for c in cols if c.startswith("snapshot_income_") and c != "snapshot_income_total"]
@@ -6091,6 +6427,12 @@ def api_stable_finance(con, sid, q):
                 for k, v in em.items():
                     ye[k] += v
         out["years"] = [by_year[y] for y in sorted(by_year)]
+        if rl:
+            for y in out["years"]:
+                if y["year"] < rl["year"]:
+                    y["months"], y["yearly"] = 12, True
+            out["months"] = [m for m in out["months"] if (m["date"] or 0) >= rl["cut"]]
+            monthly = [m for m in monthly if (m["date"] or 0) >= rl["cut"]]
         if len(grp) > 1:
             out["group_monthly"] = [{"date": m["date"], "cash": m["cash"], "net_worth": m["net_worth"],
                                      "income": m["snapshot_income_total"], "expenses": m["snapshot_expense_total"], "stables": m["stables"]}
@@ -6140,7 +6482,7 @@ def api_stable_finance(con, sid, q):
             ylo, yhi = calendar.timegm((year, 1, 1, 0, 0, 0)), calendar.timegm((year + 1, 1, 1, 0, 0, 0))
             out["detail_months"] = [r[0] for r in con.execute(
                 "select distinct cast(strftime('%%m', transaction_date, 'unixepoch') as int) as m %s and transaction_date >= ? and transaction_date < ? order by 1" % base,
-                (sid, ylo, yhi))]
+                (sid, ylo, yhi))] if not (rl and year < rl["year"]) else []
             if month not in out["detail_months"]:
                 month = 0
             if month:
@@ -6161,9 +6503,9 @@ def api_stable_finance(con, sid, q):
             cur = con.cursor()
             cur.row_factory = None
             cur.execute("""select transaction_category, transaction_type, transaction_date, transaction_amount,
-                    transaction_note, transaction_%s_entity_type, transaction_%s_entity_id
-                    %s and transaction_date >= ? and transaction_date < ? order by transaction_date desc, transaction_transaction_id desc""" % (other, other, base), (sid, lo, hi))
-            for cat, typ, dt, amt, note, tt, tid in cur:
+                    transaction_note, transaction_%s_entity_type, transaction_%s_entity_id, transaction_transaction_id < %d
+                    %s and transaction_date >= ? and transaction_date < ? order by transaction_date desc, transaction_transaction_id desc""" % (other, other, ROLL_ID_BASE, base), (sid, lo, hi))
+            for cat, typ, dt, amt, note, tt, tid, yearly in cur:
                 ck = cat or ""
                 tk = typ or ""
                 t = find.get((ck, tk))
@@ -6174,6 +6516,8 @@ def api_stable_finance(con, sid, q):
                     except (TypeError, ValueError):
                         tid_i = None
                     it = {"cat": cat, "type": typ, "date": dt, "amount": amt, "note": note, "to_type": tt, "to_id": tid_i}
+                    if yearly:
+                        it["yearly"] = True
                     kept.append(it)
                     if t is not None and len(t["items"]) < 200:
                         t["items"].append(it)
@@ -8132,6 +8476,8 @@ def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
     cats_in, cats_out = {}, {}
     reg = {"income": 0.0, "costs": 0.0, "in": {}, "out": {}}
     year_ago = gd - 365 * MS
+    rl = rolled_for("persons", [pid])
+    ry = rl["year"] if rl else None
     for incoming, cond in ((True, IN), (False, OUT)):
         for y, mo, typ, amt, last_amt in con.execute("""select cast(strftime('%%Y', transaction_date, 'unixepoch') as int), cast(strftime('%%m', transaction_date, 'unixepoch') as int),
                 coalesce(nullif(transaction_type,''),'Other'), sum(transaction_amount), sum(case when transaction_date>=? then transaction_amount else 0 end)
@@ -8145,7 +8491,7 @@ def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
             yr = years.setdefault(y, {"year": y, "income": {}, "expenses": {}, "income_total": 0, "expense_total": 0, "_m": set(), "_sum": False})
             yr[k][c] = yr[k].get(c, 0) + amt
             yr[tk] += amt
-            if typ == "Yearly Summary":
+            if typ == "Yearly Summary" or (ry and y < ry):
                 yr["_sum"] = True
             else:
                 yr["_m"].add(mo)
@@ -8191,7 +8537,8 @@ def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
         y0 = int(datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
         y1 = int(datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
         out["detail_months"] = [r[0] for r in con.execute("""select distinct cast(strftime('%%m', transaction_date, 'unixepoch') as int) from transactions
-            where %s%s and transaction_date>=? and transaction_date<? and coalesce(transaction_type,'')<>'Yearly Summary' order by 1""" % (cond, SELF), (pid, y0, y1))]
+            where %s%s and transaction_date>=? and transaction_date<? and coalesce(transaction_type,'')<>'Yearly Summary' order by 1""" % (cond, SELF), (pid, y0, y1))] \
+            if not (ry and year < ry) else []
         month = to_int(q.get("month"), 0)
         if month not in out["detail_months"]:
             month = 0
@@ -8199,9 +8546,9 @@ def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
                 int(datetime.datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=datetime.timezone.utc).timestamp())) if month else (y0, y1)
         ot, oi = ("transaction_from_entity_type", "transaction_from_entity_id") if incoming else ("transaction_to_entity_type", "transaction_to_entity_id")
         cats = {}
-        for dt, amt, typ, note, tt, ti in con.execute("""select transaction_date, transaction_amount, coalesce(nullif(transaction_type,''),'Other'), transaction_note,
-                %s, cast(%s as int) from transactions where %s%s and transaction_date>=? and transaction_date<? and coalesce(transaction_type,'')<>'Yearly Summary'
-                order by transaction_date desc""" % (ot, oi, cond, SELF), (pid, a, b)):
+        for dt, amt, typ, note, tt, ti, yearly in con.execute("""select transaction_date, transaction_amount, coalesce(nullif(transaction_type,''),'Other'), transaction_note,
+                %s, cast(%s as int), transaction_transaction_id < %d from transactions where %s%s and transaction_date>=? and transaction_date<?
+                and coalesce(transaction_type,'')<>'Yearly Summary' order by transaction_date desc""" % (ot, oi, ROLL_ID_BASE, cond, SELF), (pid, a, b)):
             c = pf_cat(typ, incoming)
             cc = cats.setdefault(c, {"cat": c, "total": 0, "n": 0, "types": {}})
             t = cc["types"].setdefault(typ, {"type": typ, "n": 0, "total": 0, "items": []})
@@ -8209,7 +8556,7 @@ def pf_ledger(con, pid, q, out, IN, OUT, SELF, gd):
                 x["n"] += 1
                 x["total"] += amt or 0
             if len(t["items"]) < 200:
-                t["items"].append({"date": dt, "amount": amt, "note": note, "to_type": tt, "to_id": ti})
+                t["items"].append(dict({"date": dt, "amount": amt, "note": note, "to_type": tt, "to_id": ti}, **({"yearly": True} if yearly else {})))
         items = [i for c in cats.values() for t in c["types"].values() for i in t["items"]]
         nm = fin_names(con, [(i["to_type"], i["to_id"]) for i in items])
         for i in items:
@@ -8311,6 +8658,10 @@ def api_person_finance(con, pid, q=None):
             if bal is not None:
                 bal -= mon[m]["income"] - mon[m]["expenses"]
         out["months"] = sorted(mon.values(), key=lambda r: r["month"])
+        rl = rolled_for("persons", [pid])
+        if rl:      # (16.24) month by month only from the yearly-totals cut-off (the cash is worked back over every year first)
+            out["months"] = [m for m in out["months"] if int(m["month"][:4]) >= rl["year"]]
+            out["monthly_from"], out["rollup_year"] = rl["cut"], rl["year"]
         # who pays them, and who they pay
         for key, cond, et, ei in (("payers", IN, "transaction_from_entity_type", "transaction_from_entity_id"),
                                   ("payees", OUT, "transaction_to_entity_type", "transaction_to_entity_id")):
@@ -8318,13 +8669,13 @@ def api_person_finance(con, pid, q=None):
                 group_concat(distinct coalesce(nullif(transaction_type,''),'Other')) as types
                 from transactions where %s%s group by 1, 2 order by 4 desc limit 15""" % (et, ei, cond, SELF), (pid,))
         out["recent"] = rows(con, """select transaction_date as date, transaction_amount as amount, coalesce(nullif(transaction_type,''),'Other') as type,
-            transaction_note as note, incoming, other_type, other_id from (
+            transaction_note as note, incoming, other_type, other_id, transaction_transaction_id < %d as yearly from (
               select transaction_transaction_id, transaction_date, transaction_amount, transaction_type, transaction_note, 1 as incoming,
                 transaction_from_entity_type as other_type, cast(transaction_from_entity_id as int) as other_id from transactions where %s%s
               union all
               select transaction_transaction_id, transaction_date, transaction_amount, transaction_type, transaction_note, 0,
                 transaction_to_entity_type, cast(transaction_to_entity_id as int) from transactions where %s%s)
-            order by transaction_date desc, transaction_transaction_id desc limit 300""" % (IN, SELF, OUT, SELF), (pid, pid))
+            order by transaction_date desc, transaction_transaction_id desc limit 300""" % (ROLL_ID_BASE, IN, SELF, OUT, SELF), (pid, pid))
         names = fin_names(con, [(r["etype"], r["eid"]) for r in out["payers"] + out["payees"]] + [(r["other_type"], r["other_id"]) for r in out["recent"]])
         for r in out["payers"] + out["payees"]:
             r["name"] = names.get((r["etype"], r["eid"]))
@@ -13724,7 +14075,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = {}
             cfg = read_json(CONFIG_FILE, {})
             cur = dict(cfg.get("compact") or {})
-            for k in ("on", "thin", "disk"):
+            for k in ("on", "thin", "rollup", "disk"):
                 if k in data:
                     cur[k] = bool(data[k])
             cfg["compact"] = cur
@@ -13887,7 +14238,7 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- in-app updates
 
-VERSION = "16.23.2"
+VERSION = "16.24.0"
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 UPDATE_PENDING = os.path.join(DATA_DIR, "update_pending.json")
 UPDATE_RESULT = os.path.join(DATA_DIR, "update_result.json")

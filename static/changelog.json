@@ -1,5 +1,16 @@
 [
   {
+    "version": "16.24.0",
+    "date": "2026-12-27",
+    "title": "Faster loads: smaller stored data",
+    "changes": [
+      "**Yearly totals after 5 years** (Settings → Database → Stored data, on with Compact stored data): other people's history from more than 5 years before the game year is kept as yearly totals instead of every payment. Payments become one line a year for each payer, payee and kind of payment (one-offs like race prizes and horse sales stay as they are), a stable's monthly figures one line a year, and horses' stat and value history and stables' valuations the year's last one. The stored data stops growing with every year you play, so loads stay quicker. It's done once each game year, the first time a year falls behind the cut-off. Your stables, your family and the horses you've raced, bred, ridden or traded keep everything. The detail it replaces can't be brought back.",
+      "Pages about other stables and people follow it: their month-by-month charts and tables (Financials, Finances, cash and net worth) start 5 years back, the payment detail for an older year shows each yearly total marked as one, and the yearly tables and charts still cover every year.",
+      "Compact stored data also leaves out the columns and tables no page reads: who-knows-whom and the city distance table, and a few unused columns of payments, race results, stat snapshots, story entries and illnesses.",
+      "Building the fast lookups at the end of a load uses more memory to sort in on a computer that has it (an eighth of its memory, up to 1 GB)."
+    ]
+  },
+  {
     "version": "16.23.2",
     "date": "2026-12-26",
     "title": "Gazette lead story photo back as it was",
