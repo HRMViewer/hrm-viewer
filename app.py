@@ -6891,9 +6891,11 @@ def api_stable_horse_money(con, sid, q):
                 if payer != sid and within(H[hid], d):
                     put(hid, "inc", "Stud fees", yr(d), fee)
         # (16.24.3) the fee this stable paid to put a mare to a stallion goes on the foal it made, if the foal's one of its
-        # horses (a covering with no foal, or one that never joined, stays on the mare)
-        for mare, foal, d, fee in con.execute("""select breeding_mare_id, breeding_horse_id, breeding_birth_date, breeding_fee from breeding
-                where breeding_stable_id=? and breeding_fee>0""", (sid,)):
+        # horses (a covering with no foal, or one that never joined, stays on the mare, and so does one whose foal is still due)
+        bcols = set(columns(con, "breeding"))
+        gd_now = META.get("game_date") or 0
+        for mare, foal, d, fee, failed in con.execute("""select breeding_mare_id, breeding_horse_id, breeding_birth_date, breeding_fee, %s from breeding
+                where breeding_stable_id=? and breeding_fee>0""" % ("breeding_failed_date" if "breeding_failed_date" in bcols else "null"), (sid,)):
             try:
                 foal = int(foal) if foal is not None else None
             except (TypeError, ValueError):
@@ -6901,7 +6903,8 @@ def api_stable_horse_money(con, sid, q):
             if foal in H and foal not in (0, -1):
                 put(foal, "exp", "Breeding fee", yr(d), fee)
             elif mare in H:
-                put(mare, "exp", "Breeding fees (no foal)", yr(d), fee)
+                due = not failed and (d is None or (isinstance(d, (int, float)) and d > gd_now))
+                put(mare, "exp", "Breeding fee (foal due)" if due else "Breeding fees (no foal)", yr(d) or yr(gd_now), fee)
     hfh_years = {}
     for r in hfh:
         hfh_years.setdefault(r["id"], set()).add(r["year"])

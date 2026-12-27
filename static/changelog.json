@@ -4,7 +4,7 @@
     "date": "2026-12-27",
     "title": "Breeding fees on the foals",
     "changes": [
-      "**Horse finances** on a stable: the breeding fee the stable paid to put a mare to a stallion now shows on the foal it made, as **Breeding fee**, in the year the foal was born. It used to be added to the mare. A covering that didn't give the stable a foal still shows on the mare, as **Breeding fees (no foal)**."
+      "**Horse finances** on a stable: the breeding fee the stable paid to put a mare to a stallion now shows on the foal it made, as **Breeding fee**, in the year the foal was born. It used to be added to the mare. Until the foal is born the fee shows on the mare as **Breeding fee (foal due)**, and a covering that didn't give the stable a foal stays on the mare as **Breeding fees (no foal)**."
     ]
   },
   {
