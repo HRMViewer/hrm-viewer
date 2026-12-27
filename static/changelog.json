@@ -1,5 +1,13 @@
 [
   {
+    "version": "16.24.2",
+    "date": "2026-12-27",
+    "title": "Expense and income detail sorting fix",
+    "changes": [
+      "Fixed the expense and income detail table on Financials coming apart when it was sorted from its Table menu: the types and their payments were sorted on their own, away from their category, so opening and closing them looked like it did nothing. Now the categories are sorted, each category's types are sorted under it, and each type's payments stay right below it."
+    ]
+  },
+  {
     "version": "16.24.1",
     "date": "2026-12-27",
     "title": "Yearly totals fix",

@@ -4917,7 +4917,7 @@ function finDetailSection(fin, q, id) {
         const key = `${ci}-${ti}`, tp = c.total ? (100 * t.total) / c.total : 0;
         const hs = t.horses || null;
         const search = [t.type, finLabel(c.cat), ...t.items.map((x) => `${x.note || ""} ${x.to_name || ""}`), ...(hs || []).map((h) => h.name || "")].join(" ").toLowerCase();
-        rowsHtml += `<tr class="fin-type" data-fcat-of="${ci}" data-fsearch="${esc(search)}" ${shut ? "hidden" : ""}><td><button class="fin-tg" data-fin="${key}" title="${hs ? "Show it by horse" : "Show each payment"}">▸</button> ${esc(t.type || "Other")}${hs ? ` <span class="muted small">· by horse (${fNum(hs.filter((h) => h.hid).length)})</span>` : ""}</td>
+        rowsHtml += `<tr class="fin-type" data-cl-child data-fcat-of="${ci}" data-fsearch="${esc(search)}" ${shut ? "hidden" : ""}><td><button class="fin-tg" data-fin="${key}" title="${hs ? "Show it by horse" : "Show each payment"}">▸</button> ${esc(t.type || "Other")}${hs ? ` <span class="muted small">· by horse (${fNum(hs.filter((h) => h.hid).length)})</span>` : ""}</td>
           <td class="num">${fNum(t.n)}</td><td class="num">${finAmt(t.total)}</td><td class="num">${t.n ? finAmt(t.total / t.n) : "—"}</td>
           <td class="fd-share">${bar(tp, "type")}<span class="sval muted">${fNum(tp, 0)}% of ${esc(finLabel(c.cat).toLowerCase())}</span></td></tr>
           <tr class="fin-items" data-fin-row="${key}" hidden><td colspan="5">${hs ? fdHorses(hs, t, key, payRows, W, sid) : ""}<div ${hs ? `data-fh-flat="${key}" hidden` : ""}><table class="data fd-pay nosort"><thead><tr><th>Date</th><th>${W.payee}</th><th>Note</th><th class="num">Amount</th></tr></thead><tbody>
@@ -11713,12 +11713,15 @@ function clRefresh(tbl) {
   if (!tb || !head || !tbl.dataset.clk) return;
   const L = clGet(tbl), ids = clIds(tbl), n = ids.length, paged = clPaged(tbl);
   tbl.querySelectorAll("tr.cl-gen").forEach((r) => r.remove());
-  // rows, each with the fold-out rows that belong to it
+  // rows, each with the fold-out rows that belong to it, and (16.24.2) the rows under it marked data-cl-child (a category's
+  // types, each with its own fold-out rows): they move with it and are sorted among themselves
   const ents = [];
   for (const tr of [...tb.rows]) {
-    if (clIsFold(tr) && ents.length) { ents[ents.length - 1].f.push(tr); continue; }
+    const p = ents[ents.length - 1];
+    if (clIsFold(tr) && p) { (p.k.length ? p.k[p.k.length - 1].f : p.f).push(tr); continue; }
     if (tr._ci === undefined) tr._ci = (tbl._ciN = (tbl._ciN || 0) + 1);
-    ents.push({ tr, f: [] });
+    if (tr.dataset.clChild !== undefined && p) { p.k.push({ tr, f: [] }); continue; }
+    ents.push({ tr, f: [], k: [] });
   }
   const col = (id) => ids.indexOf(id);
   const F = paged ? {} : L.f || {}, q = (tbl._q || "").toLowerCase();
@@ -11743,18 +11746,19 @@ function clRefresh(tbl) {
   // the sort: each column numeric or text, as the 16.8 sort worked it out (data-sv first)
   const specs = paged ? [] : clSorts(L).filter((s) => col(s.id) >= 0);
   const keyCache = new Map();
-  const keysFor = (id) => {
-    if (keyCache.has(id)) return keyCache.get(id);
+  const keysOf = (list, id) => {
     const i = col(id);
-    const ks = ents.map((e) => { const td = e.tr.cells[i]; return !td ? { k: null } : td.dataset.sv !== undefined ? (td.dataset.sv === "" ? { k: null } : { k: +td.dataset.sv, num: true }) : sortKey(clFirstLine(td)); });
+    const ks = list.map((e) => { const td = e.tr.cells[i]; return !td ? { k: null } : td.dataset.sv !== undefined ? (td.dataset.sv === "" ? { k: null } : { k: +td.dataset.sv, num: true }) : sortKey(clFirstLine(td)); });
     const ne = ks.filter((x) => x.k !== null), numeric = ne.length && ne.filter((x) => x.num).length >= ne.length * 0.6;
     const vals = ks.map((x) => (numeric ? (x.num ? x.k : isNum(x.n2) ? x.n2 : null) : x.k === null ? null : String(x.k)));
-    const out = { vals, numeric };
-    keyCache.set(id, out);
-    return out;
+    return { vals, numeric };
   };
-  const cmpBy = (id, dir) => {
-    const { vals, numeric } = keysFor(id);
+  const keysFor = (id) => {
+    if (!keyCache.has(id)) keyCache.set(id, keysOf(ents, id));
+    return keyCache.get(id);
+  };
+  const cmpBy = (id, dir, list) => {
+    const { vals, numeric } = list ? keysOf(list, id) : keysFor(id);
     return (a, b) => {
       const va = vals[a.ix], vb = vals[b.ix];
       if (va === null && vb === null) return 0;
@@ -11775,6 +11779,12 @@ function clRefresh(tbl) {
     if (a.pin !== b.pin) return a.pin ? -1 : 1;
     for (const c of cmps) { const r = c(a, b); if (r) return r; }
     return a.tr._ci - b.tr._ci;
+  });
+  ents.forEach((e) => {
+    if (e.k.length < 2) return;
+    e.k.forEach((k, ix) => (k.ix = ix));
+    const kc = specs.map((sp) => cmpBy(sp.id, sp.dir, e.k));
+    e.k.sort((a, b) => { for (const c of kc) { const r = c(a, b); if (r) return r; } return a.tr._ci - b.tr._ci; });
   });
   // headings: ▲▼ with the order when sorting by more than one column
   [...head.cells].forEach((th) => {
@@ -11829,12 +11839,13 @@ function clRefresh(tbl) {
     e.tr.classList.toggle("cl-pinned", !!e.pin);
     frag.appendChild(e.tr);
     e.f.forEach((f) => { f.classList.toggle("cl-gcol", !!hide); f.classList.remove("cf-out"); frag.appendChild(f); });
+    e.k.forEach((k) => [k.tr, ...k.f].forEach((f) => { f.classList.toggle("cl-gcol", !!hide); f.classList.remove("cf-out"); frag.appendChild(f); }));
   });
   if (g && lastG !== undefined && how) frag.appendChild(statRow("cl-sub", groupMembers.get(lastG), `${CL_STATS[how]} · ${esc(lastG)}`));
   const lastPin = shown.filter((e) => e.pin).pop();
   ents.forEach((e) => e.tr.classList.remove("cl-pinlast"));
   if (lastPin && shown.some((e) => !e.pin)) lastPin.tr.classList.add("cl-pinlast");
-  gone.forEach((e) => { e.tr.classList.add("cf-out"); e.tr.classList.remove("cl-pinned"); frag.appendChild(e.tr); e.f.forEach((f) => { f.classList.add("cf-out"); frag.appendChild(f); }); });
+  gone.forEach((e) => { e.tr.classList.add("cf-out"); e.tr.classList.remove("cl-pinned"); frag.appendChild(e.tr); [...e.f, ...e.k.flatMap((k) => [k.tr, ...k.f])].forEach((f) => { f.classList.add("cf-out"); frag.appendChild(f); }); });
   tb.appendChild(frag);
   // "show latest" lists: the first few rows stay visible after sorting
   const box = tbl.closest(".expand");
